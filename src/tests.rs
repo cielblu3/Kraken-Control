@@ -1,0 +1,424 @@
+//! Checks against the simulated cooler, and against Windows' own GIF decoder.
+
+use crate::area::*;
+use crate::cpu::{self, Reading, Smoother};
+use crate::curve::*;
+use crate::device::*;
+use crate::light::{self, Light, Mode, Pace, Zone};
+use crate::media::*;
+use crate::settings::Settings;
+use crate::sim::{Sim, SimPipe};
+use crate::util;
+use crate::worker::{Event, Worker};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+fn dir() -> PathBuf {
+    let d = std::env::temp_dir().join("KrakenControlTests2");
+    let _ = std::fs::create_dir_all(&d);
+    let _ = util::FOLDER.set(d.join("settings"));
+    let _ = std::fs::create_dir_all(util::folder());
+    d
+}
+
+fn pipe() -> SimPipe { let p = SimPipe::default(); { let mut s = p.sim.lock().unwrap(); s.keep = true; s.settle_ms = 0; } p }
+fn open(p: &SimPipe) -> Device { dir(); let mut d = Device::new(Box::new(p.clone())).unwrap(); d.switch_pauses.clear(); d }
+fn sim(p: &SimPipe) -> MutexGuard<'_, Sim> { p.sim.lock().unwrap() }
+fn sleep(ms: u64) { std::thread::sleep(Duration::from_millis(ms)); }
+fn show(d: &mut Device, k: LcdKind, mut data: &[u8]) -> Result<(), Error> { let n = data.len(); d.show_media(k, &mut data, n, &mut |_| {}) }
+fn c(t: i32, d: i32) -> Point { Point { temp: t as f64, duty: d as f64 } }
+
+#[test]
+fn cooling() {
+    let p = pipe();
+    sim(&p).fixed_temp = Some(34.5);
+    let mut d = open(&p);
+    assert_eq!((d.firmware.as_str(), d.brightness), ("1.2.0", 50));
+
+    d.set_curve(Channel::Pump, &[c(20, 5)]).unwrap();
+    let m = sim(&p).sent.last().unwrap().clone();
+    assert_eq!((&m[..4], m.len()), (&[0x72, 1, 1, 0][..], 64));
+    assert!(m[4] == 20 && m[42] == 20, "pump never below 20 %");
+    assert!(m[43] == 100 && m[44] == 0, "100 % at 59 degrees");
+
+    d.set_curve(Channel::Fan, &[c(30, 40), c(40, 60)]).unwrap();
+    let m = sim(&p).sent.last().unwrap().clone();
+    assert_eq!(&m[..4], &[0x72, 2, 1, 1]);
+    assert_eq!([m[4], m[19], m[24], m[34]], [40, 50, 60, 60]);
+
+    assert_eq!(d.status().unwrap(), Status { liquid: 34.5, pump_rpm: 560, pump_duty: 20, fan_rpm: 864, fan_duty: 48 });
+    assert_eq!(duty_at(&[], 30.0, 0, CRITICAL), 100, "a missing curve fails to full speed");
+    for ch in [Channel::Pump, Channel::Fan] {
+        for m in [SpeedMode::Quiet, SpeedMode::Balanced, SpeedMode::Performance] {
+            let (l, c) = (liquid_preset(ch, m), cpu_preset(ch, m));
+            for t in 21..=59 { assert!(duty_at(&l, t as f64, 0, CRITICAL) >= duty_at(&l, t as f64 - 1.0, 0, CRITICAL)); }
+            for t in 21..=100 { assert!(duty_at(&c, t as f64, 0, MAX_CPU) >= duty_at(&c, t as f64 - 1.0, 0, MAX_CPU)); }
+            assert_eq!(duty_at(&c, 95.0, 0, MAX_CPU), 100);
+        }
+    }
+}
+
+/// A test GIF of a moving disc over a gradient, or of random noise.
+fn make_gif(name: &str, n: usize, frames: usize, noise: bool) -> PathBuf {
+    let mut w = GifWriter::new(n, 256, true);
+    let mut rnd = 1u32;
+    for f in 0..frames {
+        let mut px = vec![0u32; n * n];
+        for y in 0..n { for x in 0..n {
+            rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5;
+            let (dx, dy) = (x as f64 - n as f64 * (0.2 + 0.6 * f as f64 / frames as f64), y as f64 - n as f64 / 2.0);
+            px[y * n + x] = if noise { rnd & 0xFFFFFF } else if dx * dx + dy * dy < (n * n) as f64 / 100.0 { 0xFFFFFF } else { ((x * 255 / n) << 16 | (y * 255 / n) << 8 | 80) as u32 };
+        } }
+        w.add(&px, 4 + f as u32 % 3);
+    }
+    w.out.push(0x3B);
+    let p = dir().join(name);
+    std::fs::write(&p, &w.out).unwrap();
+    p
+}
+
+/// A 24-bit bitmap file.
+fn make_bmp(name: &str, w: usize, h: usize, color: impl Fn(usize, usize) -> u32) -> PathBuf {
+    let stride = (w * 3).div_ceil(4) * 4;
+    let mut b = b"BM".to_vec();
+    for v in [54 + stride * h, 0, 54, 40, w, h] { b.extend((v as u32).to_le_bytes()); }
+    b.extend([1, 0, 24, 0]);
+    b.extend([0; 24]);
+    for y in (0..h).rev() {
+        for x in 0..w { b.extend(&color(x, y).to_le_bytes()[..3]); }
+        b.resize(b.len() + stride - w * 3, 0);
+    }
+    let p = dir().join(name);
+    std::fs::write(&p, b).unwrap();
+    p
+}
+
+fn mean_error(a: &[u32], b: &[u32]) -> f64 {
+    let sum: u64 = a.iter().zip(b).map(|(a, b)| [0, 8, 16].iter().map(|s| (a >> s & 255).abs_diff(b >> s & 255) as u64).sum::<u64>()).sum();
+    sum as f64 / a.len() as f64 / 3.0
+}
+
+#[test]
+fn gif_conversion() {
+    let src = make_gif("source.gif", 320, 12, false);
+    let m = MediaFile::open(&src).unwrap();
+    for turns in [0, 1, 2, 3] {
+        let mut last = 0.0;
+        let r = encode(&m, Area::FILLED, turns, DEFAULT_LIMIT, &mut |p| { last = p; true }).unwrap();
+        assert_eq!((r.kind, r.used, r.total, last), (LcdKind::Gif, 12, 12, 1.0));
+        let out = dir().join(format!("converted{turns}.gif"));
+        std::fs::write(&out, &r.data).unwrap();
+        let back = MediaFile::open(&out).unwrap();
+        assert_eq!(back.delays, m.delays, "frames and timing kept");
+        let (mut a, mut b) = (vec![], vec![]);
+        for i in 0..12 {
+            m.render(i, 640, Area::FILLED, turns, &mut a);
+            back.render(i, 640, Area::FILLED, 0, &mut b);
+            assert!(mean_error(&a, &b) < 4.0, "picture matches");
+        }
+    }
+    let noisy = MediaFile::open(&make_gif("noise.gif", 320, 90, true)).unwrap();
+    let t = Instant::now();
+    let r = encode(&noisy, Area::FILLED, 0, DEFAULT_LIMIT, &mut |_| true).unwrap();
+    println!("noise: {:.1} MB, {}/{} frames, {} colours, {:.1} s", r.data.len() as f64 / 1048576.0, r.used, r.total, r.colors, t.elapsed().as_secs_f64());
+    assert!(r.data.len() < DEFAULT_LIMIT);
+    let out = dir().join("noise-converted.gif");
+    std::fs::write(&out, &r.data).unwrap();
+    let back = MediaFile::open(&out).unwrap();
+    assert_eq!(back.delays.iter().sum::<u32>(), noisy.delays.iter().sum::<u32>(), "total play time kept");
+    assert!(encode(&m, Area::FILLED, 0, DEFAULT_LIMIT, &mut |_| false).is_err(), "can be stopped");
+
+    let bad = dir().join("bad.gif");
+    std::fs::write(&bad, "not an image").unwrap();
+    assert!(MediaFile::open(&bad).is_err());
+}
+
+#[test]
+fn still_images_and_areas() {
+    let m = MediaFile::open(&make_bmp("still.bmp", 400, 200, |_, _| 0xC86432)).unwrap();
+    let mid = (320 * 640 + 320) * 4;
+    let d = encode(&m, Area::FILLED, 0, DEFAULT_LIMIT, &mut |_| true).unwrap().data;
+    assert_eq!((d.len(), &d[mid..mid + 4]), (640 * 640 * 4, &[200, 100, 50, 0][..]));
+    let d = encode(&m, m.whole(), 0, DEFAULT_LIMIT, &mut |_| true).unwrap().data;
+    assert!(d[320 * 4] == 0 && d[mid] == 200, "fit leaves black bars");
+
+    let m = MediaFile::open(&make_bmp("halves.bmp", 800, 400, |x, _| if x < 400 { 0xFF0000 } else { 0x0000FF })).unwrap();
+    let at = |a, turns, x: usize, y: usize| { let mut px = vec![]; m.render(0, 640, a, turns, &mut px); px[y * 640 + x] };
+    let right = Area { x: 0.9, y: 0.5, size: 0.3 };
+    assert!(at(right, 0, 5, 5) == 0xFF && at(right, 0, 635, 635) == 0xFF);
+    let half = Area { size: 0.5, ..Area::FILLED };
+    assert!(at(half, 0, 300, 320) == 0xFF0000 && at(half, 0, 340, 320) == 0xFF);
+    assert!(at(half, 1, 320, 300) == 0xFF0000 && at(half, 2, 340, 320) == 0xFF0000 && at(half, 3, 320, 340) == 0xFF0000, "clockwise turns");
+    assert!(at(m.whole(), 0, 320, 20) == 0 && at(m.whole(), 0, 100, 320) == 0xFF0000);
+}
+
+#[test]
+fn screen_upload() {
+    let p = pipe();
+    sim(&p).settle_ms = 100;
+    let mut d = open(&p);
+    d.switch_pauses = vec![150];
+    let gif: Vec<u8> = (0..5_000_000u32).map(|i| (i * 7) as u8).collect();
+    show(&mut d, LcdKind::Gif, &gif).unwrap();
+    {
+        let s = sim(&p);
+        let on = s.displayed().unwrap();
+        assert!(on[12] == 1 && on[16..20] == (gif.len() as u32).to_le_bytes() && on[20..] == gif[..]);
+    }
+    show(&mut d, LcdKind::Gif, &gif).unwrap();
+    assert!(sim(&p).displayed().is_some(), "GIF replaces a playing GIF");
+    let still = vec![0; 640 * 640 * 4];
+    show(&mut d, LcdKind::Static, &still).unwrap();
+    assert!(sim(&p).displayed().is_some_and(|s| s[12] == 2 && s.len() == still.len() + 20));
+    d.show_temperature().unwrap();
+    d.set_screen(80, 3).unwrap();
+    { let s = sim(&p); assert_eq!((s.mode, s.brightness, s.orientation), (2, 80, 3)); }
+    assert!(matches!(show(&mut d, LcdKind::Gif, &vec![0; 25 << 20]), Err(Error::Screen(_))), "too large");
+
+    let mut q = pipe();
+    q.no_screen = true;
+    let mut d = open(&q);
+    assert!(matches!(show(&mut d, LcdKind::Static, &still), Err(Error::Screen(_))) && d.status().is_ok());
+}
+
+#[test]
+fn settings_file() {
+    dir();
+    let mut s = Settings { media: r"C:\a & b\ü<é>.gif".into(), screen: LcdKind::Gif, brightness: 70, area: Some(Area { x: 0.25, y: 0.5, size: 0.3 }), ..Default::default() };
+    s.fan.mode = SpeedMode::Custom;
+    s.fan.custom = vec![c(25, 33)];
+    s.fan.cpu_custom = vec![c(30, 40), Point { temp: 80.5, duty: 90.0 }];
+    s.ring_light = Light { mode: Mode::Fade, colors: vec![0xFF0000, 0x00FF00], brightness: 40, pace: Pace::Fast };
+    s.save();
+    s.save();
+    assert_eq!(Settings::load(), s);
+    std::fs::write(util::folder().join("settings.xml"), "garbage").unwrap();
+    assert_eq!(Settings::load(), Settings::default());
+    assert_eq!(Settings::parse("<AppSettings><Pump><Mode>Quiet</Mode><Custom /></Pump><MediaPath /></AppSettings>").unwrap().pump.mode, SpeedMode::Quiet);
+    for bad in ["", "<", "<a", "<a>", "</a>", "<a></b>", "<a b=\"", "<AppSettings><Pump></AppSettings>"] { assert!(Settings::parse(bad).is_none(), "{bad}"); }
+}
+
+#[test]
+fn curve_editor() {
+    let mut e = Editor::new(20);
+    e.points = vec![c(20, 40), c(35, 60), c(50, 100)];
+    let at = |e: &Editor, t: i32, d: i32| e.screen(t as f64, d as f64);
+    e.press(at(&e, 35, 60), false); assert!(e.move_to(at(&e, 38, 75))); e.drag = None;
+    assert_eq!(e.points[1], c(38, 75));
+    e.press(at(&e, 38, 75), false); e.move_to(at(&e, 57, 0)); e.drag = None;
+    assert_eq!(e.points[1], c(49, 20), "order and minimum speed kept");
+    assert!(e.press(at(&e, 28, 90), true)); e.drag = None;
+    assert!(e.points.len() == 4 && e.points[1] == c(28, 90));
+    assert!(e.remove_at(at(&e, 28, 90)) && e.remove_at(at(&e, 20, 40)) && !e.remove_at(at(&e, 50, 100)), "two points always remain");
+    let mut e = Editor { max_t: 100.0, ..Editor::new(0) };
+    e.points = vec![c(30, 40), c(80, 80)];
+    e.press(at(&e, 80, 80), false); e.move_to(at(&e, 92, 70));
+    assert_eq!(e.points[1], c(92, 70), "points can go past 59 degrees");
+}
+
+#[test]
+fn area_editor() {
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    let mut e = AreaEditor::new(800.0, 400.0, Area::FILLED);
+    let (x, y, s) = e.frame();
+    assert!(near(x, 110.0) && near(y, 110.0) && near(s, 220.0));
+    e.press((220.0, 220.0)); e.move_to((10.0, 220.0)); e.grab = Grab::None;
+    assert!(near(e.frame().0, 0.0) && near(e.area().x, 0.25), "drag stops at the edge");
+    e.press((220.0, 330.0)); e.move_to((110.0, 225.0)); e.grab = Grab::None;
+    let (x, y, s) = e.frame();
+    assert!(near(s, 115.0) && near(x, 0.0) && near(y, 110.0), "opposite corner stays");
+    for _ in 0..80 { e.zoom(0.9); }
+    assert!(near(e.area().size, MIN_SIZE));
+    for _ in 0..80 { e.zoom(1.1); }
+    assert!(near(e.area().size, 2.0) && near(e.frame().2, 440.0) && near(e.area().x, 0.5));
+}
+
+#[test]
+fn smoothing_and_shared_memory() {
+    dir();
+    let mut s = Smoother::default();
+    s.next(Some(50.0));
+    assert!(s.next(Some(80.0)).unwrap() > 60.0);
+    let mut s = Smoother::default();
+    s.next(Some(80.0));
+    assert!(s.next(Some(50.0)).unwrap() > 75.0);
+    for _ in 0..5 { assert!(s.next(None).is_some()); }
+    assert!(s.next(None).is_none());
+
+    let name = format!("KrakenControl.Test.{}", std::process::id());
+    let mut r = cpu::Reader::new(&name);
+    assert!(r.read().detail.contains("not running"));
+    let w = cpu::Writer::new(&name).unwrap();
+    assert!(cpu::Writer::new(&name).is_err(), "an existing name is refused");
+    w.write(&Reading { temp: Some(61.5), detail: "CPU Package °".into() });
+    assert_eq!(r.read(), Reading { temp: Some(61.5), detail: "CPU Package °".into() });
+    w.write(&Reading { temp: Some(0.0), detail: "x".into() });
+    assert!(r.read().temp.is_none(), "zero is not a temperature");
+    w.write(&Reading { temp: Some(50.0), detail: "x".into() });
+    sleep(5300);
+    assert!(r.read().temp.is_none(), "old readings are refused");
+    w.write(&Reading { temp: Some(51.0), detail: "x".into() });
+    assert_eq!(r.read().temp, Some(51.0), "recovers");
+}
+
+fn worker(p: &SimPipe, cpu: Arc<Mutex<Option<f64>>>, tell: impl Fn(Event) + Send + 'static) -> Worker {
+    let q = p.clone();
+    dir();
+    Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(d) }), move || Reading { temp: *cpu.lock().unwrap(), detail: "test".into() }, tell)
+}
+
+#[test]
+fn worker_follows_cpu() {
+    let p = pipe();
+    sim(&p).fixed_temp = Some(30.0);
+    let cpu = Arc::new(Mutex::new(Some(40.0)));
+    let last = Arc::new(Mutex::new(Status::default()));
+    let l = last.clone();
+    let mut w = worker(&p, cpu.clone(), move |e| if let Event::Status(s) = e { *l.lock().unwrap() = s });
+    w.watch(true);
+    w.set_speed(Channel::Fan, Plan { cpu: Some(vec![c(20, 20), c(100, 100)]), liquid: vec![c(20, 33)] });
+    w.set_speed(Channel::Pump, Plan { cpu: None, liquid: vec![c(20, 70)] });
+    let sent = |ch: u8| sim(&p).sent.iter().rev().find(|m| m[0] == 0x72 && m[1] == ch).unwrap().clone();
+    let count = || sim(&p).sent.iter().filter(|m| m[0] == 0x72).count();
+    let now = || *last.lock().unwrap();
+    sleep(2500);
+    assert_eq!((now().fan_duty, now().pump_duty), (40, 70));
+    let t = sent(2);
+    assert!(t[32] == 40 && t[39] > 60 && t[43] == 100, "hot liquid still raises the fan");
+    *cpu.lock().unwrap() = Some(90.0);
+    sleep(9000);
+    assert!(now().fan_duty >= 85, "speeds up under load");
+    let n = count();
+    sleep(3000);
+    assert!(count() - n <= 1, "a steady temperature sends next to nothing");
+    *cpu.lock().unwrap() = None;
+    sleep(8000);
+    assert_eq!(now().fan_duty, 33, "without a reading it follows the liquid");
+    *cpu.lock().unwrap() = Some(60.0);
+    w.watch(false);
+    sleep(2500);
+    assert_eq!(sent(2)[4], 60, "also without a window");
+    w.stop();
+    assert_eq!(sent(2)[4], 33, "closing hands over to the liquid curve");
+}
+
+#[test]
+fn light_commands() {
+    let p = pipe();
+    let mut d = open(&p);
+    assert_eq!((d.rings(Zone::Ring), d.rings(Zone::Fans)), (&[24][..], &[8, 8, 8][..]));
+    let solid = Light { mode: Mode::Solid, colors: vec![0x102030], brightness: 50, pace: Pace::Normal };
+    d.set_lights(Zone::Ring, &solid.frame(&[24], 0.0), true).unwrap();
+    {
+        let s = sim(&p);
+        assert!(s.lights[0][..72].chunks(3).all(|l| l == [16, 8, 24]) && s.lights[0][72] == 0 && s.lights[1][0] == 0);
+        assert!(s.sent.iter().filter(|m| m[0] == 0x26).count() == 3 && s.sent.iter().all(|m| m[0] != 0x22), "one report each");
+    }
+    let (ring, fans) = (light::test_pattern(&[24]), light::test_pattern(&[8, 8, 8]));
+    assert_eq!([ring[5], ring[6], ring[23], fans[0], fans[1], fans[9], fans[23]], [0xFF0000, 0x00FF00, 0xFFFFFF, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF]);
+    for refused in [false, true] { // older commands: no answer to the live ones, or Windows refuses them
+        let p = pipe();
+        if refused { sim(&p).refused = 0x26 } else { sim(&p).live_lights = false }
+        let mut d = open(&p);
+        d.set_lights(Zone::Fans, &fans, true).unwrap();
+        d.set_lights(Zone::Ring, &ring, false).unwrap();
+        let s = sim(&p);
+        assert_eq!([s.lights[1][0], s.lights[1][4], s.lights[1][71], s.lights[1][72], s.lights[0][71]], [255, 255, 255, 0, 255]);
+    }
+}
+
+#[test]
+fn light_effects() {
+    let l = |mode, colors: &[u32]| Light { mode, colors: colors.to_vec(), ..Default::default() };
+    assert!(l(Mode::Off, &[]).frame(&[8], 3.0).iter().all(|&c| c == 0));
+    let r = l(Mode::Rainbow, &[]);
+    let f = r.frame(&[24], 0.0);
+    assert_eq!([f[0], f[8], f[16]], [0xFF0000, 0x00FF00, 0x0000FF]);
+    assert!(f != r.frame(&[24], 0.25) && mean_error(&f, &r.frame(&[24], 6.0)) < 1.0);
+    let three = r.frame(&[8, 8, 8], 0.0);
+    assert!(three.len() == 24 && three[4] == 0x00FFFF && three[..8] == three[16..]);
+    let f = l(Mode::Fade, &[0xFF0000, 0x0000FF]);
+    assert_eq!([0.0, 3.0, 6.0].map(|t| f.frame(&[1], t)[0]), [0xFF0000, 0x800080, 0x0000FF]);
+    let b = l(Mode::Breathing, &[0xFF0000, 0x00FF00]);
+    assert!(b.frame(&[1], 3.0)[0] == 0xFF0000 && b.frame(&[1], 9.0)[0] == 0x00FF00 && b.frame(&[1], 5.999)[0] >> 16 < 30);
+}
+
+#[test]
+fn worker_keeps_lights() {
+    let p = pipe();
+    let done = Arc::new(Mutex::new(None));
+    let d = done.clone();
+    let w = worker(&p, Default::default(), move |e| if let Event::ScreenDone(r) = e { *d.lock().unwrap() = Some(r) });
+    let red = Light { mode: Mode::Solid, colors: vec![0xFF0000], ..Default::default() };
+    w.set_lights(red, Light::default());
+    sleep(900);
+    let first = |p: &SimPipe| { let l = sim(p).lights; [l[0][0], l[0][1]] };
+    assert_eq!(first(&p), [0, 255]);
+    std::fs::write(crate::settings::media_cache(), vec![0; 640 * 640 * 4]).unwrap();
+    w.show(LcdKind::Static);
+    sleep(1200);
+    assert_eq!(*done.lock().unwrap(), Some(None));
+    assert!(sim(&p).displayed().is_some());
+    assert_eq!(first(&p), [0, 255], "ring repaired after a screen upload");
+    assert!(sim(&p).sent.iter().all(|m| (m[0] != 0x22 && m[0] != 0x26) || m[2] == 1), "lights left as they are are not written");
+
+    w.test_lights();
+    sleep(300);
+    { let l = sim(&p).lights; assert!(l[0][1] == 255 && l[0][18] == 255 && l[0][71] == 255 && l[1][0] == 0); }
+    sleep(31000);
+    { let l = sim(&p).lights; assert!(l[0][1] == 255 && l[0][18] == 0 && l[0][71] == 0, "lights return after the test"); }
+
+    w.set_lights(Light { mode: Mode::Rainbow, ..Default::default() }, Light::default());
+    sleep(300);
+    let count = |a: u8, b: u8| sim(&p).sent.iter().filter(|m| m[0] == a && m[1] == b).count();
+    let (n, s) = (count(0x26, 0x14), count(0x74, 1));
+    sleep(4000);
+    assert!((13..=17).contains(&(count(0x26, 0x14) - n)) && count(0x74, 1) - s <= 1, "four pictures a second, and few checks while nobody looks");
+}
+#[test]
+fn cpu_registers() {
+    use crate::sensor::*;
+    let amd = |t: f64, flags: u32| ((t / 0.125) as u32) << 21 | flags;
+    assert_eq!(amd_temp(amd(55.5, 0), "AMD Ryzen 5 3600"), 55.5);
+    assert_eq!(amd_temp(amd(104.0, 0x80000), "AMD Ryzen 9 7950X"), 55.0);
+    assert_eq!(amd_temp(amd(75.0, 0), "AMD Ryzen 7 1800X"), 55.0);
+    assert_eq!(intel_temp(Some(95 << 16), 1 << 31 | 40 << 16), Some(55.0));
+    assert_eq!(intel_temp(None, 1 << 31 | 40 << 16), Some(60.0));
+    assert_eq!(intel_temp(None, 40 << 16), None, "not valid yet");
+    let r = Sensor::open().read();
+    println!("{r:?}");
+    assert!(!r.detail.is_empty());
+}
+
+#[test]
+fn installer() {
+    use crate::install::*;
+    use crate::util::{delete_key, Key};
+    use crate::win::HKCU;
+    let at = dir().join("install");
+    let _ = std::fs::remove_dir_all(&at);
+    let (menu, desktop) = (at.join("menu"), at.join("desktop"));
+    for d in [&menu, &desktop] { std::fs::create_dir_all(d).unwrap(); }
+    let setup = at.join("setup.exe");
+    std::fs::write(&setup, "setup").unwrap();
+    let i = Installer { folder: at.join("Program Files").join("Kraken Control"), start_menu: menu.clone(), desktop: desktop.clone(), hive: HKCU, root: r"Software\KrakenControlTests2\".into() };
+    i.install(&[1, 2, 3], &setup, true).unwrap();
+    i.install(&[1, 2, 3, 4], &setup, true).unwrap(); // an update over the top
+    let key = r"Software\KrakenControlTests2\Software\Microsoft\Windows\CurrentVersion\Uninstall\KrakenControl";
+    assert_eq!(Key::open(HKCU, key).unwrap().text("DisplayVersion").as_deref(), Some(crate::VERSION));
+    assert!(std::fs::read(i.exe()).unwrap().len() == 4 && i.folder.join("Uninstall.exe").is_file());
+    assert!(menu.join("Kraken Control.lnk").is_file() && desktop.join("Kraken Control.lnk").is_file());
+    let s = i.folder.join("Sensor");
+    std::fs::create_dir_all(&s).unwrap();
+    std::fs::write(s.join("HidSharp.dll"), "old").unwrap();
+    i.write_sensor(&[1], &[2]).unwrap();
+    assert!(s.join(SENSOR_EXE).is_file() && !s.join("HidSharp.dll").exists(), "parts of 1.3 are cleaned up");
+    i.remove_sensor_files().unwrap();
+    assert!(!s.exists());
+    i.uninstall().unwrap();
+    i.remove_folder_later();
+    for _ in 0..40 { if !i.folder.exists() { break; } sleep(250); }
+    assert!(!i.folder.exists() && Key::open(HKCU, key).is_none() && !menu.join("Kraken Control.lnk").exists() && !desktop.join("Kraken Control.lnk").exists());
+    delete_key(HKCU, r"Software\KrakenControlTests2");
+}

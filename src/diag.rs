@@ -1,0 +1,83 @@
+//! What can be found out about this PC when something does not work.
+
+use crate::cpu;
+use crate::util::*;
+use crate::win::*;
+use std::fmt::Write;
+
+/// Process id and file name of every running program.
+pub fn processes() -> Vec<(u32, String)> {
+    let mut out = vec![];
+    unsafe {
+        const PROCESSES: u32 = 2;
+        let snap = CreateToolhelp32Snapshot(PROCESSES, 0);
+        if snap == INVALID { return out; }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.size = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snap, &mut e);
+        while more != 0 {
+            out.push((e.pid, narrow(&e.name)));
+            more = Process32NextW(snap, &mut e);
+        }
+        CloseHandle(snap);
+    }
+    out
+}
+
+pub fn cam_running() -> bool { processes().iter().any(|p| p.1.to_uppercase().starts_with("NZXT CAM")) }
+
+/// Product ids of the NZXT devices Windows sees, such as "3012".
+pub fn nzxt_products() -> Vec<String> {
+    let mut ids: Vec<String> = crate::usb::find_nzxt().iter().filter_map(|p| p.to_lowercase().split("pid_").nth(1)?.get(..4).map(String::from)).collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+pub fn windows_version() -> String {
+    unsafe {
+        let mut v: OSVERSIONINFOW = std::mem::zeroed();
+        v.size = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+        RtlGetVersion(&mut v);
+        format!("{}.{}.{}", v.major, v.minor, v.build)
+    }
+}
+
+pub fn report() -> String {
+    let mut s = String::new();
+    let ids: Vec<String> = nzxt_products().iter().map(|i| format!("1e71:{i}")).collect();
+    let cpu = cpu::Reader::new(cpu::SHARED_NAME).read();
+    let _ = writeln!(s, "Kraken Control diagnostic report\nVersion: {}\nWindows: {}", crate::VERSION, windows_version());
+    let _ = writeln!(s, "NZXT CAM running: {}", if cam_running() { "yes" } else { "no" });
+    let _ = writeln!(s, "NZXT USB devices: {}  (this app needs 1e71:3012)", if ids.is_empty() { "none".into() } else { ids.join(", ") });
+    let _ = writeln!(s, "CPU temperature: {}{}\n\nLog:", cpu.temp.map_or("none. ".into(), |t| format!("{t:.1} °C, ")), cpu.detail);
+    match std::fs::read(log_path()) {
+        Ok(b) => {
+            let text = String::from_utf8_lossy(&b);
+            let lines: Vec<&str> = text.lines().collect();
+            for l in &lines[lines.len().saturating_sub(60)..] { let _ = writeln!(s, "{}", l.trim_end()); }
+        }
+        Err(e) => { let _ = writeln!(s, "(no log: {e})"); }
+    }
+    s.replace('\n', "\r\n")
+}
+
+pub fn copy_to_clipboard(owner: H, text: &str) -> bool {
+    const MOVEABLE: u32 = 2;
+    const UNICODE_TEXT: u32 = 13;
+    let data = wide(text);
+    unsafe {
+        if OpenClipboard(owner) == 0 { return false; }
+        EmptyClipboard();
+        let mem = GlobalAlloc(MOVEABLE, data.len() * 2);
+        let p = GlobalLock(mem);
+        if !p.is_null() {
+            std::ptr::copy_nonoverlapping(data.as_ptr() as *const u8, p, data.len() * 2);
+            GlobalUnlock(mem);
+        }
+        let ok = !p.is_null() && SetClipboardData(UNICODE_TEXT, mem) != 0;
+        if !ok { GlobalFree(mem); }
+        CloseClipboard();
+        ok
+    }
+}

@@ -1,0 +1,328 @@
+//! Owns the cooler on one background thread. The window says what it wants; the worker sends
+//! it, and sends all of it again whenever the cooler (re)connects.
+
+use crate::cpu::{Reading, Smoother};
+use crate::curve::{self, Channel, Plan};
+use crate::device::{Device, Error, LcdKind, Status};
+use crate::light::{self, Light, Mode, Zone};
+use crate::settings::media_cache;
+use crate::util::log;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Link { Searching, Connected, NotFound, Failed }
+
+pub enum Event {
+    Link(Link, String),
+    Status(Status),
+    /// The CPU temperature used for the curves and the reading behind it.
+    Cpu(Option<f64>, Reading),
+    Upload(f64),
+    /// None when the screen was updated, otherwise what went wrong.
+    ScreenDone(Option<String>),
+    /// The cooler's own brightness and rotation (quarter turns), after connecting.
+    Panel(i32, i32),
+    /// LED counts of the ring and the fans, after connecting.
+    Lights(usize, usize),
+}
+
+const PUMP: u8 = 1;
+const FAN: u8 = 2;
+const PANEL: u8 = 4;
+const MEDIA: u8 = 8;
+const LIGHTS: u8 = 16;
+const ALL: u8 = 31;
+
+#[derive(Default)]
+struct Wants {
+    todo: u8,
+    stop: bool,
+    reconnect: bool,
+    /// The window is open and wants to see readings.
+    watched: bool,
+    refresh: bool,
+    plans: [Option<Plan>; 2],
+    brightness: i32,
+    orientation: i32,
+    screen: Option<LcdKind>,
+    lights: [Light; 2],
+    test_until: Option<Instant>,
+}
+
+// Light effects are sent as single pictures. Others measured five a second as the safe limit.
+const LIGHT_INTERVAL: Duration = Duration::from_millis(250);
+// A screen upload disturbs the ring for a moment, so the lights are repeated for a while.
+const REPAINT_TIME: Duration = Duration::from_secs(8);
+// Colours are stored once they stop changing, and shown again now and then: others saw single
+// LEDs of this cooler turn green after a while.
+const STORE_DELAY: Duration = Duration::from_millis(600);
+const REFRESH: Duration = Duration::from_secs(10);
+const TEST_TIME: Duration = Duration::from_secs(30);
+const SECOND: Duration = Duration::from_secs(1);
+/// How often the connection is checked while nobody looks.
+const IDLE_CHECK: Duration = Duration::from_secs(10);
+
+/// Held while the converted image is read or replaced.
+pub static MEDIA_FILE: Mutex<()> = Mutex::new(());
+
+type Shared = Arc<(Mutex<Wants>, Condvar)>;
+
+pub struct Worker { shared: Shared, thread: Option<std::thread::JoinHandle<()>> }
+
+impl Worker {
+    pub fn start(
+        open: impl FnMut() -> Result<Option<Device>, String> + Send + 'static,
+        read_cpu: impl FnMut() -> Reading + Send + 'static,
+        tell: impl Fn(Event) + Send + 'static,
+    ) -> Worker {
+        let shared: Shared = Arc::new((Mutex::new(Wants { brightness: -1, orientation: -1, ..Default::default() }), Condvar::new()));
+        let s = shared.clone();
+        let thread = std::thread::Builder::new().name("Kraken".into()).stack_size(256 * 1024).spawn(move || {
+            let now = Instant::now();
+            Run {
+                shared: s, open: Box::new(open), read_cpu: Box::new(read_cpu), tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
+                held: [None; 2], start: now, next_status: now, next_cpu: now, next_lights: Some(now), store: Store::No, repaint_until: now, cpu_logged: false,
+            }.run()
+        }).expect("no thread");
+        Worker { shared, thread: Some(thread) }
+    }
+
+    fn want(&self, todo: u8, set: impl FnOnce(&mut Wants)) {
+        let mut w = self.shared.0.lock().unwrap();
+        set(&mut w);
+        w.todo |= todo;
+        self.shared.1.notify_one();
+    }
+
+    pub fn set_speed(&self, ch: Channel, plan: Plan) { self.want(if ch == Channel::Pump { PUMP } else { FAN }, |w| w.plans[ch as usize] = Some(plan)); }
+    pub fn set_lights(&self, ring: Light, fans: Light) { self.want(LIGHTS, |w| w.lights = [ring, fans]); }
+    /// Shows the test picture for half a minute in the zones this program controls.
+    pub fn test_lights(&self) { self.want(LIGHTS, |w| w.test_until = Some(Instant::now() + TEST_TIME)); }
+    pub fn set_panel(&self, b: i32, o: i32) { self.want(PANEL, |w| { w.brightness = b; w.orientation = o; }); }
+    /// Shows the temperature screen, or the converted image from its file.
+    pub fn show(&self, kind: LcdKind) { self.want(MEDIA, |w| w.screen = Some(kind)); }
+    /// For waking from sleep: the cooler may have lost its settings.
+    pub fn reconnect(&self) { self.want(0, |w| w.reconnect = true); }
+    pub fn watch(&self, on: bool) { self.want(0, |w| { w.watched = on; w.refresh = on; }); }
+
+    pub fn stop(&mut self) {
+        self.want(0, |w| w.stop = true);
+        if let Some(t) = self.thread.take() { let _ = t.join(); }
+    }
+}
+
+impl Drop for Worker { fn drop(&mut self) { self.stop(); } }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Store { No, At(Instant), BeforeScreen }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Held { Liquid, Duty(i32) }
+
+struct Run {
+    shared: Shared,
+    open: Box<dyn FnMut() -> Result<Option<Device>, String>>,
+    read_cpu: Box<dyn FnMut() -> Reading>,
+    tell: Box<dyn Fn(Event)>,
+    cpu: Smoother,
+    cpu_problem: Option<String>,
+    /// What each channel of the cooler was last told.
+    held: [Option<Held>; 2],
+    start: Instant,
+    next_status: Instant,
+    next_cpu: Instant,
+    next_lights: Option<Instant>,
+    store: Store,
+    repaint_until: Instant,
+    cpu_logged: bool,
+}
+
+impl Run {
+    /// Sleeps until there is something to do or the time has come.
+    fn wait(&self, until: Instant) {
+        let w = self.shared.0.lock().unwrap();
+        let _ = self.shared.1.wait_timeout_while(w, until.saturating_duration_since(Instant::now()), |w| w.todo == 0 && !w.stop && !w.reconnect && !w.refresh);
+    }
+
+    /// The same while there is no cooler, when only stopping matters.
+    fn pause(&self, ms: u64) {
+        let w = self.shared.0.lock().unwrap();
+        let _ = self.shared.1.wait_timeout_while(w, Duration::from_millis(ms), |w| !w.stop && !w.reconnect);
+    }
+
+    fn run(&mut self) {
+        let mut dev: Option<Device> = None;
+        loop {
+            {
+                let mut w = self.shared.0.lock().unwrap();
+                if w.stop { break; }
+                if std::mem::take(&mut w.reconnect) { dev = None; }
+            }
+            let Some(d) = dev.as_mut() else {
+                dev = self.connect();
+                if dev.is_none() { self.pause(3000); }
+                continue;
+            };
+            match self.step(d) {
+                Ok(until) => self.wait(until),
+                Err(e) => {
+                    log(&format!("Connection lost: {e}"));
+                    (self.tell)(Event::Link(Link::Failed, e));
+                    dev = None;
+                    self.pause(1500);
+                }
+            }
+        }
+        // Nobody follows the CPU from here on, so let the cooler follow its liquid by itself.
+        let Some(mut d) = dev else { return };
+        for ch in [Channel::Pump, Channel::Fan] {
+            if !matches!(self.held[ch as usize], Some(Held::Duty(_))) { continue; }
+            let plan = self.shared.0.lock().unwrap().plans[ch as usize].clone();
+            if let Some(Err(e)) = plan.map(|p| d.set_curve(ch, &p.liquid)) { log(&format!("The liquid curves could not be stored on exit: {e}")); }
+        }
+    }
+
+    fn connect(&mut self) -> Option<Device> {
+        match (self.open)() {
+            Ok(Some(d)) => {
+                self.shared.0.lock().unwrap().todo = ALL;
+                self.next_status = Instant::now();
+                (self.tell)(Event::Panel(d.brightness, d.orientation));
+                (self.tell)(Event::Lights(d.leds(Zone::Ring), d.leds(Zone::Fans)));
+                (self.tell)(Event::Link(Link::Connected, format!("Firmware {}{}", d.firmware, if d.screen_available() { "" } else { ", screen upload unavailable" })));
+                Some(d)
+            }
+            Ok(None) => {
+                let ids = crate::diag::nzxt_products();
+                log(&format!("Cooler not found. NZXT devices present: {}", if ids.is_empty() { "none".into() } else { ids.join(", ") }));
+                (self.tell)(Event::Link(Link::NotFound, String::new()));
+                None
+            }
+            Err(e) => {
+                log(&format!("Connecting failed: {e}"));
+                (self.tell)(Event::Link(Link::Failed, e));
+                None
+            }
+        }
+    }
+
+    /// Does what is due and returns when the next thing is.
+    fn step(&mut self, d: &mut Device) -> Result<Instant, String> {
+        let (watched, follows_cpu) = {
+            let mut w = self.shared.0.lock().unwrap();
+            if std::mem::take(&mut w.refresh) { self.next_status = Instant::now(); self.next_cpu = self.next_status; }
+            (w.watched, w.plans.iter().flatten().any(|p| p.cpu.is_some()))
+        };
+        let uses_cpu = watched || follows_cpu;
+        if uses_cpu && Instant::now() >= self.next_cpu {
+            // Before applying changes, so the first speed after connecting already fits the CPU.
+            self.next_cpu = Instant::now() + SECOND;
+            let r = (self.read_cpu)();
+            let t = self.cpu.next(r.temp);
+            let problem = t.is_none().then(|| r.detail.clone());
+            if problem != self.cpu_problem || !self.cpu_logged { log(&format!("CPU temperature: {}{}", if t.is_none() { "none. " } else { "" }, r.detail)); }
+            self.cpu_logged = true;
+            self.cpu_problem = problem;
+            if watched { (self.tell)(Event::Cpu(t, r)); }
+        }
+        self.apply(d)?;
+        self.follow(d, Channel::Pump)?; // sends only what changed
+        self.follow(d, Channel::Fan)?;
+        if Instant::now() >= self.next_status {
+            self.next_status = Instant::now() + if watched { SECOND } else { IDLE_CHECK };
+            let s = d.status()?;
+            if watched { (self.tell)(Event::Status(s)); }
+        }
+        let mut until = self.next_status;
+        if uses_cpu { until = until.min(self.next_cpu); }
+        if let Some(t) = self.lights(d)? { until = until.min(t); }
+        Ok(until)
+    }
+
+    fn follow(&mut self, d: &mut Device, ch: Channel) -> Result<(), String> {
+        let i = ch as usize;
+        let Some(plan) = self.shared.0.lock().unwrap().plans[i].clone() else { return Ok(()) };
+        let (Some(curve), Some(t)) = (&plan.cpu, self.cpu.value) else {
+            if self.held[i] == Some(Held::Liquid) { return Ok(()); }
+            d.set_curve(ch, &plan.liquid)?;
+            self.held[i] = Some(Held::Liquid);
+            return Ok(());
+        };
+        let duty = curve::duty_at(curve, t, ch.min_duty(), curve::MAX_CPU);
+        // Small changes are not worth a command or the change in sound.
+        if let Some(Held::Duty(now)) = self.held[i] {
+            if duty == now || ((duty - now).abs() < 2 && duty != 100 && duty != ch.min_duty()) { return Ok(()); }
+        }
+        d.set_curve(ch, &curve::hold(duty))?;
+        self.held[i] = Some(Held::Duty(duty));
+        Ok(())
+    }
+
+    fn apply(&mut self, d: &mut Device) -> Result<(), String> {
+        let (todo, b, o, screen) = {
+            let mut w = self.shared.0.lock().unwrap();
+            (std::mem::take(&mut w.todo), w.brightness, w.orientation, w.screen)
+        };
+        if todo & PUMP != 0 { self.held[0] = None; self.follow(d, Channel::Pump)?; }
+        if todo & FAN != 0 { self.held[1] = None; self.follow(d, Channel::Fan)?; }
+        if todo & LIGHTS != 0 { self.next_lights = Some(Instant::now()); self.store = Store::At(Instant::now() + STORE_DELAY); }
+        let panel = todo & PANEL != 0 && (b >= 0 || o >= 0);
+        let media = screen.filter(|&k| todo & MEDIA != 0 && k != LcdKind::None);
+        // The cooler shows the stored colours when the screen changes, so store the current ones first.
+        if panel || media.is_some() { self.store = Store::BeforeScreen; self.lights(d)?; }
+        if panel { d.set_screen(if b >= 0 { b } else { d.brightness }, if o >= 0 { o } else { d.orientation })?; }
+        if let Some(kind) = media {
+            let problem = match self.show(d, kind) {
+                Ok(()) => None,
+                Err(Error::Screen(e)) => { log(&format!("Screen: {e}")); Some(e) }
+                Err(Error::Link(e)) => return Err(e),
+            };
+            (self.tell)(Event::ScreenDone(problem));
+            self.repaint_until = Instant::now() + REPAINT_TIME;
+            self.next_lights = Some(Instant::now());
+        }
+        Ok(())
+    }
+
+    fn show(&self, d: &mut Device, kind: LcdKind) -> Result<(), Error> {
+        if kind == LcdKind::Temperature { return d.show_temperature(); }
+        // Read from disk while sending, so the image does not stay in memory.
+        let _file = MEDIA_FILE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut f = std::fs::File::open(media_cache()).map_err(|e| Error::Screen(format!("The saved image could not be read: {e}")))?;
+        let len = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
+        d.show_media(kind, &mut f, len, &mut |p| (self.tell)(Event::Upload(p)))
+    }
+
+    /// Sends the lights when due and returns when they are due next.
+    fn lights(&mut self, d: &mut Device) -> Result<Option<Instant>, String> {
+        let now = Instant::now();
+        let store_at = if let Store::At(t) = self.store { Some(t) } else { None };
+        let due = [self.next_lights, store_at].into_iter().flatten().min();
+        if self.store != Store::BeforeScreen && due.is_none_or(|t| now < t) { return Ok(due); }
+        let (lights, test) = { let w = self.shared.0.lock().unwrap(); (w.lights.clone(), w.test_until) };
+        let testing = test.is_some_and(|t| now < t);
+        // An effect is only stored before the screen changes: storing pauses it for a moment.
+        let before_screen = self.store == Store::BeforeScreen;
+        let store = before_screen || store_at.is_some_and(|t| now >= t);
+        if store { self.store = Store::No; }
+        let (mut moving, mut any) = (false, false);
+        for (zone, l) in [Zone::Ring, Zone::Fans].into_iter().zip(&lights) {
+            let rings = d.rings(zone).to_vec();
+            if l.mode == Mode::Unchanged || rings.is_empty() { continue; }
+            any = true;
+            let picture = if testing { light::test_pattern(&rings) } else { l.frame(&rings, (now - self.start).as_secs_f64()) };
+            d.set_lights(zone, &picture, store && !testing && (before_screen || !l.animated()))?;
+            moving |= l.animated();
+        }
+        self.next_lights = any.then(|| now + if moving && !testing { LIGHT_INTERVAL } else if now < self.repaint_until { SECOND } else { REFRESH });
+        if let Some(t) = test.filter(|_| any) {
+            if testing { self.next_lights = self.next_lights.map(|n| n.min(t)); }
+            else {
+                let mut w = self.shared.0.lock().unwrap();
+                if w.test_until == test { w.test_until = None; self.store = Store::At(now + STORE_DELAY); }
+            }
+        }
+        Ok([self.next_lights, if let Store::At(t) = self.store { Some(t) } else { None }].into_iter().flatten().min())
+    }
+}

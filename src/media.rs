@@ -1,0 +1,384 @@
+//! Reads GIFs and images with Windows' own decoder and converts them for the cooler's screen.
+
+use crate::area::Area;
+use crate::device::{LcdKind, LCD_SIZE, LCD_UNITS};
+use crate::win::*;
+use std::ptr::null_mut;
+use std::sync::OnceLock;
+
+fn start_gdiplus() {
+    static STARTED: OnceLock<usize> = OnceLock::new();
+    STARTED.get_or_init(|| unsafe {
+        let mut token = 0;
+        GdiplusStartup(&mut token, &GdiplusStartupInput { version: 1, debug: 0, no_thread: 0, no_codecs: 0 }, null_mut());
+        token
+    });
+}
+
+/// A GIF or still image, rendered to square frames on request.
+pub struct MediaFile {
+    image: Ptr,
+    stream: Ptr,
+    dimension: GUID,
+    pub width: u32,
+    pub height: u32,
+    /// Per-frame delay in hundredths of a second. One entry for a still image.
+    pub delays: Vec<u32>,
+}
+
+unsafe impl Send for MediaFile {}
+
+impl Drop for MediaFile {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.image.is_null() { GdipDisposeImage(self.image); }
+            if !self.stream.is_null() {
+                // IUnknown::Release is the third entry of every COM table.
+                let table = *(self.stream as *const *const usize);
+                let release: unsafe extern "system" fn(Ptr) -> u32 = std::mem::transmute(*table.add(2));
+                release(self.stream);
+            }
+        }
+    }
+}
+
+impl MediaFile {
+    pub fn open(path: &std::path::Path) -> Result<MediaFile, String> {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        start_gdiplus();
+        const FRAME_DELAY: u32 = 0x5100;
+        const GIF: GUID = GUID(0xb96b3cb0, 0x0728, 0x11d3, [0x9d, 0x7b, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e]);
+        unsafe {
+            let mut m = MediaFile { image: null_mut(), stream: SHCreateMemStream(bytes.as_ptr(), bytes.len() as u32), dimension: GUID::default(), width: 0, height: 0, delays: vec![] };
+            if m.stream.is_null() || GdipLoadImageFromStream(m.stream, &mut m.image) != 0 { return Err("This file is not an image Windows can read.".into()); }
+            GdipGetImageWidth(m.image, &mut m.width);
+            GdipGetImageHeight(m.image, &mut m.height);
+            if m.width == 0 || m.height == 0 { return Err("This image is empty.".into()); }
+            let mut format = GUID::default();
+            GdipGetImageRawFormat(m.image, &mut format);
+            let mut frames = 1;
+            if format == GIF {
+                GdipImageGetFrameDimensionsList(m.image, &mut m.dimension, 1);
+                GdipImageGetFrameCount(m.image, &m.dimension, &mut frames);
+            }
+            let mut raw: Vec<u32> = vec![];
+            let mut size = 0;
+            if frames > 1 && GdipGetPropertyItemSize(m.image, FRAME_DELAY, &mut size) == 0 {
+                // A header of 24 bytes, then the values the header points to.
+                let mut buf = vec![0u64; size as usize / 8 + 1];
+                if GdipGetPropertyItem(m.image, FRAME_DELAY, size, buf.as_mut_ptr() as *mut u8) == 0 {
+                    let head = buf.as_ptr() as *const u32;
+                    let (n, p) = (*head.add(1) as usize / 4, *(head.add(4) as *const *const u32));
+                    raw = std::slice::from_raw_parts(p, n).to_vec();
+                }
+            }
+            // Browsers also treat 0 and 1 as 10.
+            m.delays = (0..frames.max(1) as usize).map(|i| raw.get(i).copied().filter(|&d| d >= 2).unwrap_or(10)).collect();
+            Ok(m)
+        }
+    }
+
+    pub fn frames(&self) -> usize { self.delays.len() }
+    pub fn whole(&self) -> Area { Area::whole(self.width as f64, self.height as f64) }
+
+    /// Renders part of a frame as size x size 0x00RRGGBB pixels on black. `turns` are clockwise quarter turns.
+    pub fn render(&self, frame: usize, size: usize, area: Area, turns: i32, px: &mut Vec<u32>) {
+        const RGB32: i32 = 0x22009; // 32 bits per pixel, the fourth byte unused
+        const HIGH_QUALITY_BICUBIC: i32 = 7;
+        const HIGH_QUALITY: i32 = 2;
+        const TILE_FLIP_XY: i32 = 3;
+        const PIXELS: i32 = 2;
+        px.clear();
+        px.resize(size * size, 0);
+        let (w, h) = (self.width as f64, self.height as f64);
+        unsafe {
+            if self.frames() > 1 { GdipImageSelectActiveFrame(self.image, &self.dimension, frame as u32); }
+            let (mut bmp, mut g, mut attr) = (null_mut(), null_mut(), null_mut());
+            GdipCreateBitmapFromScan0(size as i32, size as i32, size as i32 * 4, RGB32, px.as_mut_ptr() as *mut u8, &mut bmp);
+            GdipGetImageGraphicsContext(bmp, &mut g);
+            GdipSetInterpolationMode(g, HIGH_QUALITY_BICUBIC);
+            GdipSetPixelOffsetMode(g, HIGH_QUALITY);
+            GdipCreateImageAttributes(&mut attr);
+            GdipSetImageAttributesWrapMode(attr, TILE_FLIP_XY, 0, 0); // avoids dark fringes at the edges
+            let a = area.clamped(w, h);
+            let side = a.size * w.min(h);
+            let s = size as f64 / side;
+            let (left, top) = (a.x * w - side / 2.0, a.y * h - side / 2.0);
+            // Only the part of the picture inside the area is drawn, so a tight area stays fast.
+            let (x0, y0, x1, y1) = (left.max(0.0), top.max(0.0), w.min(left + side), h.min(top + side));
+            let at = |x: f64, y: f64| PointF { x: ((x - left) * s) as f32, y: ((y - top) * s) as f32 };
+            let corners = [at(x0, y0), at(x1, y0), at(x0, y1)];
+            GdipDrawImagePointsRect(g, self.image, corners.as_ptr(), 3, x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32, PIXELS, attr, null_mut(), null_mut());
+            GdipDisposeImageAttributes(attr);
+            GdipDeleteGraphics(g);
+            GdipDisposeImage(bmp);
+        }
+        for p in px.iter_mut() { *p &= 0xFFFFFF; }
+        if turns & 3 != 0 {
+            let src = std::mem::replace(px, vec![0; size * size]);
+            let n = size - 1;
+            for y in 0..size {
+                for x in 0..size {
+                    px[y * size + x] = match turns & 3 { 1 => src[(n - x) * size + y], 2 => src[(n - y) * size + n - x], _ => src[x * size + n - y] };
+                }
+            }
+        }
+    }
+}
+
+// ---- fitting into the screen's memory -------------------------------------------
+
+pub struct Converted { pub kind: LcdKind, pub data: Vec<u8>, pub used: usize, pub total: usize, pub colors: usize }
+
+#[derive(Clone, Copy)]
+struct Level { colors: usize, dither: bool, step: usize }
+const fn level(colors: usize, dither: bool, step: usize) -> Level { Level { colors, dither, step } }
+
+/// From best to smallest. The first that fits in the screen's memory is used.
+const LEVELS: [Level; 12] = [
+    level(256, true, 1), level(256, false, 1), level(128, false, 1), level(64, false, 1), level(64, false, 2), level(32, false, 2),
+    level(32, false, 3), level(32, false, 4), level(32, false, 6), level(16, false, 8), level(16, false, 12), level(16, false, 20),
+];
+
+pub const DEFAULT_LIMIT: usize = (LCD_UNITS - 1) * 1024;
+
+/// Converts for the screen. `progress` gets the part done and returns false to stop.
+pub fn encode(m: &MediaFile, area: Area, turns: i32, limit: usize, progress: &mut dyn FnMut(f64) -> bool) -> Result<Converted, String> {
+    let total = m.frames();
+    if total == 1 {
+        let mut px = vec![];
+        m.render(0, LCD_SIZE, area, turns, &mut px);
+        let data = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 0]).collect();
+        return Ok(Converted { kind: LcdKind::Static, data, used: 1, total: 1, colors: 0 });
+    }
+    for l in LEVELS {
+        if total / l.step < 2 && l.step > 1 { break; }
+        if estimate(m, area, turns, l) > limit as f64 * 1.1 { continue; }
+        if let Some(data) = try_encode(m, area, turns, l, limit, progress)? {
+            return Ok(Converted { kind: LcdKind::Gif, data, used: total.div_ceil(l.step), total, colors: l.colors });
+        }
+    }
+    Err("This GIF is too long for the screen's 24 MB memory. Try a shorter one.".into())
+}
+
+/// The size expected from converting up to five frames.
+fn estimate(m: &MediaFile, area: Area, turns: i32, l: Level) -> f64 {
+    let frames = m.frames().div_ceil(l.step);
+    let samples = 5.min(frames - 1);
+    let mut sum = 0;
+    let mut px = vec![];
+    for s in 0..samples {
+        let f = (1 + s * (frames - 1) / samples) * l.step;
+        let mut w = GifWriter::new(LCD_SIZE, l.colors, l.dither);
+        m.render(f - l.step, LCD_SIZE, area, turns, &mut px);
+        w.skip(&px);
+        m.render(f, LCD_SIZE, area, turns, &mut px);
+        w.add(&px, 1);
+        sum += w.out.len();
+    }
+    sum as f64 / samples as f64 * frames as f64
+}
+
+fn try_encode(m: &MediaFile, area: Area, turns: i32, l: Level, limit: usize, progress: &mut dyn FnMut(f64) -> bool) -> Result<Option<Vec<u8>>, String> {
+    let mut w = GifWriter::new(LCD_SIZE, l.colors, l.dither);
+    let mut px = vec![];
+    for (i, d) in m.delays.chunks(l.step).enumerate() {
+        m.render(i * l.step, LCD_SIZE, area, turns, &mut px);
+        w.add(&px, d.iter().sum());
+        if w.out.len() >= limit { return Ok(None); }
+        if !progress((i * l.step + 1) as f64 / m.frames() as f64) { return Err("Stopped.".into()); }
+    }
+    w.out.push(0x3B);
+    Ok(Some(w.out))
+}
+
+// ---- GIF writing ----------------------------------------------------------------
+
+const BAYER: [i32; 64] = [
+    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26,
+    12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
+    3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25,
+    15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+];
+
+/// How much brighter or darker a pixel counts before rounding, so flat areas blend instead of banding.
+pub fn bayer(x: usize, y: usize) -> i32 { BAYER[(y & 7) * 8 + (x & 7)] - 32 }
+
+const CELLS: usize = 32768;
+#[derive(Clone, Copy, Default)]
+struct Cell { n: u32, r: u32, g: u32, b: u32 }
+
+struct Group { cells: Vec<u16>, count: u64, axis: u32, range: i32 }
+
+impl Group {
+    fn new(cells: Vec<u16>, all: &[Cell]) -> Group {
+        let mut g = Group { count: cells.iter().map(|&c| all[c as usize].n as u64).sum(), cells, axis: 0, range: -1 };
+        for shift in [5, 10, 0] { // green first: the eye is most sensitive to it
+            let (lo, hi) = g.cells.iter().fold((31, 0), |(lo, hi), c| { let v = (c >> shift & 31) as i32; (v.min(lo), v.max(hi)) });
+            if hi - lo > g.range { g.range = hi - lo; g.axis = shift; }
+        }
+        g
+    }
+}
+
+const HASH: usize = 16384;
+
+/// Writes a looping GIF with one palette per frame. Each frame stores only the rectangle
+/// that changed since the previous one.
+pub struct GifWriter {
+    pub out: Vec<u8>,
+    size: usize,
+    max_colors: usize,
+    dither: bool,
+    previous: Vec<u32>,
+    cells: Vec<Cell>,
+    hash: Vec<(u32, u32, u32)>, // stamp, key, code
+    stamp: u32,
+}
+
+impl GifWriter {
+    pub fn new(size: usize, max_colors: usize, dither: bool) -> GifWriter {
+        let mut out = b"GIF89a".to_vec();
+        let s = (size as u16).to_le_bytes();
+        out.extend([s[0], s[1], s[0], s[1], 0x70, 0, 0]); // no global palette
+        out.extend(b"\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00"); // loop forever
+        GifWriter { out, size, max_colors, dither, previous: vec![], cells: vec![Cell::default(); CELLS], hash: vec![(0, 0, 0); HASH], stamp: 0 }
+    }
+
+    fn short(&mut self, v: usize) { self.out.extend((v as u16).to_le_bytes()); }
+
+    /// Takes a frame as already on screen without writing it.
+    pub fn skip(&mut self, px: &[u32]) { self.previous = px.to_vec(); }
+
+    /// The rectangle that differs from the previous frame: left, top, width, height.
+    fn changed(&self, px: &[u32]) -> (usize, usize, usize, usize) {
+        let n = self.size;
+        if self.previous.is_empty() { return (0, 0, n, n); }
+        let (mut x0, mut x1, mut y0, mut y1) = (n, 0, n, 0);
+        for (y, (a, b)) in px.chunks_exact(n).zip(self.previous.chunks_exact(n)).enumerate() {
+            if a == b { continue; }
+            let first = a.iter().zip(b).position(|(p, q)| p != q).unwrap();
+            let last = a.iter().zip(b).rposition(|(p, q)| p != q).unwrap();
+            x0 = x0.min(first);
+            x1 = x1.max(last);
+            y0 = y0.min(y);
+            y1 = y;
+        }
+        if x0 == n { return (0, 0, 1, 1); } // unchanged: one pixel keeps the timing
+        (x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+    }
+
+    pub fn add(&mut self, px: &[u32], delay: u32) {
+        let (x0, y0, w, h) = self.changed(px);
+        let (palette, idx) = self.quantize(px, x0, y0, w, h);
+        self.previous.clear();
+        self.previous.extend_from_slice(px);
+        let mut bits = 2;
+        while 1 << bits < palette.len() { bits += 1; }
+
+        self.out.extend([0x21, 0xF9, 4, 1 << 2]); // leave the frame in place for the next one
+        self.short(delay.min(65535) as usize);
+        self.out.extend([0, 0, 0x2C]);
+        for v in [x0, y0, w, h] { self.short(v); }
+        self.out.push(0x80 | (bits - 1) as u8);
+        for i in 0..1 << bits {
+            let c = palette.get(i).copied().unwrap_or(0);
+            self.out.extend([(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+        }
+        self.lzw(&idx, bits);
+    }
+
+    /// Colour reduction: median cut over 15-bit colour cells.
+    fn quantize(&mut self, px: &[u32], x0: usize, y0: usize, w: usize, h: usize) -> (Vec<u32>, Vec<u8>) {
+        self.cells.fill(Cell::default());
+        let mut at = Vec::with_capacity(w * h);
+        for y in y0..y0 + h {
+            for x in x0..x0 + w {
+                let c = px[y * self.size + x];
+                let (r, g, b) = (c >> 16 & 255, c >> 8 & 255, c & 255);
+                let d = if self.dither { bayer(x, y) >> 3 } else { 0 }; // -4 to 3: half a cell
+                let near = |v: u32| ((v as i32 + d).clamp(0, 255) >> 3) as usize;
+                let cell = near(r) << 10 | near(g) << 5 | near(b);
+                at.push(cell as u16);
+                let s = &mut self.cells[cell];
+                s.n += 1; s.r += r; s.g += g; s.b += b;
+            }
+        }
+        let used: Vec<u16> = (0..CELLS as u16).filter(|&c| self.cells[c as usize].n > 0).collect();
+        let mut groups = vec![Group::new(used, &self.cells)];
+        while groups.len() < self.max_colors {
+            let score = |g: &Group| g.range as f64 * (g.count as f64).sqrt();
+            let best = (0..groups.len()).max_by(|&a, &b| score(&groups[a]).total_cmp(&score(&groups[b]))).unwrap();
+            if groups[best].range <= 0 { break; }
+            let mut g = groups.swap_remove(best);
+            g.cells.sort_unstable_by_key(|c| (c >> g.axis & 31, *c));
+            let (mut run, mut cut) = (0, 1);
+            for (i, &c) in g.cells[..g.cells.len() - 1].iter().enumerate() {
+                run += self.cells[c as usize].n as u64;
+                cut = i + 1;
+                if run >= g.count / 2 { break; }
+            }
+            let right = g.cells.split_off(cut);
+            groups.push(Group::new(g.cells, &self.cells));
+            groups.push(Group::new(right, &self.cells));
+        }
+        let mut map = vec![0u8; CELLS];
+        let palette = groups.iter().enumerate().map(|(i, group)| {
+            let (mut r, mut g, mut b) = (0u64, 0u64, 0u64);
+            for &c in &group.cells {
+                let s = self.cells[c as usize];
+                r += s.r as u64; g += s.g as u64; b += s.b as u64;
+                map[c as usize] = i as u8;
+            }
+            let n = group.count;
+            (((r + n / 2) / n) << 16 | ((g + n / 2) / n) << 8 | (b + n / 2) / n) as u32
+        }).collect();
+        (palette, at.iter().map(|&c| map[c as usize]).collect())
+    }
+
+    fn lzw(&mut self, data: &[u8], min_bits: u32) {
+        self.out.push(min_bits as u8);
+        let mut block = Vec::with_capacity(255);
+        let (mut buf, mut held) = (0u32, 0u32);
+        let out = &mut self.out;
+        let mut put = |out: &mut Vec<u8>, b: u8| {
+            block.push(b);
+            if block.len() == 255 { out.push(255); out.append(&mut block); }
+        };
+        let mut emit = |out: &mut Vec<u8>, code: u32, width: u32, last: bool| {
+            buf |= code << held;
+            held += width;
+            while held >= 8 { put(out, buf as u8); buf >>= 8; held -= 8; }
+            if last && held > 0 { put(out, buf as u8); }
+        };
+        let clear = 1u32 << min_bits;
+        let (mut width, mut next) = (min_bits + 1, clear + 2);
+        self.stamp += 1;
+        emit(out, clear, width, false);
+        let mut prefix = data[0] as u32;
+        for &b in &data[1..] {
+            let key = prefix << 8 | b as u32;
+            let mut slot = (key.wrapping_mul(2654435761) >> 18) as usize;
+            while self.hash[slot].0 == self.stamp && self.hash[slot].1 != key { slot = (slot + 1) & (HASH - 1); }
+            if self.hash[slot].0 == self.stamp { prefix = self.hash[slot].2; continue; }
+            emit(out, prefix, width, false);
+            if next == 4096 {
+                emit(out, clear, width, false);
+                width = min_bits + 1;
+                next = clear + 2;
+                self.stamp += 1;
+            } else {
+                // The decoder is one entry behind, so the width grows when this code is added.
+                if next == 1 << width { width += 1; }
+                self.hash[slot] = (self.stamp, key, next);
+                next += 1;
+            }
+            prefix = b as u32;
+        }
+        emit(out, prefix, width, false);
+        if next == 1 << width && width < 12 { width += 1; }
+        emit(out, clear + 1, width, true);
+        if !block.is_empty() { out.push(block.len() as u8); out.append(&mut block); }
+        out.push(0);
+    }
+}

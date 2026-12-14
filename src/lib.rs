@@ -1,0 +1,26 @@
+//! Kraken Control: pump, fan, light and screen control for the NZXT Kraken Elite V2.
+//! Uses nothing but Windows itself and the Rust standard library.
+
+pub mod area;
+pub mod cpu;
+pub mod curve;
+pub mod device;
+pub mod diag;
+pub mod install;
+pub mod light;
+pub mod media;
+pub mod paint;
+pub mod sensor;
+pub mod service;
+pub mod settings;
+pub mod sim;
+pub mod ui;
+pub mod usb;
+pub mod util;
+pub mod win;
+pub mod worker;
+
+#[cfg(test)]
+mod tests;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

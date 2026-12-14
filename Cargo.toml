@@ -1,0 +1,29 @@
+[package]
+name = "kraken"
+version = "2.0.0"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "KrakenControl"
+path = "src/app/main.rs"
+
+[[bin]]
+name = "KrakenSensor"
+path = "src/sensor_main.rs"
+
+[[bin]]
+name = "KrakenControlSetup"
+path = "src/setup_main.rs"
+
+[profile.release]
+opt-level = 2
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.test]
+opt-level = 2
