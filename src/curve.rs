@@ -74,28 +74,33 @@ pub struct Speed {
     pub mode: SpeedMode,
     pub source: TempSource,
     pub fixed: i32,
+    /// The highest speed the curves may ask for, in percent.
+    pub max: i32,
     pub cpu_custom: Curve,
     pub custom: Curve,
 }
 
 impl Default for Speed {
-    fn default() -> Self { Speed { mode: SpeedMode::Balanced, source: TempSource::Cpu, fixed: 70, cpu_custom: vec![], custom: vec![] } }
+    fn default() -> Self { Speed { mode: SpeedMode::Balanced, source: TempSource::Cpu, fixed: 70, max: 100, cpu_custom: vec![], custom: vec![] } }
 }
 
 fn sorted(c: &Curve) -> Curve { let mut c = c.clone(); c.sort_by(|a, b| a.temp.total_cmp(&b.temp)); c }
+
+/// No point above the chosen top speed.
+fn capped(mut c: Curve, max: i32) -> Curve { for p in &mut c { p.duty = p.duty.min(max as f64); } c }
 
 impl Speed {
     /// The curve to store in the cooler for the chosen mode.
     pub fn liquid_curve(&self, ch: Channel) -> Curve {
         match self.mode {
             SpeedMode::Fixed => points(&[(MIN_TEMP as i32, self.fixed)]),
-            SpeedMode::Custom if !self.custom.is_empty() => sorted(&self.custom),
-            m => liquid_preset(ch, m),
+            SpeedMode::Custom if !self.custom.is_empty() => capped(sorted(&self.custom), self.max),
+            m => capped(liquid_preset(ch, m), self.max),
         }
     }
 
     pub fn cpu_curve(&self, ch: Channel) -> Curve {
-        if self.mode == SpeedMode::Custom && !self.cpu_custom.is_empty() { sorted(&self.cpu_custom) } else { cpu_preset(ch, self.mode) }
+        capped(if self.mode == SpeedMode::Custom && !self.cpu_custom.is_empty() { sorted(&self.cpu_custom) } else { cpu_preset(ch, self.mode) }, self.max)
     }
 
     pub fn wants_cpu(&self) -> bool { self.mode != SpeedMode::Fixed && self.source == TempSource::Cpu }
@@ -115,6 +120,7 @@ impl Speed {
 pub struct Editor {
     pub points: Curve,
     pub min_duty: i32,
+    pub max_duty: i32,
     /// Right end of the temperature axis, where the speed is always 100 %.
     pub max_t: f64,
     pub w: f64,
@@ -130,7 +136,7 @@ impl Editor {
     pub const BOTTOM: f64 = 24.0;
     const GRAB: f64 = 16.0;
 
-    pub fn new(min_duty: i32) -> Self { Editor { points: vec![], min_duty, max_t: CRITICAL, w: 500.0, h: 150.0, drag: None, hover: None } }
+    pub fn new(min_duty: i32) -> Self { Editor { points: vec![], min_duty, max_duty: 100, max_t: CRITICAL, w: 500.0, h: 150.0, drag: None, hover: None } }
 
     pub fn screen(&self, t: f64, d: f64) -> (f64, f64) {
         (Self::LEFT + (t - MIN_TEMP) / (self.max_t - MIN_TEMP) * (self.w - Self::LEFT - Self::RIGHT),
@@ -140,7 +146,7 @@ impl Editor {
     fn value(&self, p: (f64, f64)) -> Point {
         let t = MIN_TEMP + (p.0 - Self::LEFT) / (self.w - Self::LEFT - Self::RIGHT) * (self.max_t - MIN_TEMP);
         let d = 100.0 * (1.0 - (p.1 - Self::TOP) / (self.h - Self::TOP - Self::BOTTOM));
-        Point { temp: t.clamp(MIN_TEMP, self.max_t - 1.0).round(), duty: d.clamp(self.min_duty as f64, 100.0).round() }
+        Point { temp: t.clamp(MIN_TEMP, self.max_t - 1.0).round(), duty: d.clamp(self.min_duty as f64, self.max_duty.max(self.min_duty) as f64).round() }
     }
 
     pub fn hit(&self, p: (f64, f64)) -> Option<usize> {

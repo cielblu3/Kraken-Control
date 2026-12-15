@@ -197,6 +197,64 @@ fn settings_file() {
     assert_eq!(Settings::load(), Settings::default());
     assert_eq!(Settings::parse("<AppSettings><Pump><Mode>Quiet</Mode><Custom /></Pump><MediaPath /></AppSettings>").unwrap().pump.mode, SpeedMode::Quiet);
     for bad in ["", "<", "<a", "<a>", "</a>", "<a></b>", "<a b=\"", "<AppSettings><Pump></AppSettings>"] { assert!(Settings::parse(bad).is_none(), "{bad}"); }
+
+    // A web page is kept apart, so version 1.3 still reads the file and shows no picture.
+    let w = Settings { screen: LcdKind::Web, web: "https://example.com/a?b=1&c=<2>".into(), ..Default::default() };
+    let text = w.text();
+    assert!(text.contains("<Screen>None</Screen>") && text.contains("<WebPage show=\"true\">"), "{text}");
+    assert_eq!(Settings::parse(&text).unwrap(), w);
+    let off = Settings { screen: LcdKind::Gif, ..w.clone() };
+    assert_eq!(Settings::parse(&off.text()).unwrap(), off);
+}
+
+#[test]
+fn live_frames() {
+    // Compression: plain pixels and repeats, longest repeat 62.
+    let px: Vec<u32> = (0..640 * 640).map(|i| if i < 1000 { 0xFF0000 } else if i % 7 == 0 { (i as u32).wrapping_mul(2654435761) & 0xFFFFFF } else { 0x00FF00 }).collect();
+    let q = q565(&px, 640, 640, 0);
+    let (w, back) = q565_pixels(&q).unwrap();
+    assert_eq!(w, 640);
+    let to565 = |p: u32| ((p >> 8 & 0xF800) | (p >> 5 & 0x07E0) | (p >> 3 & 0x1F)) as u16;
+    assert!(back.iter().zip(&px).all(|(a, b)| *a == to565(*b)));
+    assert!(q.len() <= STREAM_LIMIT);
+    assert!(q565(&[0; 640 * 640], 640, 640, 0).len() < 7000, "black is about 6.6 KB");
+    let worst: Vec<u32> = (0..640 * 640).map(|i| (i as u32).wrapping_mul(40503) & 0xFFFFFF).collect();
+    assert!(q565(&worst, 640, 640, 0).len() <= STREAM_LIMIT);
+    assert!(q565(&px, 640, 640, 2).len() < q.len(), "dropping bits makes longer repeats");
+
+    // The screen confirms each frame before it is sent.
+    let p = pipe();
+    let mut d = open(&p);
+    d.stream_frame(&q).unwrap();
+    d.stream_frame(&q).unwrap();
+    { let s = sim(&p); assert_eq!((s.frames, s.unasked_frames), (2, 0)); assert_eq!(s.live.as_ref(), Some(&q)); }
+    assert!(matches!(d.stream_frame(b"not a frame"), Err(Error::Screen(_))));
+
+    // Through the worker: a picture of a page, rotated, repeated now and then, never faster than 10 a second.
+    let p = pipe();
+    let w = worker(&p, Arc::new(Mutex::new(Some(50.0))), |_| {});
+    let frames = w.frames();
+    assert!(!frames.wanted());
+    w.set_panel(-1, 1);
+    w.show(LcdKind::Web);
+    sleep(300);
+    assert!(frames.wanted());
+    let bmp = std::fs::read(make_bmp("page.bmp", 640, 640, |x, _| if x < 320 { 0xFF0000 } else { 0x0000FF })).unwrap();
+    for _ in 0..30 { frames.send(bmp.clone()); sleep(20); }
+    sleep(1300);
+    let (n, live) = { let s = sim(&p); (s.frames, s.live.clone().unwrap()) };
+    assert!((2..=4).contains(&n), "{n} frames: one for the picture, then one a second");
+    let (_, back) = q565_pixels(&live).unwrap();
+    // Turned a quarter clockwise, the left half (red) is now on top.
+    assert_eq!((back[10 * 640 + 320], back[630 * 640 + 320]), (0xF800, 0x001F));
+    assert_eq!(sim(&p).unasked_frames, 0);
+    w.show(LcdKind::Temperature);
+    sleep(300);
+    assert!(!frames.wanted());
+    let n = sim(&p).frames;
+    frames.send(bmp);
+    sleep(1200);
+    assert_eq!(sim(&p).frames, n, "no frames once the web page is left");
 }
 
 #[test]
@@ -251,21 +309,23 @@ fn smoothing_and_shared_memory() {
     assert!(r.read().detail.contains("not running"));
     let w = cpu::Writer::new(&name).unwrap();
     assert!(cpu::Writer::new(&name).is_err(), "an existing name is refused");
-    w.write(&Reading { temp: Some(61.5), detail: "CPU Package °".into() });
-    assert_eq!(r.read(), Reading { temp: Some(61.5), detail: "CPU Package °".into() });
-    w.write(&Reading { temp: Some(0.0), detail: "x".into() });
+    w.write(&Reading { temp: Some(61.5), detail: "CPU Package °".into(), power: None });
+    assert_eq!(r.read(), Reading { temp: Some(61.5), detail: "CPU Package °".into(), power: None });
+    w.write(&Reading { temp: Some(61.5), detail: "x".into(), power: Some(87.5) });
+    assert_eq!(r.read().power, Some(87.5), "power passed along");
+    w.write(&Reading { temp: Some(0.0), detail: "x".into(), power: None });
     assert!(r.read().temp.is_none(), "zero is not a temperature");
-    w.write(&Reading { temp: Some(50.0), detail: "x".into() });
+    w.write(&Reading { temp: Some(50.0), detail: "x".into(), power: None });
     sleep(5300);
     assert!(r.read().temp.is_none(), "old readings are refused");
-    w.write(&Reading { temp: Some(51.0), detail: "x".into() });
+    w.write(&Reading { temp: Some(51.0), detail: "x".into(), power: None });
     assert_eq!(r.read().temp, Some(51.0), "recovers");
 }
 
 fn worker(p: &SimPipe, cpu: Arc<Mutex<Option<f64>>>, tell: impl Fn(Event) + Send + 'static) -> Worker {
     let q = p.clone();
     dir();
-    Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(d) }), move || Reading { temp: *cpu.lock().unwrap(), detail: "test".into() }, tell)
+    Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(d) }), move || Reading { temp: *cpu.lock().unwrap(), detail: "test".into(), power: None }, tell)
 }
 
 #[test]

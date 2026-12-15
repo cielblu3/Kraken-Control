@@ -18,6 +18,10 @@ pub struct Settings {
     pub lights_together: bool,
     pub screen: LcdKind,
     pub media: String,
+    /// The web page shown in Web mode.
+    pub web: String,
+    /// Pictures a second taken of the web page.
+    pub web_fps: u32,
     pub fill: bool,
     /// The area chosen by hand, or none to go by `fill`.
     pub area: Option<Area>,
@@ -33,7 +37,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             pump: Speed::default(), fan: Speed::default(), ring_light: Light::default(), fan_light: Light::default(), lights_together: true,
-            screen: LcdKind::None, media: String::new(), fill: true, area: None, brightness: -1, orientation: -1,
+            screen: LcdKind::None, media: String::new(), web: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false,
         }
     }
@@ -61,14 +65,17 @@ impl Settings {
     pub fn text(&self) -> String {
         let mut s = String::from("<?xml version=\"1.0\"?>\r\n<AppSettings xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\r\n");
         for (name, v) in [("Pump", &self.pump), ("Fan", &self.fan)] {
-            let _ = write!(s, "  <{name}>\r\n    <Source>{:?}</Source>\r\n    <CpuCustom>{}</CpuCustom>\r\n    <Mode>{:?}</Mode>\r\n    <FixedDuty>{}</FixedDuty>\r\n    <Custom>{}</Custom>\r\n  </{name}>\r\n",
-                v.source, curve_text(&v.cpu_custom), v.mode, v.fixed, curve_text(&v.custom));
+            let _ = write!(s, "  <{name}>\r\n    <Source>{:?}</Source>\r\n    <CpuCustom>{}</CpuCustom>\r\n    <Mode>{:?}</Mode>\r\n    <FixedDuty>{}</FixedDuty>\r\n    <MaxDuty>{}</MaxDuty>\r\n    <Custom>{}</Custom>\r\n  </{name}>\r\n",
+                v.source, curve_text(&v.cpu_custom), v.mode, v.fixed, v.max, curve_text(&v.custom));
         }
         for (name, v) in [("RingLight", &self.ring_light), ("FanLight", &self.fan_light)] {
             let colors: String = v.colors.iter().map(|c| format!("<int>{c}</int>")).collect();
             let _ = write!(s, "  <{name}>\r\n    <Mode>{:?}</Mode>\r\n    <Colors>{colors}</Colors>\r\n    <Brightness>{}</Brightness>\r\n    <Speed>{:?}</Speed>\r\n  </{name}>\r\n", v.mode, v.brightness, v.pace);
         }
-        let _ = write!(s, "  <LightsTogether>{}</LightsTogether>\r\n  <Screen>{:?}</Screen>\r\n  <MediaPath>{}</MediaPath>\r\n  <Fill>{}</Fill>\r\n", self.lights_together, self.screen, escape(&self.media), self.fill);
+        let _ = write!(s, "  <LightsTogether>{}</LightsTogether>\r\n  <Screen>{:?}</Screen>\r\n  <MediaPath>{}</MediaPath>\r\n  <Fill>{}</Fill>\r\n", self.lights_together,
+            if self.screen == LcdKind::Web { LcdKind::None } else { self.screen }, escape(&self.media), self.fill); // so version 1.3 can still read it
+        if !self.web.is_empty() { let _ = write!(s, "  <WebPage show=\"{}\">{}</WebPage>\r\n", self.screen == LcdKind::Web, escape(&self.web)); }
+        let _ = write!(s, "  <WebFrameRate>{}</WebFrameRate>\r\n", self.web_fps);
         if let Some(a) = self.area { let _ = write!(s, "  <Area>\r\n    <X>{}</X>\r\n    <Y>{}</Y>\r\n    <Size>{}</Size>\r\n  </Area>\r\n", a.x, a.y, a.size); }
         let _ = write!(s, "  <Brightness>{}</Brightness>\r\n  <Orientation>{}</Orientation>\r\n  <KeepInTray>{}</KeepInTray>\r\n  <ShowTray>{}</ShowTray>\r\n  <TrayHintShown>{}</TrayHintShown>\r\n</AppSettings>\r\n",
             self.brightness, self.orientation, self.keep_running, self.show_tray, self.tray_hint_shown);
@@ -88,6 +95,8 @@ impl Settings {
                 "LightsTogether" => s.lights_together = n.text == "true",
                 "Screen" => s.screen = pick(&n.text, &[LcdKind::None, LcdKind::Temperature, LcdKind::Static, LcdKind::Gif], s.screen),
                 "MediaPath" => s.media = n.text.clone(),
+                "WebPage" => { s.web = n.text.clone(); if n.attribute("show") == Some("true") && !s.web.is_empty() { s.screen = LcdKind::Web; } }
+                "WebFrameRate" => s.web_fps = match n.text.parse().unwrap_or(15) { ..=22 => 15, 23..=45 => 30, _ => 60 },
                 "Fill" => s.fill = n.text == "true",
                 "Area" => s.area = (|| Some(Area { x: n.number("X")?, y: n.number("Y")?, size: n.number("Size")? }))(),
                 "Brightness" => s.brightness = n.text.parse().unwrap_or(-1).clamp(-1, 100),
@@ -112,6 +121,7 @@ fn speed(n: &Node) -> Speed {
         mode: pick(n.value("Mode"), &[Quiet, Balanced, Performance, Custom, Fixed], d.mode),
         source: pick(n.value("Source"), &[TempSource::Cpu, TempSource::Liquid], d.source),
         fixed: n.value("FixedDuty").parse().unwrap_or(d.fixed).clamp(0, 100),
+        max: n.value("MaxDuty").parse().unwrap_or(d.max).clamp(30, 100),
         cpu_custom: n.curve("CpuCustom"),
         custom: n.curve("Custom"),
     }
@@ -188,6 +198,7 @@ impl Node {
 
     fn child(&self, name: &str) -> Option<&Node> { self.children.iter().find(|c| c.name == name) }
     fn value(&self, name: &str) -> &str { self.child(name).map_or("", |c| &c.text) }
+    fn attribute(&self, name: &str) -> Option<&str> { self.attributes.iter().find(|a| a.0 == name).map(|a| a.1.as_str()) }
     fn number(&self, name: &str) -> Option<f64> { self.value(name).parse().ok().filter(|v: &f64| v.is_finite()) }
     fn curve(&self, name: &str) -> Curve {
         let Some(c) = self.child(name) else { return vec![] };

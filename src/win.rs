@@ -58,6 +58,10 @@ pub struct NOTIFYICONDATAW {
 pub struct OVERLAPPED { pub internal: usize, pub internal_high: usize, pub offset: u32, pub offset_high: u32, pub event: H }
 
 #[repr(C)]
+#[derive(Default)]
+pub struct MEMORYSTATUSEX { pub size: u32, pub load: u32, pub total: u64, pub free: u64, pub rest: [u64; 5] }
+
+#[repr(C)]
 pub struct SECURITY_ATTRIBUTES { pub size: u32, pub descriptor: Ptr, pub inherit: i32 }
 
 #[repr(C)]
@@ -124,6 +128,7 @@ extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> H;
     pub fn LoadLibraryExW(name: *const u16, file: H, flags: u32) -> H;
     pub fn GetProcAddress(module: H, name: *const u8) -> usize;
+    pub fn FreeLibrary(module: H) -> i32;
     pub fn CreateFileMappingW(file: H, sec: *const SECURITY_ATTRIBUTES, protect: u32, hi: u32, lo: u32, name: *const u16) -> H;
     pub fn OpenFileMappingW(access: u32, inherit: i32, name: *const u16) -> H;
     pub fn MapViewOfFile(map: H, access: u32, hi: u32, lo: u32, len: usize) -> *mut u8;
@@ -149,6 +154,8 @@ extern "system" {
     pub fn SizeofResource(module: H, res: H) -> u32;
     pub fn SetThreadAffinityMask(thread: H, mask: usize) -> usize;
     pub fn GetCurrentThread() -> H;
+    pub fn GetSystemTimes(idle: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    pub fn GlobalMemoryStatusEx(m: *mut MEMORYSTATUSEX) -> i32;
 }
 
 #[link(name = "user32")]
@@ -194,6 +201,7 @@ extern "system" {
     pub fn TrackMouseEvent(t: *mut TRACKMOUSEEVENT) -> i32;
     pub fn GetCursorPos(p: *mut POINT) -> i32;
     pub fn ScreenToClient(h: H, p: *mut POINT) -> i32;
+    pub fn ClientToScreen(h: H, p: *mut POINT) -> i32;
     pub fn CreatePopupMenu() -> H;
     pub fn AppendMenuW(m: H, flags: u32, id: usize, text: *const u16) -> i32;
     pub fn TrackPopupMenu(m: H, flags: u32, x: i32, y: i32, r: i32, h: H, rc: *const RECT) -> i32;
@@ -204,6 +212,11 @@ extern "system" {
     pub fn SetClipboardData(format: u32, h: H) -> H;
     pub fn CloseClipboard() -> i32;
     pub fn SendMessageW(h: H, msg: u32, w: usize, l: isize) -> isize;
+    pub fn SetWindowTextW(h: H, s: *const u16) -> i32;
+    pub fn GetWindowTextW(h: H, s: *mut u16, n: i32) -> i32;
+    pub fn GetWindowTextLengthW(h: H) -> i32;
+    pub fn SetFocus(h: H) -> H;
+    pub fn IsWindow(h: H) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -222,6 +235,8 @@ extern "system" {
     pub fn SelectClipRgn(dc: H, rgn: H) -> i32;
     pub fn GdiFlush() -> i32;
     pub fn GetDeviceCaps(dc: H, i: i32) -> i32;
+    pub fn SetBkColor(dc: H, c: u32) -> u32;
+    pub fn CreateSolidBrush(c: u32) -> H;
 }
 
 #[link(name = "shell32")]
@@ -335,6 +350,30 @@ on_demand! { "ntdll.dll";
 on_demand! { "ole32.dll";
     fn CoInitializeEx(r: Ptr, flags: u32) -> i32;
     fn CoCreateInstance(clsid: *const GUID, outer: Ptr, ctx: u32, iid: *const GUID, out: *mut Ptr) -> i32;
+    fn CoTaskMemAlloc(n: usize) -> Ptr;
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct PDH_FMT_COUNTERVALUE { pub status: u32, pub value: f64 }
+
+on_demand! { "pdh.dll";
+    fn PdhOpenQueryW(source: *const u16, user: usize, query: *mut H) -> u32;
+    fn PdhAddEnglishCounterW(query: H, path: *const u16, user: usize, counter: *mut H) -> u32;
+    fn PdhCollectQueryData(query: H) -> u32;
+    fn PdhGetFormattedCounterValue(counter: H, format: u32, kind: *mut u32, v: *mut PDH_FMT_COUNTERVALUE) -> u32;
+    fn PdhCloseQuery(query: H) -> u32;
+    fn PdhGetFormattedCounterArrayW(counter: H, format: u32, size: *mut u32, count: *mut u32, items: Ptr) -> u32;
+}
+
+on_demand! { "gdi32.dll";
+    fn D3DKMTOpenAdapterFromLuid(a: *mut u32) -> i32;
+    fn D3DKMTQueryAdapterInfo(q: Ptr) -> i32;
+    fn D3DKMTCloseAdapter(a: *const u32) -> i32;
+}
+
+on_demand! { "dxgi.dll";
+    fn CreateDXGIFactory1(iid: *const GUID, out: *mut Ptr) -> i32;
 }
 
 on_demand! { "shlwapi.dll";
@@ -372,6 +411,8 @@ on_demand! { "gdiplus.dll";
     fn GdipSetImageAttributesWrapMode(a: Ptr, m: i32, c: u32, clamp: i32) -> i32;
     fn GdipDrawImagePointsRect(g: Ptr, img: Ptr, p: *const PointF, n: i32, x: f32, y: f32, w: f32, h: f32, unit: i32, a: Ptr, cb: Ptr, data: Ptr) -> i32;
     fn GdipImageRotateFlip(img: Ptr, k: i32) -> i32;
+    fn GdipBitmapLockBits(img: Ptr, r: *const [i32; 4], flags: u32, format: i32, d: *mut BitmapData) -> i32;
+    fn GdipBitmapUnlockBits(img: Ptr, d: *mut BitmapData) -> i32;
 }
 
 pub const GENERIC_RW: u32 = 0xC000_0000;
@@ -385,6 +426,7 @@ pub const KEY_READ: u32 = 0x20019 | 0x100; // the 64-bit view
 pub const KEY_WRITE: u32 = 0x20006 | 0x100;
 
 pub const WM_DESTROY: u32 = 2;
+pub const WM_MOVE: u32 = 3;
 pub const WM_SIZE: u32 = 5;
 pub const WM_SETFOCUS: u32 = 7;
 pub const WM_PAINT: u32 = 0xF;

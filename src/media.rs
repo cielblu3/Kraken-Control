@@ -43,8 +43,10 @@ impl Drop for MediaFile {
 }
 
 impl MediaFile {
-    pub fn open(path: &std::path::Path) -> Result<MediaFile, String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    pub fn open(path: &std::path::Path) -> Result<MediaFile, String> { Self::from_bytes(&std::fs::read(path).map_err(|e| e.to_string())?) }
+
+    /// From the bytes of an image file. Windows keeps its own copy.
+    pub fn from_bytes(bytes: &[u8]) -> Result<MediaFile, String> {
         start_gdiplus();
         const FRAME_DELAY: u32 = 0x5100;
         const GIF: GUID = GUID(0xb96b3cb0, 0x0728, 0x11d3, [0x9d, 0x7b, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e]);
@@ -91,7 +93,14 @@ impl MediaFile {
         px.clear();
         px.resize(size * size, 0);
         let (w, h) = (self.width as f64, self.height as f64);
-        unsafe {
+        // A picture that already has the size wanted, such as a web page, is copied as it is.
+        let copied = self.frames() == 1 && self.width as usize == size && self.height as usize == size && area.clamped(w, h).size > 0.999_999 && unsafe {
+            const READ_INTO_OWN: u32 = 1 | 4;
+            let mut d = BitmapData { w: size as u32, h: size as u32, stride: size as i32 * 4, format: RGB32, scan0: px.as_mut_ptr() as *mut u8, reserved: 0 };
+            let r = [0, 0, size as i32, size as i32];
+            GdipBitmapLockBits(self.image, &r, READ_INTO_OWN, RGB32, &mut d) == 0 && GdipBitmapUnlockBits(self.image, &mut d) == 0
+        };
+        if !copied { unsafe {
             if self.frames() > 1 { GdipImageSelectActiveFrame(self.image, &self.dimension, frame as u32); }
             let (mut bmp, mut g, mut attr) = (null_mut(), null_mut(), null_mut());
             GdipCreateBitmapFromScan0(size as i32, size as i32, size as i32 * 4, RGB32, px.as_mut_ptr() as *mut u8, &mut bmp);
@@ -112,7 +121,7 @@ impl MediaFile {
             GdipDisposeImageAttributes(attr);
             GdipDeleteGraphics(g);
             GdipDisposeImage(bmp);
-        }
+        } }
         for p in px.iter_mut() { *p &= 0xFFFFFF; }
         if turns & 3 != 0 {
             let src = std::mem::replace(px, vec![0; size * size]);
@@ -381,4 +390,48 @@ impl GifWriter {
         if !block.is_empty() { out.push(block.len() as u8); out.append(&mut block); }
         out.push(0);
     }
+}
+
+/// Compresses pixels for the screen's live mode: "q565", a variant of QOI with 16-bit colours.
+/// Only plain pixels and repeats are used, the two codes others confirmed on this cooler.
+/// `shift` drops more low bits of each colour, for fewer and longer repeats.
+pub fn q565(px: &[u32], width: usize, height: usize, shift: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(px.len() / 2);
+    out.extend(b"q565");
+    out.extend((width as u16).to_le_bytes());
+    out.extend((height as u16).to_le_bytes());
+    let keep = |c: u32, bits: u32| (c >> (8 - bits + shift)) << shift;
+    let (mut last, mut run) = (u32::MAX, 0u8);
+    for &p in &px[..width * height] {
+        let v = keep(p >> 16 & 255, 5) << 11 | keep(p >> 8 & 255, 6) << 5 | keep(p & 255, 5);
+        if v == last {
+            run += 1;
+            if run == 62 { out.push(0xC0 | 61); run = 0; }
+            continue;
+        }
+        if run > 0 { out.push(0xC0 | (run - 1)); run = 0; }
+        out.push(0xFE);
+        out.extend((v as u16).to_le_bytes());
+        last = v;
+    }
+    if run > 0 { out.push(0xC0 | (run - 1)); }
+    out.push(0xFF);
+    out
+}
+
+/// The pixels of a q565 stream as written by `q565`, for checks.
+pub fn q565_pixels(data: &[u8]) -> Option<(usize, Vec<u16>)> {
+    if !data.starts_with(b"q565") || data.len() < 9 { return None; }
+    let w = u16::from_le_bytes([data[4], data[5]]) as usize;
+    let h = u16::from_le_bytes([data[6], data[7]]) as usize;
+    let (mut px, mut i) = (Vec::with_capacity(w * h), 8);
+    loop {
+        match *data.get(i)? {
+            0xFF => break,
+            0xFE => { px.push(u16::from_le_bytes([*data.get(i + 1)?, *data.get(i + 2)?])); i += 3; }
+            b if b >= 0xC0 => { let last = *px.last()?; px.extend(std::iter::repeat_n(last, (b & 63) as usize + 1)); i += 1; }
+            _ => return None,
+        }
+    }
+    (px.len() == w * h).then_some((w, px))
 }

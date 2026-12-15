@@ -1,4 +1,4 @@
-//! The "Choose visible area" window.
+//! The "Choose Visible Area" window.
 
 use crate::{Msg, Tell};
 use kraken::area::{Area, AreaEditor, Grab, CANVAS};
@@ -32,7 +32,7 @@ const USE: u32 = 5;
 
 pub fn open(owner: H, media: MediaFile, start: Area, tell: Tell) {
     const DIALOG: u32 = 0x80C80000;
-    let hwnd = create_window("KrakenControlArea", "Choose visible area", picker_proc, DIALOG, SIZE, owner);
+    let hwnd = create_window("KrakenControlArea", "Choose Visible Area", picker_proc, DIALOG, SIZE, owner);
     let mut ui = Ui::new(display_scale());
     let mut r = RECT::default();
     unsafe { GetClientRect(hwnd, &mut r) };
@@ -103,9 +103,9 @@ impl Picker {
         let y = FRAME.bottom() + 11.0;
         let mut answer = None;
         if u.button(FILL, rc(20.0, y, 60.0, 34.0), "Fill", Some(RAISED)) { e.set(Area::FILLED); }
-        if u.button(WHOLE, rc(88.0, y, 90.0, 34.0), "Fit whole", Some(RAISED)) { let w = e.whole(); e.set(w); }
+        if u.button(WHOLE, rc(88.0, y, 90.0, 34.0), "Fit Whole", Some(RAISED)) { let w = e.whole(); e.set(w); }
         if u.button(CANCEL, rc(250.0, y, 80.0, 34.0), "Cancel", Some(RAISED)) || ev == Ev::Key(VK_ESCAPE) { answer = Some(None); }
-        if u.button(USE, rc(338.0, y, 122.0, 34.0), "Use this area", Some(PRIMARY)) || (ev == Ev::Key(VK_RETURN) && u.focus <= EDITOR) { answer = Some(Some(e.area())); }
+        if u.button(USE, rc(338.0, y, 122.0, 34.0), "Use This Area", Some(PRIMARY)) || (ev == Ev::Key(VK_RETURN) && u.focus <= EDITOR) { answer = Some(Some(e.area())); }
         if u.end() { unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 0) }; }
         answer
     }

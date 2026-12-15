@@ -4,7 +4,7 @@
 > **This README was written entirely by AI.** The program, its tests and its logo were made by AI as well (Claude, by Anthropic), directed and tried on a real cooler by the owner of this repository.
 
 A small, unofficial replacement for NZXT CAM on Windows, for the **NZXT Kraken Elite V2** (Kraken Elite 2024, USB `1e71:3012`).
-It shows GIFs and images on the pump's screen and controls pump speed, fan speed and RGB lighting.
+It shows GIFs, images and web pages on the pump's screen and controls pump speed, fan speed and RGB lighting.
 
 ![Main window with a GIF preview, a pump curve and a fan curve](screenshots/main.png)
 
@@ -12,12 +12,14 @@ It shows GIFs and images on the pump's screen and controls pump speed, fan speed
 
 - **LCD screen:** show a GIF, an image or the liquid temperature, with brightness and rotation.
 - **Visible area:** choose which part of a picture the round screen shows.
+- **Web pages:** show a page made for NZXT CAM's web integration, such as a design from [NZXT-ESC](https://nzxt-esc.com), with live CPU, RAM and liquid readings. Experimental, see below.
 - **Pump and fans:** Quiet, Balanced and Performance presets, a fixed speed, or a curve you shape yourself.
+- **Max Speed:** set a top speed for the pump and for the fans; the curves never go above it (both still run at 100% once the liquid reaches 59 °C, for safety).
 - **CPU or liquid temperature:** chosen separately for the pump and the fans. CPU curves go up to 100 °C.
 - **RGB lighting:** solid, breathing, fade and rainbow for the pump ring and the fans connected to the pump.
 - **Runs in the background:** starts with Windows if you like, with or without a tray icon.
 - **Light:** 3 to 5 MB of memory in the background, measured in demo mode.
-- **No account:** the app makes no network connections.
+- **No account:** the app makes no network connections of its own. Only a web page you choose loads from the internet.
 
 | Choosing the visible area | Lighting |
 |---|---|
@@ -43,6 +45,9 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
 - CPU curves and moving light effects need the app running. When it closes, the cooler follows its liquid temperature by itself.
 - From 59 °C liquid the pump and fans run at 100 %, whatever the curve says. The pump never goes below 20 %.
 - The screen has 24 MB of memory. Long GIFs are reduced in colours or frames to fit.
+- **Web pages** use Microsoft Edge WebView2, which is part of Windows 11. It starts only while a web page is chosen and closes completely when you pick something else. While it runs it takes about 100 to 200 MB of memory and well under 1 % of the CPU on an 8-core PC. Pictures go to the screen up to 10 times a second, each one confirmed by the cooler.
+  Pick **Web Integration** in the **Show** menu, then **Set Up Web Page** opens a window where you type the address. Pages with a designer, like NZXT-ESC, are set up in that window; then press **Show on the Screen**. The page gets CPU temperature, load, clock and power, graphics card load, temperature, clock and fan speed, RAM use and liquid temperature. Graphics card power in watts is available on NVIDIA cards. **Frame Rate** (15, 30 or 60 pictures a second) sets how smoothly the page moves; lower uses less CPU and GPU.
+  This way of sending pictures was tried on the real cooler by other projects, but not yet with this app. Others found that sending pictures without waiting for the cooler could put it into a recovery mode that only cutting power at the wall undoes; the app always waits and stops after three refused pictures.
 - Screen readers cannot read the window.
 - If something does not work, press **Copy diagnostic report** at the bottom of the window. Settings and the log are in `%APPDATA%\KrakenControl`.
 - `KrakenControl.exe --demo` runs the app with a simulated cooler.
@@ -62,6 +67,7 @@ NZXT publishes no protocol documentation. The protocol facts used here were work
 [liquidctl](https://github.com/liquidctl/liquidctl), [OpenKraken](https://github.com/davidboulay/OpenKraken),
 [OpenRGB](https://openrgb.org) and [sanshoku](https://github.com/ushineko/sanshoku).
 The CPU temperature decoding follows [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) and the Linux k10temp driver.
+The live picture format for web pages and its safety rules come from the protocol notes of the kraken-unleashed project. WebView2 is started the way [OpenWebView2Loader](https://github.com/jchv/OpenWebView2Loader) does, and the readings passed to pages follow [NZXT's web integration types](https://github.com/NZXTCorp/web-integrations-types).
 
 ## License
 

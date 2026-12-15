@@ -14,8 +14,11 @@ static STATUS: AtomicIsize = AtomicIsize::new(0);
 fn main() {
     if std::env::args().any(|a| a == "--probe") {
         // Prints one reading, for checking by hand.
-        let r = Sensor::open().read();
-        println!("{}{}", r.temp.map_or("no temperature, ".into(), |t| format!("{t:.1} C, ")), r.detail);
+        let mut s = Sensor::open();
+        s.read();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let r = s.read();
+        println!("{}{}{}", r.temp.map_or("no temperature, ".into(), |t| format!("{t:.1} C, ")), r.detail, r.power.map_or(String::new(), |w| format!(", {w:.1} W")));
         std::process::exit(r.temp.is_none() as i32);
     }
     let name = wide(NAME);

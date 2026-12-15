@@ -13,6 +13,8 @@ pub const LCD_UNITS: usize = 24320;
 
 const CHUNK: usize = 2 * 1024 * 1024;
 const BUCKETS: u8 = 16;
+/// Largest live frame accepted. A frame of nothing but single pixels is about 1.2 MB.
+pub const STREAM_LIMIT: usize = 640 * 640 * 3 + 9;
 const MAGIC: [u8; 12] = [0x12, 0xFA, 0x01, 0xE8, 0xAB, 0xCD, 0xEF, 0x98, 0x76, 0x54, 0x32, 0x10];
 
 /// The first 64 bytes of a received report, id included.
@@ -30,7 +32,7 @@ pub trait Pipe: Send {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum LcdKind { None, Temperature, Static, Gif }
+pub enum LcdKind { None, Temperature, Static, Gif, Web }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Status { pub liquid: f64, pub pump_rpm: i32, pub pump_duty: i32, pub fan_rpm: i32, pub fan_duty: i32 }
@@ -247,6 +249,20 @@ impl Device {
         if !shown { return screen("The image was sent, but the screen did not switch to it."); }
         log(&format!("Screen updated: {kind:?}, {len} bytes"));
         Ok(())
+    }
+
+    /// Puts one compressed (q565) frame straight on the screen, the way NZXT CAM shows web pages.
+    /// The screen has to confirm before every frame: others found that frames sent without
+    /// waiting put this cooler into its bootloader, which only a power cut at the wall undoes.
+    pub fn stream_frame(&mut self, q565: &[u8]) -> Result<(), Error> {
+        if let Some(e) = self.pipe.screen_problem() { return screen(&format!("The screen's data connection could not be opened. {e}")); }
+        if q565.len() > STREAM_LIMIT || !q565.starts_with(b"q565") { return screen("A web page frame was not in the expected form."); }
+        let ready = self.ask(&[0x36, 0x01, 0x00, 0x01, 0x08])?;
+        if ready.is_none() { return screen("The screen did not accept a live picture."); }
+        let mut header = MAGIC.to_vec();
+        header.extend([8, 0, 0, 0]);
+        header.extend((q565.len() as u32).to_le_bytes());
+        self.pipe.send_bulk(&header).and_then(|_| self.pipe.send_bulk(q565)).map_err(|e| Error::Screen(format!("Sending a live picture failed: {e}")))
     }
 
     fn delete(&mut self, bucket: u8) -> Result<bool, String> { Ok(self.ask(&[0x32, 0x02, bucket])?.is_some_and(|r| r[14] == 1)) }

@@ -6,14 +6,16 @@ use kraken::device::LcdKind;
 use kraken::light::{self, Light, Mode, Pace};
 use kraken::paint::{rc, Align, Font, Rc};
 use kraken::ui::*;
-use kraken::util::{autostart, narrow};
+use kraken::util::{autostart, narrow, wide};
 use kraken::win::*;
 use kraken::worker::Link;
 
 // Numbers of the controls. Rows of options use the numbers after theirs too.
 const CHOOSE: u32 = 1;
 const AREA: u32 = 2;
-const TEMPERATURE: u32 = 3;
+const MENU: u32 = 3;
+const RATE: u32 = 90;
+const WEB: u32 = 4;
 const FILL: u32 = 10;
 const TURN: u32 = 15;
 const BRIGHT: u32 = 20;
@@ -83,7 +85,7 @@ impl Win {
         Win {
             hwnd, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, content: 0.0, view: Rc::default(), bar_grab: 0.0,
             editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0),
-            report_label: "Copy diagnostic report", test_note: "", autostart: false, icons, tracking: false,
+            report_label: "Copy Diagnostic Report", test_note: "", autostart: false, icons, tracking: false,
         }
     }
 
@@ -96,12 +98,19 @@ impl Win {
         unsafe { if self.preview.frames.len() > 1 { SetTimer(self.hwnd, ANIMATION, self.preview.delays[0] * 10, 0); } else { KillTimer(self.hwnd, ANIMATION); } }
     }
 
+    pub fn has_no_picture(&self) -> bool { self.preview.frames.is_empty() }
+
     /// Draws only the next picture of a GIF.
     fn next_frame(&mut self) {
         if self.preview.frames.len() < 2 { return; }
         self.frame = (self.frame + 1) % self.preview.frames.len();
         unsafe { SetTimer(self.hwnd, ANIMATION, self.preview.delays[self.frame] * 10, 0) };
-        if unsafe { IsIconic(self.hwnd) } != 0 { return; }
+        self.draw_picture_now();
+    }
+
+    /// Draws only the picture, at once.
+    pub fn draw_picture_now(&mut self) {
+        if self.preview.frames.is_empty() || unsafe { IsIconic(self.hwnd) } != 0 { return; }
         let r = rc(self.picture_at.0, self.picture_at.1, PICTURE, PICTURE).and(&self.view);
         if r.h <= 0.0 { return; }
         self.ui.c.set_clip(Some(r));
@@ -158,8 +167,14 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         if w.icons[2] != 0 { u.c.icon(w.icons[2], rc(24.0, 18.0, 30.0, 30.0)); }
         u.c.text(rc(65.0, 18.0, 300.0, 30.0), "Kraken Control", Font::Title, TEXT, Align::Left, false);
         let tw = u.c.measure(text, Font::Normal, None).0;
-        u.c.text(rc(width - 24.0 - tw - 2.0, 18.0, tw + 2.0, 30.0), text, Font::Normal, SOFT, Align::Right, false);
-        u.c.disc(width - 24.0 - tw - 14.0, 33.5, 4.5, dot);
+        let pill = rc(width - 24.0 - tw - 40.0, 17.0, tw + 40.0, 33.0);
+        u.c.round(pill, 16.5, BORDER, 1.0);
+        u.c.round(pill.grow(-1.0), 15.5, CARD, 1.0);
+        u.c.text(rc(pill.x + 26.0, 18.0, tw + 2.0, 30.0), text, Font::Normal, SOFT, Align::Left, false);
+        u.c.disc(pill.x + 15.0, 33.5, 7.0, dot);
+        u.c.disc(pill.x + 15.0, 33.5, 7.0, CARD);
+        u.c.round(rc(pill.x + 8.0, 26.5, 14.0, 14.0), 7.0, dot, 0.25);
+        u.c.disc(pill.x + 15.0, 33.5, 4.0, dot);
     }
     let mut top = 62.0;
     let mut banner = match a.link {
@@ -182,10 +197,10 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     let (hit, cw) = u.checkbox(AUTOSTART, x, y, "Start with Windows", &mut on);
     if hit && !a.demo { autostart::set(&a.exe, on); w.autostart = autostart::is_on(&a.exe); } // shows the truth if Windows refused
     x += cw + 22.0;
-    let (hit, cw) = u.checkbox(KEEP, x, y, "Keep running when closed", &mut a.settings.keep_running);
+    let (hit, cw) = u.checkbox(KEEP, x, y, "Keep Running When Closed", &mut a.settings.keep_running);
     if hit { a.save_soon(); }
     x += cw + 22.0;
-    let (hit, cw) = u.checkbox(TRAY, x, y, "Show tray icon", &mut a.settings.show_tray);
+    let (hit, cw) = u.checkbox(TRAY, x, y, "Show Tray Icon", &mut a.settings.show_tray);
     if hit { a.save_soon(); act = Act::Tray; }
     x += cw + 18.0;
     for (id, t) in [(REPORT, w.report_label), (QUIT, "Quit")] {
@@ -226,12 +241,24 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     let (x, cw) = (370.0, width - 24.0 - 370.0);
     let mut y = origin;
     let mut temps = vec![];
-    if let Some(t) = a.cpu_now.temp.filter(|_| connected) { temps.push(format!("CPU {t:.0} °C")); }
-    if let Some(s) = a.status { temps.push(format!("Liquid {:.1} °C", s.liquid)); }
-    let r = rc(x + 4.0, y, cw, 20.0);
-    w.ui.label(r, &temps.join("     "), Font::Medium, TEXT, Align::Left);
-    w.live.push(r);
-    y += 30.0;
+    if let Some(t) = a.cpu_now.temp.filter(|_| connected) { temps.push(("CPU", format!("{t:.0} °C"))); }
+    if let Some(s) = a.status { temps.push(("Liquid", format!("{:.1} °C", s.liquid))); }
+    // Each reading in its own chip.
+    let mut cx = x;
+    for (name, value) in &temps {
+        let (nw, vw) = (w.ui.c.measure(name, Font::Normal, None).0, w.ui.c.measure("100.0 °C", Font::Medium, None).0);
+        let r = rc(cx, y, nw + vw + 40.0, 36.0);
+        if w.ui.draws(r) {
+            w.ui.c.round(r, 18.0, BORDER, 1.0);
+            w.ui.c.round(r.grow(-1.0), 17.0, CARD, 1.0);
+            w.ui.c.text(rc(r.x + 16.0, r.y, nw + 2.0, r.h), name, Font::Normal, MUTED, Align::Left, false);
+            w.ui.c.text(rc(r.x + nw + 26.0, r.y, vw + 2.0, r.h), value, Font::Medium, TEXT, Align::Left, false);
+        }
+        w.live.push(r);
+        cx += r.w + 10.0;
+    }
+    if temps.is_empty() { w.live.push(rc(x, y, cw, 36.0)); }
+    y += 50.0;
     if let Some(t) = a.cpu_note() { y += w.ui.note(x + 4.0, y, cw - 8.0, &t, WARN, Align::Left) + 12.0; }
 
     for (i, ch) in [Channel::Pump, Channel::Fan].into_iter().enumerate() {
@@ -243,7 +270,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         y += h + 16.0;
     }
     y += lighting_card(a, &mut w, &mut act, rc(x, y, cw, 0.0)) + 12.0;
-    y += w.ui.note(x + 4.0, y, cw - 8.0, "Drag the points of a curve to shape it. Double-click adds a point, right-click removes one.\n\nCPU curves need this app running. When it is closed, or the CPU temperature is missing, the cooler follows its liquid with the same preset or your custom liquid curve. Both always run at 100% once the liquid reaches 59°.", MUTED, Align::Left) + 12.0;
+    y += w.ui.note(x + 4.0, y, cw - 8.0, "Drag the points of a curve to shape it. Double-click adds a point, right-click removes one.\n\nCPU curves need this app running. When it is closed, or the CPU temperature is missing, the cooler follows its liquid with the same preset or your custom liquid curve. Both always run at 100% once the liquid reaches 59°, whatever the Max Speed, to keep the cooler safe.", MUTED, Align::Left) + 12.0;
     w.content = y.max(left) - origin;
 
     let redraw = w.ui.end();
@@ -259,16 +286,25 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     act
 }
 
+/// What the screen shows, as the drop-down names it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Show { Picture, Web, Temperature }
+pub const SHOW_NAMES: [&str; 3] = ["GIF or Image", "Web Integration", "Liquid Temperature"];
+
 /// The picture and everything about the cooler's screen. Returns its lower end.
 fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let (x, iw) = (at.x + 18.0, at.w - 36.0);
     let info = a.info.0.clone();
     let ih = if info.is_empty() { 18.0 } else { w.ui.c.measure(&info, Font::Normal, Some(iw)).1.max(18.0) };
-    let card = rc(at.x, at.y, at.w, 18.0 + 270.0 + 12.0 + 18.0 + 3.0 + ih + 12.0 + 3.0 * 43.0 + 8.0 + 3.0 * 38.0 + 14.0);
+    let show = a.showing();
+    let applied = matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static);
+    let buttons = match show { Show::Picture if applied => 2.0, Show::Picture | Show::Web => 1.0, Show::Temperature => 0.0 };
+    let rows = if (show == Show::Picture && applied) || show == Show::Web { 3.0 } else { 2.0 };
+    let card = rc(at.x, at.y, at.w, 18.0 + 270.0 + 12.0 + 18.0 + 3.0 + ih + 12.0 + 38.0 + buttons * 43.0 + 8.0 + rows * 38.0 + 14.0);
     let disc = rc(at.x + 30.0, at.y + 18.0, 270.0, 270.0);
     w.picture_at = (disc.x + 13.0, disc.y + 13.0);
     let picture = !w.preview.frames.is_empty();
-    if w.ui.draws(card) { w.ui.c.round(card, 10.0, CARD, 1.0); }
+    w.ui.card(card);
     if w.ui.draws(disc) {
         w.ui.c.round(disc, 135.0, 0x31373F, 1.0);
         w.ui.c.round(disc.grow(-5.0), 130.0, RING_BACK, 1.0);
@@ -282,9 +318,10 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
 
     let u = &mut w.ui;
     let mut y = disc.bottom() + 12.0;
+    let web_name = crate::web::address_shown(&a.settings.web);
     let name = match a.settings.screen {
-        LcdKind::None => "",
-        LcdKind::Temperature => "Liquid temperature",
+        LcdKind::None | LcdKind::Temperature => "",
+        LcdKind::Web => &web_name,
         _ => a.settings.media.rsplit(['\\', '/']).next().unwrap_or(""),
     };
     u.label(rc(x, y, iw, 18.0), name, Font::Normal, TEXT, Align::Center);
@@ -296,48 +333,88 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         if u.draws(r) { u.c.round(r, 2.0, RAISED, 1.0); u.c.round(rc(x, y, iw * p as f32, 4.0), 2.0, ACCENT, 1.0); }
     }
     y += 8.0;
-    if u.button(CHOOSE, rc(x, y, iw, 35.0), "Choose GIF or image", Some(PRIMARY)) && !a.picking { *act = Act::ChooseFile; }
-    if u.button(AREA, rc(x, y + 43.0, iw, 35.0), "Choose visible area", Some(RAISED)) && !a.picking { *act = Act::ChooseArea; }
-    let temperature = u.button(TEMPERATURE, rc(x, y + 86.0, iw, 35.0), "Show liquid temperature", Some(RAISED));
-    y += 3.0 * 43.0 + 8.0;
 
     let label = |u: &mut Ui, y: f32, t: &str| u.label(rc(x, y, 84.0, 32.0), t, Font::Normal, MUTED, Align::Left);
-    label(u, y, "Picture");
-    let chosen = if a.settings.area.is_some() { None } else { Some(!a.settings.fill as usize) };
-    let fill = u.segments(FILL, x + 84.0, y, &["Fill", "Fit whole"], chosen).0;
-    label(u, y + 38.0, "Rotation");
-    let turn = u.segments(TURN, x + 84.0, y + 38.0, &["0°", "90°", "180°", "270°"], Some(a.turns() as usize & 3)).0;
-    label(u, y + 76.0, "Brightness");
+    // A drop-down: a button that opens a menu under itself.
+    label(u, y + 2.0, "Show");
+    let r = rc(x + 84.0, y, iw - 84.0, 35.0);
+    if u.button(MENU, r, "", Some(RAISED)) && !a.picking { *act = Act::ShowMenu(u.c.to_px(r)); }
+    u.label(rc(r.x + 14.0, r.y, r.w - 40.0, r.h), SHOW_NAMES[show as usize], Font::Normal, TEXT, Align::Left);
+    u.label(rc(r.right() - 30.0, r.y, 20.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
+    y += 35.0 + 8.0;
+    match show {
+        Show::Picture => {
+            if u.button(CHOOSE, rc(x, y, iw, 35.0), "Choose GIF or Image", Some(PRIMARY)) && !a.picking { *act = Act::ChooseFile; }
+            if applied && u.button(AREA, rc(x, y + 43.0, iw, 35.0), "Choose Visible Area", Some(RAISED)) && !a.picking { *act = Act::ChooseArea; }
+        }
+        Show::Web => { if u.button(WEB, rc(x, y, iw, 35.0), "Set Up Web Page", Some(PRIMARY)) { *act = Act::WebPage; } }
+        Show::Temperature => {}
+    }
+    y += buttons * 43.0 + 8.0;
+
+    let mut fill = None;
+    if show == Show::Web {
+        label(u, y, "Frame Rate");
+        let names: Vec<String> = crate::web::FRAME_RATES.iter().map(|n| n.to_string()).collect();
+        let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let now = crate::web::FRAME_RATES.iter().position(|&n| n == a.settings.web_fps);
+        if let Some(i) = u.segments(RATE, x + 84.0, y, &names, now).0 { *act = Act::FrameRate(crate::web::FRAME_RATES[i]); }
+        y += 38.0;
+    }
+    if show == Show::Picture && applied {
+        label(u, y, "Picture");
+        let chosen = if a.settings.area.is_some() { None } else { Some(!a.settings.fill as usize) };
+        fill = u.segments(FILL, x + 84.0, y, &["Fill", "Fit Whole"], chosen).0;
+        y += 38.0;
+    }
+    label(u, y, "Rotation");
+    let turn = u.segments(TURN, x + 84.0, y, &["0°", "90°", "180°", "270°"], Some(a.turns() as usize & 3)).0;
+    label(u, y + 38.0, "Brightness");
     let mut b = a.brightness();
-    let dimmed = u.slider(BRIGHT, rc(x + 84.0, y + 76.0, iw - 126.0, 32.0), 0, 100, 10, &mut b);
-    u.label(rc(x + iw - 42.0, y + 76.0, 42.0, 32.0), &format!("{b}%"), Font::Normal, TEXT, Align::Right);
+    let dimmed = u.slider(BRIGHT, rc(x + 84.0, y + 38.0, iw - 126.0, 32.0), 0, 100, 10, &mut b);
+    u.label(rc(x + iw - 42.0, y + 38.0, 42.0, 32.0), &format!("{b}%"), Font::Normal, TEXT, Align::Right);
 
     if dimmed {
         a.settings.brightness = b;
         a.worker.set_panel(b, a.settings.orientation);
         a.save_soon();
     }
-    if temperature { *act = Act::Temperature; }
     if let Some(i) = fill { *act = Act::Fill(i == 0); }
     if let Some(i) = turn { *act = Act::Turn(i as i32); }
     card.bottom()
 }
 
+/// Opens the drop-down's menu under it and returns the choice.
+pub fn show_menu(owner: H, at: RECT, now: Show) -> Option<Show> {
+    unsafe {
+        let m = CreatePopupMenu();
+        for (i, n) in SHOW_NAMES.iter().enumerate() {
+            const CHECKED: u32 = 8;
+            AppendMenuW(m, if i == now as usize { CHECKED } else { 0 }, i + 1, wide(n).as_ptr());
+        }
+        let mut p = POINT { x: at.l, y: at.b };
+        ClientToScreen(owner, &mut p);
+        const RETURN_CHOICE: u32 = 0x100;
+        let choice = TrackPopupMenu(m, RETURN_CHOICE, p.x, p.y, 0, owner, std::ptr::null());
+        DestroyMenu(m);
+        [Show::Picture, Show::Web, Show::Temperature].get((choice as usize).wrapping_sub(1)).copied()
+    }
+}
 fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channel, s: &mut Speed, now: &str, temp: Option<f64>) -> (f32, bool) {
     const MODES: [SpeedMode; 5] = [SpeedMode::Quiet, SpeedMode::Balanced, SpeedMode::Performance, SpeedMode::Custom, SpeedMode::Fixed];
     let base = if ch == Channel::Pump { PUMP } else { FAN };
     let fixed = s.mode == SpeedMode::Fixed;
-    let card = rc(at.x, at.y, at.w, 96.0 + 18.0 + if fixed { 50.0 } else { 150.0 });
+    let card = rc(at.x, at.y, at.w, 96.0 + 18.0 + if fixed { 50.0 } else { 150.0 + 46.0 });
     let (x, iw) = (at.x + 18.0, at.w - 36.0);
     let mut changed = false;
-    if u.draws(card) { u.c.round(card, 10.0, CARD, 1.0); }
+    u.card(card);
     u.label(rc(x, at.y + 18.0, 200.0, 22.0), if ch == Channel::Pump { "Pump" } else { "Fans" }, Font::Heading, TEXT, Align::Left);
     let r = rc(x + iw - 200.0, at.y + 18.0, 200.0, 22.0);
     u.label(r, now, Font::Medium, MUTED, Align::Right);
     live.push(r);
     let y = at.y + 52.0;
     let mode = MODES.iter().position(|m| *m == s.mode);
-    if let Some(i) = u.segments(base, x, y, &["Quiet", "Balanced", "Performance", "Custom", "Fixed speed"], mode).0 { s.choose(ch, MODES[i]); changed = true; }
+    if let Some(i) = u.segments(base, x, y, &["Quiet", "Balanced", "Performance", "Custom", "Fixed Speed"], mode).0 { s.choose(ch, MODES[i]); changed = true; }
     if !fixed {
         let names = ["CPU", "Liquid"];
         let w = names.iter().map(|t| u.c.measure(t, Font::Normal, None).0 + 22.0).sum::<f32>() + 4.0;
@@ -356,6 +433,7 @@ fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channe
     let cpu = s.source == TempSource::Cpu;
     (e.w, e.h, e.max_t) = (r.w as f64, r.h as f64, if cpu { curve::MAX_CPU } else { curve::CRITICAL });
     e.points = if cpu { s.cpu_curve(ch) } else { s.liquid_curve(ch) };
+    e.max_duty = s.max;
     let id = base + 30;
     let p = ((u.mouse.0 - r.x) as f64, (u.mouse.1 - r.y) as f64);
     let over = u.grab(id, r, Cursor::Arrow);
@@ -379,13 +457,20 @@ fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channe
     if before != (e.drag, e.hover) { u.used = true; }
     live.push(r);
     if u.draws(r) { draw_curve(u, e, r, temp); }
+    // The top speed the curve may reach.
+    let y = r.bottom() + 12.0;
+    u.label(rc(x, y, 100.0, 32.0), "Max Speed", Font::Normal, MUTED, Align::Left);
+    let lo = (ch.min_duty() + 10).max(30);
+    if u.slider(base + 21, rc(x + 100.0, y, iw - 156.0, 32.0), lo, 100, 5, &mut s.max) { s.max = s.max.max(lo); edited = true; }
+    u.label(rc(x + iw - 48.0, y, 48.0, 32.0), &format!("{}%", s.max), Font::Normal, TEXT, Align::Right);
     (card.h, edited)
 }
 
 fn draw_curve(u: &mut Ui, e: &Editor, r: Rc, now: Option<f64>) {
     let at = |t: f64, d: f64| { let p = e.screen(t, d); (r.x + p.0 as f32, r.y + p.1 as f32) };
-    let duty = |t: f64| curve::duty_at(&e.points, t, e.min_duty, e.max_t) as f64;
-    u.c.round(r, 6.0, 0x15181C, 1.0);
+    // The safety rule (100 % from the end of the axis on) is left out of the drawing.
+    let duty = |t: f64| curve::duty_at(&e.points, t, e.min_duty, e.max_t + 1.0) as f64;
+    u.c.round(r, 10.0, 0x101317, 1.0);
     let (x0, x1, base) = (at(curve::MIN_TEMP, 0.0).0, at(e.max_t, 0.0).0, at(0.0, 0.0).1);
     for d in [0, 50, 100] {
         let y = at(0.0, d as f64).1;
@@ -412,7 +497,7 @@ fn draw_curve(u: &mut Ui, e: &Editor, r: Rc, now: Option<f64>) {
         let (x, y) = at(p.temp, p.duty);
         let k = if on { 7.0 } else { 6.0 };
         u.c.disc(x, y, k, ACCENT);
-        if !on { u.c.disc(x, y, k - 2.0, 0x15181C); continue; }
+        if !on { u.c.disc(x, y, k - 2.0, 0x101317); continue; }
         let t = format!("{}% at {} °C", p.duty, p.temp);
         let tw = u.c.measure(&t, Font::Small, None).0 + 4.0;
         let tx = (x - tw / 2.0).clamp(r.x + Editor::LEFT as f32, r.right() - Editor::RIGHT as f32 - tw);
@@ -439,13 +524,13 @@ fn lighting_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     if !s.lights_together { h += 18.0 + 18.0 + 8.0 + light_height(&s.fan_light); }
     h += tall(u, w.test_note, 10.0) + tall(u, problem, 12.0);
     let card = rc(at.x, at.y, at.w, h);
-    if u.draws(card) { u.c.round(card, 10.0, CARD, 1.0); }
+    u.card(card);
     let mut y = at.y + 18.0;
     u.label(rc(x, y, iw, 22.0), "Lighting", Font::Heading, TEXT, Align::Left);
     y += 34.0;
-    let mut changed = u.checkbox(TOGETHER, x, y, "Same lighting for the pump and fans", &mut s.lights_together).0;
+    let mut changed = u.checkbox(TOGETHER, x, y, "Same Lighting for the Pump and Fans", &mut s.lights_together).0;
     y += 36.0;
-    u.label(rc(x, y, iw, 18.0), if s.lights_together { "Pump ring and fans" } else { "Pump ring" }, Font::Normal, MUTED, Align::Left);
+    u.label(rc(x, y, iw, 18.0), if s.lights_together { "Pump Ring and Fans" } else { "Pump Ring" }, Font::Normal, MUTED, Align::Left);
     y += 26.0;
     changed |= light_rows(u, act, RING_LIGHT, x, y, iw, &mut s.ring_light);
     y += light_height(&s.ring_light);
@@ -456,7 +541,7 @@ fn lighting_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         y += light_height(&s.fan_light);
     }
     y += 16.0;
-    if u.button(TEST, rc(x, y, 100.0, 35.0), "Test lights", Some(RAISED)) {
+    if u.button(TEST, rc(x, y, 100.0, 35.0), "Test Lights", Some(RAISED)) {
         let none = s.ring_light.mode == Mode::Unchanged && s.fan_lighting().mode == Mode::Unchanged;
         w.test_note = if none { "Pick an effect first. This app only touches lights you have set." }
             else { "For 30 seconds the pump ring shows four equal quarters: red, green, blue, white. The fans are red, green and blue, each with one white light." };
@@ -474,7 +559,7 @@ fn light_rows(u: &mut Ui, act: &mut Act, id: u32, x: f32, mut y: f32, w: f32, l:
     const PACES: [Pace; 3] = [Pace::Slow, Pace::Normal, Pace::Fast];
     let mut changed = false;
     let before = l.clone(); // the rows drawn below still belong to this
-    if let Some(i) = u.segments(id, x, y, &["Leave as is", "Off", "Solid", "Breathing", "Fade", "Rainbow"], MODES.iter().position(|m| *m == l.mode)).0 { l.choose(MODES[i]); changed = true; }
+    if let Some(i) = u.segments(id, x, y, &["Leave as Is", "Off", "Solid", "Breathing", "Fade", "Rainbow"], MODES.iter().position(|m| *m == l.mode)).0 { l.choose(MODES[i]); changed = true; }
     y += ROW;
     let label = |u: &mut Ui, y: f32, t: &str| u.label(rc(x, y, 84.0, 32.0), t, Font::Normal, MUTED, Align::Left);
     if before.uses_colors() {
@@ -589,7 +674,7 @@ unsafe extern "system" fn window_proc(h: H, msg: u32, wp: usize, l: isize) -> is
             match wp {
                 ANIMATION => if let Some(w) = &mut a.win { w.next_frame(); },
                 CAM_CHECK => a.check_cam(),
-                _ => { KillTimer(h, wp); if let Some(w) = &mut a.win { w.report_label = "Copy diagnostic report"; } a.redraw(); }
+                _ => { KillTimer(h, wp); if let Some(w) = &mut a.win { w.report_label = "Copy Diagnostic Report"; } a.redraw(); }
             }
             Act::None
         }),

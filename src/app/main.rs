@@ -3,6 +3,8 @@
 #![windows_subsystem = "windows"]
 
 mod picker;
+mod gpu;
+mod web;
 mod window;
 
 use kraken::area::Area;
@@ -33,6 +35,12 @@ pub enum Msg {
     Failed(u32, String),
     Picked(Option<String>),
     AreaChosen(Option<Area>),
+    /// From the web page window: show this page on the screen.
+    WebChosen(String),
+    /// A picture of the page on the screen, as a PNG file.
+    WebPicture(Vec<u8>),
+    WebProblem(String),
+    WebLoaded,
 }
 
 #[derive(Default)]
@@ -50,8 +58,13 @@ pub enum Act {
     Close,
     ChooseFile,
     ChooseArea,
+    WebPage,
+    /// The drop-down for what the screen shows, at this place in the window.
+    ShowMenu(RECT),
     Temperature,
     Fill(bool),
+    /// Pictures a second of the web page.
+    FrameRate(u32),
     /// Quarter turns clockwise.
     Turn(i32),
     CopyReport,
@@ -86,6 +99,8 @@ pub struct App {
     pub picking: bool,
     pub win: Option<Win>,
     place: Option<RECT>,
+    /// What the drop-down shows while a choice is not applied yet.
+    choice: Option<window::Show>,
 }
 
 const NEWS: u32 = WM_APP;
@@ -135,6 +150,7 @@ fn main() {
             while PeekMessageW(&mut m, 0, 0, 0, 1) != 0 {
                 const WM_QUIT: u32 = 0x12;
                 if m.msg == WM_QUIT { return; }
+                if web::key(&m) { continue; }
                 TranslateMessage(&m);
                 DispatchMessageW(&m);
             }
@@ -169,14 +185,16 @@ fn start(demo: bool) {
         host, worker, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, panel: (50, 0), info: (String::new(), false), progress: None, sent_note: String::new(),
-        convert_job: Default::default(), preview_job: Default::default(), picking: false, win: None, place: None, settings,
+        convert_job: Default::default(), preview_job: Default::default(), picking: false, win: None, place: None, choice: None, settings,
     };
     app.send_speed(Channel::Pump);
     app.send_speed(Channel::Fan);
     app.send_lights();
     let s = &app.settings;
     if s.brightness >= 0 || s.orientation >= 0 { app.worker.set_panel(s.brightness, s.orientation); }
-    if s.screen == LcdKind::Temperature || (s.screen != LcdKind::None && media_cache().is_file()) { app.worker.show(s.screen); }
+    web::set_frame_rate(s.web_fps);
+    if s.screen == LcdKind::Web { app.worker.show(LcdKind::Web); web::show(&s.web, app.worker.frames(), app.tell.clone()); }
+    else if s.screen == LcdKind::Temperature || (s.screen != LcdKind::None && media_cache().is_file()) { app.worker.show(s.screen); }
     if s.show_tray { app.tray(0, false); }
     APP.with(|a| *a.borrow_mut() = Some(app));
 }
@@ -198,6 +216,7 @@ fn open_window() {
         if matches!(s.screen, LcdKind::Gif | LcdKind::Static) {
             if Path::new(&s.media).is_file() { let (p, area) = (s.media.clone(), s.area); a.open_media(&p, false, area); }
         } else if s.screen == LcdKind::None { a.info.0 = "Drop a GIF or image here, or choose one.".into(); }
+        else if s.screen == LcdKind::Web { a.info.0 = "Showing a web page.".into(); web::picture_again(); }
         a.check_cam();
         Act::None
     });
@@ -231,6 +250,7 @@ pub fn perform(act: Act) {
             });
             unsafe { if h != 0 { DestroyWindow(h); } }
             if quit {
+                web::stop();
                 APP.with(|a| a.borrow_mut().take()); // ends the worker, which hands the speeds over to the cooler
                 unsafe { PostQuitMessage(0) };
             }
@@ -266,11 +286,37 @@ pub fn perform(act: Act) {
             });
             if let Some((owner, m, start, tell)) = open { picker::open(owner, m, start, tell); }
         }
+        Act::WebPage => {
+            let Some((url, tell)) = APP.with(|a| a.borrow().as_ref().map(|a| (a.settings.web.clone(), a.tell.clone()))) else { return };
+            web::open_setup(&url, tell);
+        }
+        Act::ShowMenu(r) => {
+            let Some((owner, now)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, a.showing())))) else { return };
+            let Some(show) = window::show_menu(owner, r, now) else { return };
+            let next = ask(|a| {
+                a.choice = Some(show);
+                a.redraw();
+                match show {
+                    window::Show::Temperature => Act::Temperature,
+                    window::Show::Web if a.settings.web.is_empty() => Act::WebPage,
+                    window::Show::Web => { let u = a.settings.web.clone(); a.show_web(u); Act::None }
+                    window::Show::Picture if Path::new(&a.settings.media).is_file() && !matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static) => {
+                        let (p, area) = (a.settings.media.clone(), a.settings.area);
+                        a.open_media(&p, true, area);
+                        Act::None
+                    }
+                    window::Show::Picture if matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static) => Act::None,
+                    window::Show::Picture => Act::ChooseFile,
+                }
+            });
+            perform(next);
+        }
         Act::Temperature => with_app(|a| { a.show_temperature(); Act::None }),
         Act::Fill(f) => with_app(|a| { a.set_fill(f); Act::None }),
+        Act::FrameRate(n) => with_app(|a| { a.settings.web_fps = n; web::set_frame_rate(n); a.save_soon(); a.redraw(); Act::None }),
         Act::Turn(t) => with_app(|a| { a.set_turns(t); Act::None }),
         Act::CopyReport => {
-            let text = diag::report();
+            let text = diag::report().replacen("\r\n\r\nLog:", &format!("\r\nGraphics card: {}\r\n\r\nLog:", gpu::describe()), 1);
             with_app(|a| { if let Some(w) = &mut a.win { w.say_copied(diag::copy_to_clipboard(w.hwnd, &text)); } Act::None });
         }
         Act::Color { fans, index, color } => {
@@ -290,6 +336,15 @@ pub fn perform(act: Act) {
 
 impl App {
     pub fn redraw(&self) { if let Some(w) = &self.win { unsafe { InvalidateRect(w.hwnd, std::ptr::null(), 0) }; } }
+
+    /// What the drop-down shows.
+    pub fn showing(&self) -> window::Show {
+        self.choice.unwrap_or(match self.settings.screen {
+            LcdKind::Web => window::Show::Web,
+            LcdKind::Temperature => window::Show::Temperature,
+            _ => window::Show::Picture,
+        })
+    }
 
     pub fn brightness(&self) -> i32 { if self.settings.brightness >= 0 { self.settings.brightness } else { self.panel.0 } }
     pub fn turns(&self) -> i32 { if self.settings.orientation >= 0 { self.settings.orientation } else { self.panel.1 } }
@@ -336,7 +391,28 @@ impl App {
         if let Some(w) = &mut self.win { if w.cam != cam { w.cam = cam; self.redraw(); } }
     }
 
+    /// Leaves the web page, when the screen is to show something else.
+    fn leave_web(&mut self) {
+        if self.settings.screen == LcdKind::Web { web::hide(); }
+    }
+
+    fn show_web(&mut self, url: String) {
+        self.convert_job.fetch_add(1, Ordering::Relaxed);
+        self.preview_job.fetch_add(1, Ordering::Relaxed);
+        self.choice = None;
+        let same = self.settings.screen == LcdKind::Web && self.settings.web == url;
+        (self.settings.screen, self.settings.web) = (LcdKind::Web, url);
+        self.settings.save();
+        if same { return; }
+        if let Some(w) = &mut self.win { w.set_preview(Preview::default()); }
+        self.set_info("Loading the page", false);
+        self.worker.show(LcdKind::Web);
+        web::show(&self.settings.web, self.worker.frames(), self.tell.clone());
+    }
+
     fn show_temperature(&mut self) {
+        self.choice = None;
+        self.leave_web();
         self.convert_job.fetch_add(1, Ordering::Relaxed);
         self.preview_job.fetch_add(1, Ordering::Relaxed);
         self.settings.screen = LcdKind::Temperature;
@@ -425,16 +501,22 @@ impl App {
                 Msg::Worker(e) => self.worker_news(e),
                 Msg::Preview(job, p) => if job == self.preview_job.load(Ordering::Relaxed) { if let Some(w) = &mut self.win { w.set_preview(p); } self.redraw(); },
                 Msg::Progress(job, p) => if current(job) { self.set_progress("Preparing", p) },
-                Msg::Failed(job, e) => if job == 0 || current(job) { self.set_info(&e, true) },
+                Msg::Failed(job, e) => if job == 0 || current(job) { self.choice = None; self.set_info(&e, true) },
                 Msg::Converted { job, kind, path, area, note } => if current(job) {
+                    self.leave_web();
+                    self.choice = None;
                     (self.settings.screen, self.settings.media, self.settings.area) = (kind, path, area);
                     self.settings.save();
                     self.worker.show(kind);
                     self.sent_note = note;
                     self.set_progress(if self.link == Link::Connected { "Sending to the screen" } else { "Will be sent when the cooler connects" }, 0.0);
                 },
-                Msg::Picked(p) => { self.picking = false; if let Some(p) = p { self.open_media(&p, true, None); } }
+                Msg::Picked(p) => { self.picking = false; if let Some(p) = p { self.open_media(&p, true, None); } else { self.choice = None; self.redraw(); } }
                 Msg::AreaChosen(a) => { self.picking = false; if a.is_some() { let p = self.settings.media.clone(); self.open_media(&p, true, a); } }
+                Msg::WebChosen(url) => self.show_web(url),
+                Msg::WebPicture(png) => if self.settings.screen == LcdKind::Web { self.web_picture(&png) },
+                Msg::WebProblem(e) => self.set_info(&e, true),
+                Msg::WebLoaded => if self.settings.screen == LcdKind::Web && self.info.1 { self.set_info("", false) },
             }
         }
         Act::None
@@ -449,8 +531,10 @@ impl App {
                 if let Some(w) = &mut self.win { w.products = if l == Link::NotFound { diag::nzxt_products() } else { vec![] }; }
                 self.redraw();
             }
-            Event::Status(s) => { self.status = Some(s); self.redraw_live(); }
+            Event::Status(s) => { web::readings(Some(s.liquid), self.cpu); self.status = Some(s); self.redraw_live(); }
             Event::Cpu(t, r) => {
+                web::readings(None, t);
+                web::cpu_power(r.power);
                 let was = self.cpu_note();
                 (self.cpu, self.cpu_now) = (t, r);
                 if self.cpu_note() == was { self.redraw_live() } else { self.redraw() }
@@ -461,6 +545,19 @@ impl App {
             Event::Panel(b, o) => { self.panel = (b, o); self.redraw(); }
             Event::Lights(r, f) => { self.lights = Some((r, f)); self.redraw(); }
         }
+    }
+
+    /// Shows a picture of the web page in the window, if it is open.
+    fn web_picture(&mut self, png: &[u8]) {
+        let Some(w) = &mut self.win else { return };
+        if unsafe { IsIconic(w.hwnd) } != 0 { return; }
+        let Ok(m) = MediaFile::from_bytes(png) else { return };
+        let size = w.preview_size();
+        let mut px = vec![];
+        m.render(0, size, m.whole(), 0, &mut px);
+        let first = w.has_no_picture();
+        w.set_preview(Preview { size, frames: vec![paint::small_colors(&px, size)], delays: vec![0] });
+        if first { self.redraw() } else { w.draw_picture_now(); }
     }
 
     /// Why CPU curves do not work at the moment.

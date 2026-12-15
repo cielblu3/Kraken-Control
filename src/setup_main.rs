@@ -132,9 +132,9 @@ impl Window {
         u.label(rc(32.0, 134.0, w, 28.0), &format!("Kraken Control {VERSION}"), Font::Title, TEXT, Align::Center);
         u.label(rc(32.0, 164.0, w, 18.0), &format!("Installs to {}", Installer::default().folder.display()), Font::Normal, MUTED, Align::Center);
         let (mut a, mut d, mut c) = (self.auto, self.desktop, self.cpu);
-        u.checkbox(1, 70.0, 204.0, "Start with Windows, in the background", &mut a);
-        u.checkbox(2, 70.0, 232.0, "Add a desktop icon", &mut d);
-        u.checkbox(3, 70.0, 260.0, "Read the CPU temperature", &mut c);
+        u.checkbox(1, 70.0, 204.0, "Start with Windows, in the Background", &mut a);
+        u.checkbox(2, 70.0, 232.0, "Add a Desktop Icon", &mut d);
+        u.checkbox(3, 70.0, 260.0, "Read the CPU Temperature", &mut c);
         if !self.busy && !self.done { (self.auto, self.desktop, self.cpu) = (a, d, c); }
         u.note(94.0, 283.0, 270.0, "Adds the PawnIO driver and a small background service. Needed for CPU curves.", MUTED, Align::Left);
         let label = if self.done { "Start Kraken Control" } else { "Install" };

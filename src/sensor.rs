@@ -41,9 +41,19 @@ impl Module {
 #[derive(Clone, Copy, PartialEq)]
 enum Maker { Intel, Amd, Other }
 
-pub struct Sensor { name: String, maker: Maker, module: Result<Module, u32>, pci: H }
+pub struct Sensor { name: String, maker: Maker, module: Result<Module, u32>, pci: H, energy: Option<(u32, i64)> }
 
 impl Drop for Sensor { fn drop(&mut self) { unsafe { CloseHandle(self.pci) }; } }
+
+/// The processor's maker and name, as the processor reports them.
+pub fn cpu_name() -> (&'static str, String) {
+    let v = __cpuid(0);
+    let vendor: Vec<u8> = [v.ebx, v.edx, v.ecx].iter().flat_map(|r| r.to_le_bytes()).collect();
+    let maker = match vendor.as_slice() { b"GenuineIntel" => "Intel", b"AuthenticAMD" => "AMD", _ => "" };
+    let name: Vec<u8> = if __cpuid(0x8000_0000).eax < 0x8000_0004 { vendor }
+        else { (0x8000_0002..=0x8000_0004u32).flat_map(|i| { let r = __cpuid(i); [r.eax, r.ebx, r.ecx, r.edx] }).flat_map(|r| r.to_le_bytes()).collect() };
+    (maker, String::from_utf8_lossy(&name).trim_matches(['\0', ' ']).split_whitespace().collect::<Vec<_>>().join(" "))
+}
 
 impl Sensor {
     pub fn open() -> Sensor {
@@ -52,20 +62,20 @@ impl Sensor {
         let id = __cpuid(1).eax;
         let family = (id >> 8 & 15) + if id >> 8 & 15 == 15 { id >> 20 & 255 } else { 0 };
         let maker = match (vendor.as_slice(), family) { (b"GenuineIntel", 6) => Maker::Intel, (b"AuthenticAMD", 0x17..) => Maker::Amd, _ => Maker::Other };
-        let name: Vec<u8> = if __cpuid(0x8000_0000).eax < 0x8000_0004 { vendor }
-            else { (0x8000_0002..=0x8000_0004u32).flat_map(|i| { let r = __cpuid(i); [r.eax, r.ebx, r.ecx, r.edx] }).flat_map(|r| r.to_le_bytes()).collect() };
         Sensor {
-            name: String::from_utf8_lossy(&name).trim_matches(['\0', ' ']).split_whitespace().collect::<Vec<_>>().join(" "),
+            name: cpu_name().1,
             maker,
             module: match maker { Maker::Intel => Module::load(INTEL), Maker::Amd => Module::load(AMD), Maker::Other => Err(0) },
             // Hardware monitors agree to take turns on this register with this mutex.
             pci: unsafe { CreateMutexW(std::ptr::null(), 0, wide(r"Global\Access_PCI").as_ptr()) },
+            energy: None,
         }
     }
 
-    pub fn read(&self) -> Reading {
+    pub fn read(&mut self) -> Reading {
         const MISSING: [u32; 2] = [2, 3];
-        let none = |why: &str| Reading { temp: None, detail: format!("{}{why}", self.name) };
+        let power = if self.maker == Maker::Other { None } else { self.power() };
+        let none = |why: &str| Reading { temp: None, detail: format!("{}{why}", self.name), power: None };
         if self.maker == Maker::Other { return none(" is not supported."); }
         let m = match &self.module {
             Ok(m) => m,
@@ -74,9 +84,27 @@ impl Sensor {
         };
         let (temp, what) = if self.maker == Maker::Intel { (intel(m), "CPU Package") } else { (self.amd(m), "Core (Tctl/Tdie)") };
         match temp.filter(|&t| plausible(t)) {
-            Some(t) => Reading { temp: Some(t), detail: format!("{}, {what}", self.name) },
+            Some(t) => Reading { temp: Some(t), detail: format!("{}, {what}", self.name), power },
             None => none(" gave no temperature. Restarting the PC may help."),
         }
+    }
+
+    /// The processor's power since the last reading, from its energy counter (RAPL).
+    fn power(&mut self) -> Option<f64> {
+        let (units, counter) = if self.maker == Maker::Intel { (0x606, 0x611) } else { (0xC001_0299, 0xC001_029B) };
+        let m = self.module.as_ref().ok()?;
+        let unit = m.call("ioctl_read_msr", units)?;
+        let joules = 1.0 / (1u64 << (unit >> 8 & 0x1F)) as f64;
+        let now = m.call("ioctl_read_msr", counter)? as u32;
+        let mut t = 0;
+        unsafe { QueryPerformanceCounter(&mut t) };
+        let before = self.energy.replace((now, t));
+        let (then, t0) = before?;
+        let mut f = 1;
+        unsafe { QueryPerformanceFrequency(&mut f) };
+        let seconds = (t - t0) as f64 / f as f64;
+        let w = now.wrapping_sub(then) as f64 * joules / seconds;
+        (seconds > 0.2 && w > 0.5 && w < 1000.0).then_some(w)
     }
 
     fn amd(&self, m: &Module) -> Option<f64> {

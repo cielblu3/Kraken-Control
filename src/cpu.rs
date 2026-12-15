@@ -8,6 +8,8 @@ use crate::win::*;
 pub const SHARED_NAME: &str = r"Global\KrakenControl.CpuSensor";
 const SIZE: usize = 512;
 const MAX_AGE: f64 = 5.0;
+/// Where the power is kept, after the text. Version 2.2 and older leave it at 0.
+const POWER_AT: usize = SIZE - 8;
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Reading {
@@ -15,6 +17,8 @@ pub struct Reading {
     pub temp: Option<f64>,
     /// The sensor's name, or why there is no temperature.
     pub detail: String,
+    /// The whole processor's power in watts, if the sensor can read it.
+    pub power: Option<f64>,
 }
 
 /// Without its driver the CPU reports 0.
@@ -50,11 +54,12 @@ impl Writer {
     }
 
     pub fn write(&self, r: &Reading) {
-        let text = &r.detail.as_bytes()[..r.detail.len().min(SIZE - 20)];
+        let text = &r.detail.as_bytes()[..r.detail.len().min(POWER_AT - 20)];
         unsafe {
             let p = self.0.p;
             std::ptr::copy_nonoverlapping(text.as_ptr(), p.add(20), text.len());
             (p.add(16) as *mut i32).write_volatile(text.len() as i32);
+            (p.add(POWER_AT) as *mut f64).write_volatile(r.power.unwrap_or(f64::NAN));
             (p as *mut f64).write_volatile(r.temp.unwrap_or(f64::NAN));
             (p.add(8) as *mut i64).write_volatile(ticks());
         }
@@ -68,7 +73,7 @@ impl Reader {
     pub fn new(name: &str) -> Reader { Reader { name: name.into(), view: None } }
 
     pub fn read(&mut self) -> Reading {
-        let none = |s: &str| Reading { temp: None, detail: s.into() };
+        let none = |s: &str| Reading { temp: None, detail: s.into(), power: None };
         unsafe {
             if self.view.is_none() {
                 const READ: u32 = 4;
@@ -88,9 +93,11 @@ impl Reader {
                 self.view = None; // a restarted service uses new memory
                 return none("The CPU temperature service stopped answering.");
             }
-            let n = (p.add(16) as *const i32).read_volatile().clamp(0, SIZE as i32 - 20) as usize;
+            let n = (p.add(16) as *const i32).read_volatile().clamp(0, POWER_AT as i32 - 20) as usize;
             let t = (p as *const f64).read_volatile();
-            Reading { temp: plausible(t).then_some(t), detail: String::from_utf8_lossy(std::slice::from_raw_parts(p.add(20), n)).into() }
+            let w = (p.add(POWER_AT) as *const f64).read_volatile();
+            let power = (w > 0.5 && w < 1000.0).then_some(w);
+            Reading { temp: plausible(t).then_some(t), detail: String::from_utf8_lossy(std::slice::from_raw_parts(p.add(20), n)).into(), power }
         }
     }
 }

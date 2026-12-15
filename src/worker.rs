@@ -3,7 +3,7 @@
 
 use crate::cpu::{Reading, Smoother};
 use crate::curve::{self, Channel, Plan};
-use crate::device::{Device, Error, LcdKind, Status};
+use crate::device::{Device, Error, LcdKind, Status, LCD_SIZE};
 use crate::light::{self, Light, Mode, Zone};
 use crate::settings::media_cache;
 use crate::util::log;
@@ -32,6 +32,7 @@ const FAN: u8 = 2;
 const PANEL: u8 = 4;
 const MEDIA: u8 = 8;
 const LIGHTS: u8 = 16;
+const FRAME: u8 = 32;
 const ALL: u8 = 31;
 
 #[derive(Default)]
@@ -48,6 +49,8 @@ struct Wants {
     screen: Option<LcdKind>,
     lights: [Light; 2],
     test_until: Option<Instant>,
+    /// The newest picture of the web page, as an image file.
+    page: Option<Vec<u8>>,
 }
 
 // Light effects are sent as single pictures. Others measured five a second as the safe limit.
@@ -62,6 +65,13 @@ const TEST_TIME: Duration = Duration::from_secs(30);
 const SECOND: Duration = Duration::from_secs(1);
 /// How often the connection is checked while nobody looks.
 const IDLE_CHECK: Duration = Duration::from_secs(10);
+/// Live pictures: at most 10 a second, below the 12 others measured as safe, and one a
+/// second when nothing changes, so the screen does not fall back to something else.
+/// The shortest time between two pictures of a web page; the page decides how often they come.
+const FRAME_GAP: Duration = Duration::from_millis(12);
+const FRAME_REPEAT: Duration = Duration::from_secs(1);
+/// Frames above this size are sent with fewer colours. Others measured up to 390 KB.
+const FRAME_TARGET: usize = 450 * 1024;
 
 /// Held while the converted image is read or replaced.
 pub static MEDIA_FILE: Mutex<()> = Mutex::new(());
@@ -83,6 +93,7 @@ impl Worker {
             Run {
                 shared: s, open: Box::new(open), read_cpu: Box::new(read_cpu), tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
                 held: [None; 2], start: now, next_status: now, next_cpu: now, next_lights: Some(now), store: Store::No, repaint_until: now, cpu_logged: false,
+                live: Live::default(),
             }.run()
         }).expect("no thread");
         Worker { shared, thread: Some(thread) }
@@ -104,6 +115,8 @@ impl Worker {
     pub fn show(&self, kind: LcdKind) { self.want(MEDIA, |w| w.screen = Some(kind)); }
     /// For waking from sleep: the cooler may have lost its settings.
     pub fn reconnect(&self) { self.want(0, |w| w.reconnect = true); }
+    /// Hands over a picture of the web page for the screen.
+    pub fn frames(&self) -> Frames { Frames(self.shared.clone()) }
     pub fn watch(&self, on: bool) { self.want(0, |w| { w.watched = on; w.refresh = on; }); }
 
     pub fn stop(&mut self) {
@@ -113,6 +126,35 @@ impl Worker {
 }
 
 impl Drop for Worker { fn drop(&mut self) { self.stop(); } }
+
+/// Passes pictures of the web page to the worker. The newest one replaces any not yet sent.
+#[derive(Clone)]
+pub struct Frames(Shared);
+impl Frames {
+    pub fn send(&self, image: Vec<u8>) {
+        let mut w = self.0 .0.lock().unwrap();
+        if w.screen != Some(LcdKind::Web) { return; }
+        w.page = Some(image);
+        w.todo |= FRAME;
+        self.0 .1.notify_one();
+    }
+    /// True when a web page is on the screen and the last picture was taken in, so a new one is welcome.
+    pub fn wanted(&self) -> bool { let w = self.0 .0.lock().unwrap(); w.screen == Some(LcdKind::Web) && w.page.is_none() }
+}
+
+/// The web page on the screen.
+#[derive(Default)]
+struct Live {
+    /// The last picture and its rotation, to convert again when the rotation changes.
+    page: Vec<u8>,
+    turns: i32,
+    frame: Vec<u8>,
+    changed: bool,
+    sent: Option<Instant>,
+    next: Option<Instant>,
+    refused: u32,
+    shown: bool,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Store { No, At(Instant), BeforeScreen }
@@ -136,6 +178,7 @@ struct Run {
     store: Store,
     repaint_until: Instant,
     cpu_logged: bool,
+    live: Live,
 }
 
 impl Run {
@@ -209,11 +252,13 @@ impl Run {
 
     /// Does what is due and returns when the next thing is.
     fn step(&mut self, d: &mut Device) -> Result<Instant, String> {
-        let (watched, follows_cpu) = {
+        let (watched, follows_cpu, streaming) = {
             let mut w = self.shared.0.lock().unwrap();
             if std::mem::take(&mut w.refresh) { self.next_status = Instant::now(); self.next_cpu = self.next_status; }
-            (w.watched, w.plans.iter().flatten().any(|p| p.cpu.is_some()))
+            (w.watched, w.plans.iter().flatten().any(|p| p.cpu.is_some()), w.screen == Some(LcdKind::Web))
         };
+        // A web page gets the readings too.
+        let watched = watched || streaming;
         let uses_cpu = watched || follows_cpu;
         if uses_cpu && Instant::now() >= self.next_cpu {
             // Before applying changes, so the first speed after connecting already fits the CPU.
@@ -237,7 +282,60 @@ impl Run {
         let mut until = self.next_status;
         if uses_cpu { until = until.min(self.next_cpu); }
         if let Some(t) = self.lights(d)? { until = until.min(t); }
+        if streaming { if let Some(t) = self.stream(d)? { until = until.min(t); } } else { self.live = Live::default(); }
         Ok(until)
+    }
+
+    /// Converts the newest picture of the web page and sends it when due.
+    fn stream(&mut self, d: &mut Device) -> Result<Option<Instant>, String> {
+        let (page, turns) = {
+            let mut w = self.shared.0.lock().unwrap();
+            (w.page.take(), if w.orientation >= 0 { w.orientation } else { d.orientation })
+        };
+        let l = &mut self.live;
+        let page = page.filter(|p| *p != l.page); // the same picture again needs no work
+        if page.is_some() || (turns != l.turns && !l.page.is_empty()) {
+            if let Some(p) = page { l.page = p; }
+            l.turns = turns;
+            match crate::media::MediaFile::from_bytes(&l.page) {
+                Ok(m) => {
+                    let mut px = vec![];
+                    m.render(0, LCD_SIZE, m.whole(), turns, &mut px);
+                    let mut frame = crate::media::q565(&px, LCD_SIZE, LCD_SIZE, 0);
+                    for shift in 1..=3 { if frame.len() <= FRAME_TARGET { break; } frame = crate::media::q565(&px, LCD_SIZE, LCD_SIZE, shift); }
+                    if frame != l.frame { l.frame = frame; l.changed = true; }
+                }
+                Err(e) => log(&format!("Web page picture could not be read: {e}")),
+            }
+        }
+        let now = Instant::now();
+        if l.frame.is_empty() { return Ok(None); }
+        let due = if l.changed { l.next.unwrap_or(now) } else { l.sent.map_or(now, |t| t + FRAME_REPEAT) };
+        if now < due { return Ok(Some(due)); }
+        let result = d.stream_frame(&l.frame);
+        l.next = Some(Instant::now() + FRAME_GAP);
+        match result {
+            Ok(()) => {
+                (l.sent, l.changed, l.refused) = (Some(Instant::now()), false, 0);
+                if !l.shown { l.shown = true; log(&format!("Screen: showing the web page, {} KB a picture", l.frame.len() / 1024)); (self.tell)(Event::ScreenDone(None)); }
+            }
+            Err(Error::Link(e)) => return Err(e),
+            Err(Error::Screen(e)) => {
+                l.refused += 1;
+                log(&format!("Screen: {e}"));
+                if l.refused >= 3 {
+                    // Do not keep pushing at a screen that refuses.
+                    let mut w = self.shared.0.lock().unwrap();
+                    w.screen = None;
+                    w.page = None;
+                    drop(w);
+                    self.live = Live::default();
+                    (self.tell)(Event::ScreenDone(Some(format!("{e} The web page was stopped."))));
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(if l.changed { l.next.unwrap_or(now) } else { l.sent.unwrap_or(now) + FRAME_REPEAT }))
     }
 
     fn follow(&mut self, d: &mut Device, ch: Channel) -> Result<(), String> {
@@ -272,7 +370,7 @@ impl Run {
         // The cooler shows the stored colours when the screen changes, so store the current ones first.
         if panel || media.is_some() { self.store = Store::BeforeScreen; self.lights(d)?; }
         if panel { d.set_screen(if b >= 0 { b } else { d.brightness }, if o >= 0 { o } else { d.orientation })?; }
-        if let Some(kind) = media {
+        if let Some(kind) = media.filter(|&k| k != LcdKind::Web) {
             let problem = match self.show(d, kind) {
                 Ok(()) => None,
                 Err(Error::Screen(e)) => { log(&format!("Screen: {e}")); Some(e) }

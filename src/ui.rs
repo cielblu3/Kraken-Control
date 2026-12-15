@@ -4,15 +4,18 @@
 use crate::paint::{rc, Align, Canvas, Font, Rc};
 use crate::win::*;
 
-pub const BACK: u32 = 0x101215;
-pub const CARD: u32 = 0x1B1E23;
-pub const RAISED: u32 = 0x2A2F36;
-pub const CHOSEN: u32 = 0x3A414A;
+pub const BACK: u32 = 0x0D0F12;
+pub const CARD: u32 = 0x16191E;
+pub const BORDER: u32 = 0x23282F;
+pub const RAISED: u32 = 0x232830;
+pub const CHOSEN: u32 = 0x333A44;
 pub const TEXT: u32 = 0xE9ECEF;
 pub const SOFT: u32 = 0xB4BBC3;
 pub const MUTED: u32 = 0x8C959F;
-pub const ACCENT: u32 = 0x4FC3D9;
-pub const PRIMARY: u32 = 0x1F7F92;
+pub const ACCENT: u32 = 0x4FD1E8;
+pub const PRIMARY: u32 = 0x3EC6DE;
+/// Text on the primary colour.
+pub const ON_PRIMARY: u32 = 0x062027;
 pub const WARN: u32 = 0xF6C892;
 pub const LIVE: u32 = 0xF0A35E;
 
@@ -141,6 +144,11 @@ impl Ui {
 
     // ---- controls ---------------------------------------------------------
 
+    /// The background of a card: a rounded panel with a fine edge.
+    pub fn card(&mut self, r: Rc) {
+        if self.draws(r) { self.c.round(r, 14.0, BORDER, 1.0); self.c.round(r.grow(-1.0), 13.0, CARD, 1.0); }
+    }
+
     pub fn label(&mut self, r: Rc, t: &str, f: Font, color: u32, align: Align) { if self.draws(r) { self.c.text(r, t, f, color, align, false); } }
 
     /// Wrapped text. Returns its height.
@@ -155,10 +163,14 @@ impl Ui {
         let hit = self.press(id, r);
         if self.draws(r) {
             let on = self.hot == id;
-            if let Some(b) = back { self.c.round(r, 6.0, if on { lighter(b) } else { b }, 1.0); }
-            let color = if back.is_none() { if on { TEXT } else { ACCENT } } else { TEXT };
-            self.c.text(r, t, if back == Some(PRIMARY) { Font::Bold } else { Font::Normal }, color, Align::Center, false);
-            self.ring(id, r, 6.0);
+            let primary = back == Some(PRIMARY);
+            if let Some(b) = back {
+                self.c.round(r, 9.0, if on { lighter(b) } else { b }, 1.0);
+                if !primary { self.c.outline(r, 9.0, 1.0, if on { MUTED } else { CHOSEN }, 0.6); }
+            }
+            let color = if back.is_none() { if on { TEXT } else { ACCENT } } else if primary { ON_PRIMARY } else { TEXT };
+            self.c.text(r, t, if primary { Font::Bold } else { Font::Normal }, color, Align::Center, false);
+            self.ring(id, r, 9.0);
         }
         hit
     }
@@ -171,10 +183,10 @@ impl Ui {
         if self.draws(r) {
             let b = rc(x, y + 3.0, 16.0, 16.0);
             if *on {
-                self.c.round(b, 4.0, ACCENT, 1.0);
+                self.c.round(b, 5.0, ACCENT, 1.0);
                 self.c.line((x + 4.2, y + 11.2), (x + 7.0, y + 14.0), 1.8, BACK);
                 self.c.line((x + 7.0, y + 14.0), (x + 12.0, y + 8.2), 1.8, BACK);
-            } else { self.c.outline(b, 4.0, 1.4, if self.hot == id { TEXT } else { MUTED }, 1.0); }
+            } else { self.c.outline(b, 5.0, 1.4, if self.hot == id { TEXT } else { MUTED }, 1.0); }
             self.c.text(rc(x + 24.0, y, w, 22.0), t, Font::Normal, if self.hot == id { TEXT } else { SOFT }, Align::Left, false);
             self.ring(id, r, 4.0);
         }
@@ -186,7 +198,7 @@ impl Ui {
         const H: f32 = 32.0;
         let widths: Vec<f32> = options.iter().map(|t| self.c.measure(t, Font::Normal, None).0 + 22.0).collect();
         let all = rc(x, y, widths.iter().sum::<f32>() + 4.0, H);
-        if self.draws(all) { self.c.round(all, 7.0, BACK, 1.0); }
+        if self.draws(all) { self.c.round(all, H / 2.0, BACK, 1.0); self.c.outline(all, H / 2.0, 1.0, BORDER, 1.0); }
         let mut picked = None;
         let mut at = x + 2.0;
         for (i, (t, w)) in options.iter().zip(&widths).enumerate() {
@@ -195,9 +207,10 @@ impl Ui {
             if self.press(one, r) && chosen != Some(i) { picked = Some(i); }
             if self.draws(r) {
                 let on = chosen == Some(i);
-                if on { self.c.round(r, 5.0, CHOSEN, 1.0); }
-                self.c.text(r, t, Font::Normal, if on || self.hot == one { 0xFFFFFF } else { SOFT }, Align::Center, false);
-                self.ring(one, r, 5.0);
+                if on { self.c.round(r, r.h / 2.0, ACCENT, 0.16); self.c.outline(r, r.h / 2.0, 1.0, ACCENT, 0.55); }
+                else if self.hot == one { self.c.round(r, r.h / 2.0, RAISED, 1.0); }
+                self.c.text(r, t, if on { Font::Bold } else { Font::Normal }, if on { 0xD8F7FC } else if self.hot == one { TEXT } else { SOFT }, Align::Center, false);
+                self.ring(one, r, r.h / 2.0);
             }
             at += w;
         }
@@ -223,9 +236,10 @@ impl Ui {
         if self.draws(r) {
             let x = r.x + THUMB + span * (*value - lo) as f32 / (hi - lo) as f32;
             let y = r.y + r.h / 2.0;
-            self.c.round(rc(r.x, y - 2.0, r.w, 4.0), 2.0, CHOSEN, 1.0);
-            self.c.round(rc(r.x, y - 2.0, x - r.x, 4.0), 2.0, ACCENT, 1.0);
-            self.c.disc(x, y, THUMB, TEXT);
+            self.c.round(rc(r.x, y - 3.0, r.w, 6.0), 3.0, RAISED, 1.0);
+            self.c.round(rc(r.x, y - 3.0, x - r.x, 6.0), 3.0, ACCENT, 1.0);
+            self.c.disc(x, y, THUMB + if self.hot == id || self.active == id { 1.0 } else { 0.0 }, 0xFFFFFF);
+            self.c.disc(x, y, 3.5, ACCENT);
             self.ring(id, r, 6.0);
         }
         *value != before

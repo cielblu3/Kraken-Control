@@ -35,6 +35,12 @@ pub struct Sim {
     pub live_lights: bool,
     /// A command Windows refuses.
     pub refused: u8,
+    /// Live frames received, and the newest one.
+    pub frames: usize,
+    pub live: Option<Vec<u8>>,
+    /// Bulk data without the screen's go-ahead: what put real coolers into their bootloader.
+    pub unasked_frames: usize,
+    streaming: Option<usize>,
 }
 
 impl Default for Sim {
@@ -42,7 +48,7 @@ impl Default for Sim {
         Sim {
             replies: VecDeque::new(), buckets: Default::default(), duties: [[60; 40], [40; 40]], incoming: vec![], receiving: None,
             start: Instant::now(), switch_ready: Instant::now(), settle_ms: 900, fixed_temp: None, mode: 2, bucket: 0, brightness: 50,
-            orientation: 0, keep: false, sent: vec![], stored: [[0; 120]; 2], lights: [[0; 120]; 2], live_lights: true, refused: 0,
+            orientation: 0, keep: false, sent: vec![], stored: [[0; 120]; 2], lights: [[0; 120]; 2], live_lights: true, refused: 0, frames: 0, live: None, unasked_frames: 0, streaming: None,
         }
     }
 }
@@ -53,7 +59,7 @@ fn colors(c: &[u8]) -> [u8; 120] { c[4..124].try_into().unwrap() }
 /// A CPU that is sometimes busy.
 pub fn cpu() -> Reading {
     let s = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
-    Reading { temp: Some(if s % 40.0 < 15.0 { 74.0 } else { 48.0 } + 4.0 * s.sin()), detail: "Simulated CPU".into() }
+    Reading { temp: Some(if s % 40.0 < 15.0 { 74.0 } else { 48.0 } + 4.0 * s.sin()), detail: "Simulated CPU".into(), power: Some(40.0 + 20.0 * (s * 0.3).sin()) }
 }
 
 impl Sim {
@@ -130,6 +136,7 @@ impl Sim {
                 if ok { self.buckets[c[2] as usize] = Some(Bucket { units, data: None }); }
                 self.reply(0x33, 1, ok);
             }
+            (0x36, 1) if c[3] == 1 && c[4] == 8 => { self.streaming = Some(0); self.incoming.clear(); self.reply(0x37, 1, true); }
             (0x36, sub) => {
                 if sub == 1 { self.receiving = Some(c[2] as usize); self.incoming.clear(); }
                 if let (2, Some(b)) = (sub, self.receiving) {
@@ -167,7 +174,15 @@ impl Pipe for SimPipe {
     fn screen_problem(&self) -> Option<String> { self.no_screen.then(|| "test".into()) }
     fn send_bulk(&mut self, data: &[u8]) -> Result<(), String> {
         let mut s = self.sim.lock().unwrap();
-        if s.receiving.is_none() { return Err("Bulk data without a started transfer.".into()); }
+        if let Some(n) = s.streaming {
+            // A live frame: a 20-byte header, then the picture.
+            if n == 0 { s.streaming = Some(1); if data.len() != 20 || data[12] != 8 { return Err("Bad live header.".into()); } return Ok(()); }
+            s.streaming = None;
+            s.frames += 1;
+            s.live = Some(data.to_vec());
+            return Ok(());
+        }
+        if s.receiving.is_none() { if data.len() == 20 && data[12] == 8 { s.unasked_frames += 1; } return Err("Bulk data without a started transfer.".into()); }
         s.incoming.extend_from_slice(data);
         Ok(())
     }

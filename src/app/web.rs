@@ -1,0 +1,833 @@
+//! Web pages on the cooler's screen, as NZXT CAM shows them. Microsoft's WebView2, part of Windows,
+//! draws the page in a window nobody sees, and pictures of it go to the screen up to ten times a second.
+//! WebView2 is started only while a web page is chosen or being set up, and closed completely otherwise.
+//! It is loaded the way OpenWebView2Loader does, so no extra DLL has to come along.
+
+use crate::{Msg, Tell};
+use kraken::paint::{rc, Align, Rc};
+use kraken::sensor::cpu_name;
+use kraken::ui::*;
+use kraken::util::*;
+use kraken::win::*;
+use kraken::worker::Frames;
+use std::cell::{Cell, RefCell};
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+type HR = i32;
+const E_NOINTERFACE: HR = 0x8000_4002u32 as i32;
+const E_POINTER: HR = 0x8000_4003u32 as i32;
+
+/// Calls method `$i` of a COM object.
+macro_rules! call {
+    ($o:expr, $i:expr $(, $t:ty = $a:expr)*) => {{
+        let o: Ptr = $o;
+        let f: unsafe extern "system" fn(Ptr $(, $t)*) -> HR = std::mem::transmute(*(*(o as *const *const usize)).add($i));
+        f(o $(, $a)*)
+    }};
+}
+
+const fn iid(a: u32, b: u16, c: u16, d: [u8; 8]) -> GUID { GUID(a, b, c, d) }
+const IUNKNOWN: GUID = iid(0, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
+const ENV_DONE: GUID = iid(0x4e8a3389, 0xc9d8, 0x4bd2, [0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d]);
+const CONTROLLER_DONE: GUID = iid(0x6c4819f3, 0xc9b7, 0x4260, [0x81, 0x27, 0xc9, 0xf5, 0xbd, 0xe7, 0xf6, 0x8c]);
+const CAPTURE_DONE: GUID = iid(0x697e05e9, 0x3d8f, 0x45fa, [0x96, 0xf4, 0x8f, 0xfe, 0x1e, 0xde, 0xda, 0xf5]);
+const SCRIPT_DONE: GUID = iid(0x49511172, 0xcc67, 0x4bca, [0x99, 0x23, 0x13, 0x71, 0x12, 0xf4, 0xc4, 0xcc]);
+const ADD_SCRIPT_DONE: GUID = iid(0xb99369f3, 0x9b11, 0x47b5, [0xbc, 0x6f, 0x8e, 0x78, 0x95, 0xfc, 0xea, 0x17]);
+const NAVIGATED: GUID = iid(0xd33a35bf, 0x1c49, 0x4f98, [0x93, 0xab, 0x00, 0x6e, 0x05, 0x33, 0xfe, 0x1c]);
+const PROCESS_FAILED: GUID = iid(0x79e0aea4, 0x990b, 0x42d9, [0xaa, 0x1d, 0x0f, 0xcc, 0x2e, 0x5b, 0xc7, 0xf1]);
+const NEW_WINDOW: GUID = iid(0xd4c185fe, 0xc81c, 0x4989, [0x97, 0xaf, 0x2d, 0x3f, 0xa7, 0xab, 0x56, 0x51]);
+const CONTROLLER2: GUID = iid(0xc979903e, 0xd4ca, 0x4228, [0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab]);
+const CONTROLLER3: GUID = iid(0xf9614724, 0x5d2b, 0x41dc, [0xae, 0xf7, 0x73, 0xd6, 0x2b, 0x51, 0x54, 0x3b]);
+const WEBVIEW8: GUID = iid(0xE9632730, 0x6E1E, 0x43AB, [0xB7, 0xB8, 0x7B, 0x2C, 0x9E, 0x62, 0xE0, 0x94]);
+const OPTIONS: GUID = iid(0x2fde08a8, 0x1e9a, 0x4766, [0x8c, 0x05, 0x95, 0xa9, 0xce, 0xb9, 0xd1, 0xc5]);
+
+/// A reference to a COM object, released when dropped.
+struct Com(Ptr);
+impl Com {
+    /// Keeps an object WebView2 lends to a callback.
+    unsafe fn keep(p: usize) -> Option<Com> { if p == 0 { return None; } call!(p as Ptr, 1); Some(Com(p as Ptr)) }
+    /// Calls a method that hands out an object.
+    unsafe fn get(&self, i: usize) -> Option<Com> {
+        let mut p = null_mut();
+        if call!(self.0, i, *mut Ptr = &mut p) < 0 || p.is_null() { None } else { Some(Com(p)) }
+    }
+    unsafe fn query(&self, iid: &GUID) -> Option<Com> {
+        let mut p = null_mut();
+        if call!(self.0, 0, *const GUID = iid, *mut Ptr = &mut p) < 0 || p.is_null() { None } else { Some(Com(p)) }
+    }
+}
+impl Drop for Com { fn drop(&mut self) { unsafe { call!(self.0, 2); } } }
+
+// ---- callbacks: one kind of object for all of them -------------------------------------------
+
+/// Every WebView2 callback has one method after IUnknown's, with at most two arguments.
+#[repr(C)]
+struct Handler { vtbl: &'static HandlerVtbl, refs: AtomicU32, iid: GUID, f: Box<dyn FnMut(usize, usize)> }
+#[repr(C)]
+struct HandlerVtbl {
+    qi: unsafe extern "system" fn(*mut Handler, *const GUID, *mut Ptr) -> HR,
+    add: unsafe extern "system" fn(*mut Handler) -> u32,
+    release: unsafe extern "system" fn(*mut Handler) -> u32,
+    invoke: unsafe extern "system" fn(*mut Handler, usize, usize) -> HR,
+}
+static HANDLER: HandlerVtbl = HandlerVtbl { qi: h_qi, add: h_add, release: h_release, invoke: h_invoke };
+
+unsafe extern "system" fn h_qi(h: *mut Handler, iid: *const GUID, out: *mut Ptr) -> HR {
+    if out.is_null() { return E_POINTER; }
+    if *iid == IUNKNOWN || *iid == (*h).iid { *out = h as Ptr; h_add(h); 0 } else { *out = null_mut(); E_NOINTERFACE }
+}
+unsafe extern "system" fn h_add(h: *mut Handler) -> u32 { (*h).refs.fetch_add(1, Ordering::Relaxed) + 1 }
+unsafe extern "system" fn h_release(h: *mut Handler) -> u32 {
+    let n = (*h).refs.fetch_sub(1, Ordering::AcqRel) - 1;
+    if n == 0 { drop(Box::from_raw(h)); }
+    n
+}
+unsafe extern "system" fn h_invoke(h: *mut Handler, a: usize, b: usize) -> HR { ((*h).f)(a, b); 0 }
+
+/// Gives WebView2 a callback; it keeps it as long as it needs it.
+unsafe fn handing(iid: GUID, f: impl FnMut(usize, usize) + 'static, call: impl FnOnce(Ptr) -> HR) -> HR {
+    let h = Box::into_raw(Box::new(Handler { vtbl: &HANDLER, refs: AtomicU32::new(1), iid, f: Box::new(f) }));
+    let r = call(h as Ptr);
+    h_release(h);
+    r
+}
+
+// ---- environment options: only the browser's command line matters ----------------------------
+
+/// Pictures are taken of a window nobody sees, so the browser must not pause it for being hidden.
+/// Drawing runs inside the browser process, which saves a process and its memory.
+const BROWSER_ARGUMENTS: &str = "--disable-features=CalculateNativeWinOcclusion --disable-background-timer-throttling \
+    --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required --mute-audio --in-process-gpu";
+
+type Text = unsafe extern "system" fn(Ptr, *mut *mut u16) -> HR;
+type Ignore = unsafe extern "system" fn(Ptr, usize) -> HR;
+#[repr(C)]
+struct OptionsVtbl {
+    qi: unsafe extern "system" fn(Ptr, *const GUID, *mut Ptr) -> HR,
+    add: unsafe extern "system" fn(Ptr) -> u32,
+    release: unsafe extern "system" fn(Ptr) -> u32,
+    arguments: Text, set_arguments: Ignore,
+    language: Text, set_language: Ignore,
+    version: Text, set_version: Ignore,
+    single_sign_on: unsafe extern "system" fn(Ptr, *mut i32) -> HR, set_single_sign_on: Ignore,
+}
+#[repr(C)]
+struct Options { vtbl: &'static OptionsVtbl }
+static OPTIONS_OBJECT: Options = Options { vtbl: &OptionsVtbl {
+    qi: o_qi, add: o_count, release: o_count, arguments: o_arguments, set_arguments: o_ignore, language: o_empty, set_language: o_ignore,
+    version: o_version, set_version: o_ignore, single_sign_on: o_no, set_single_sign_on: o_ignore,
+} };
+
+unsafe extern "system" fn o_qi(o: Ptr, iid: *const GUID, out: *mut Ptr) -> HR {
+    if *iid == IUNKNOWN || *iid == OPTIONS { *out = o; 0 } else { *out = null_mut(); E_NOINTERFACE }
+}
+unsafe extern "system" fn o_count(_: Ptr) -> u32 { 1 } // never freed
+unsafe fn o_text(s: &str, out: *mut *mut u16) -> HR {
+    let w = wide(s);
+    let p = CoTaskMemAlloc(w.len() * 2) as *mut u16;
+    if p.is_null() { return E_POINTER; }
+    std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+    *out = p;
+    0
+}
+unsafe extern "system" fn o_arguments(_: Ptr, out: *mut *mut u16) -> HR { o_text(BROWSER_ARGUMENTS, out) }
+unsafe extern "system" fn o_empty(_: Ptr, out: *mut *mut u16) -> HR { o_text("", out) }
+unsafe extern "system" fn o_version(_: Ptr, out: *mut *mut u16) -> HR { o_text("86.0.616.0", out) }
+unsafe extern "system" fn o_no(_: Ptr, out: *mut i32) -> HR { *out = 0; 0 }
+unsafe extern "system" fn o_ignore(_: Ptr, _: usize) -> HR { 0 }
+
+fn options() -> Ptr { &OPTIONS_OBJECT as *const Options as Ptr }
+
+// ---- state ----------------------------------------------------------------------------------
+
+struct View { controller: Com, view: Com }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind { Screen, Setup }
+
+#[derive(Default)]
+struct State {
+    env: Option<Com>,
+    starting: bool,
+    tell: Option<Tell>,
+    frames: Option<Frames>,
+    /// The page wanted on the cooler's screen, the window it is drawn in, and its view.
+    screen_url: Option<String>,
+    screen_host: H,
+    screen: Option<View>,
+    /// The visible window for setting up a page.
+    setup_url: Option<String>,
+    setup: Option<View>,
+    window: Option<SetupWindow>,
+    /// Readings for the page.
+    liquid: Option<f64>,
+    cpu: Option<f64>,
+    times: (u64, u64),
+    load: f64,
+    pictures: u32,
+    /// The last picture, and how many pictures to skip because the page stays the same.
+    last: Vec<u8>,
+    same: u32,
+    skip: u32,
+    clock: Option<Clock>,
+    power: Option<f64>,
+    /// The graphics card, once looked for; None inside when there is none.
+    gpu: Option<Option<super::gpu::Gpu>>,
+}
+
+/// The processor's clock as Task Manager shows it: its performance in percent of the base clock.
+struct Clock { query: H, counter: H, base: f64, max: f64 }
+impl Clock {
+    fn open() -> Option<Clock> {
+        let base = unsafe {
+            let mut k = 0;
+            if RegOpenKeyExW(HKLM, wide(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0").as_ptr(), 0, KEY_READ, &mut k) != 0 { return None; }
+            let (mut v, mut len, mut kind) = (0u32, 4u32, 0u32);
+            let r = RegQueryValueExW(k, wide("~MHz").as_ptr(), null_mut(), &mut kind, &mut v as *mut u32 as *mut u8, &mut len);
+            RegCloseKey(k);
+            if r != 0 || kind != 4 || v == 0 { return None; }
+            v as f64
+        };
+        unsafe {
+            let (mut query, mut counter) = (0, 0);
+            if PdhOpenQueryW(null(), 0, &mut query) != 0 { return None; }
+            let path = wide(r"\Processor Information(_Total)\% Processor Performance");
+            if PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) != 0 { PdhCloseQuery(query); return None; }
+            PdhCollectQueryData(query);
+            Some(Clock { query, counter, base, max: base })
+        }
+    }
+    /// The clock in MHz since the last call.
+    fn read(&mut self) -> f64 {
+        const DOUBLE: u32 = 0x200;
+        let mut v = PDH_FMT_COUNTERVALUE::default();
+        let ok = unsafe { PdhCollectQueryData(self.query) == 0 && PdhGetFormattedCounterValue(self.counter, DOUBLE, null_mut(), &mut v) == 0 };
+        let mhz = if ok && v.value.is_finite() { self.base * v.value / 100.0 } else { 0.0 };
+        self.max = self.max.max(mhz);
+        mhz
+    }
+}
+impl Drop for Clock { fn drop(&mut self) { unsafe { PdhCloseQuery(self.query) }; } }
+
+thread_local! {
+    static WEB: RefCell<State> = RefCell::new(State::default());
+    static CAPTURING: Cell<bool> = const { Cell::new(false) };
+    static FPS: Cell<u32> = const { Cell::new(15) };
+}
+
+/// Runs something with the state. WebView2 calls back only from the message loop, so the state is
+/// free then; when it is not, the call is skipped.
+fn with<T: Default>(f: impl FnOnce(&mut State) -> T) -> T {
+    WEB.with(|w| w.try_borrow_mut().map(|mut w| f(&mut w)).unwrap_or_else(|_| { log("Web page: busy"); T::default() }))
+}
+
+fn tell(s: &State, m: Msg) { if let Some(t) = &s.tell { t.send(m); } }
+
+const CAPTURE_TIMER: usize = 1;
+const DATA_TIMER: usize = 2;
+const RETRY_TIMER: usize = 3;
+const RESTART_TIMER: usize = 4;
+/// Pictures taken a second at most. The cooler side sends at most ten a second.
+/// Pictures a second, as chosen in the main window.
+pub const FRAME_RATES: [u32; 3] = [15, 30, 60];
+fn capture_ms() -> u32 { 1000 / FPS.get().clamp(1, 60) }
+
+// ---- what the app calls ---------------------------------------------------------------------
+
+/// Shows a web page on the cooler's screen from now on.
+pub fn show(url: &str, frames: Frames, t: Tell) {
+    with(|s| {
+        s.frames = Some(frames);
+        s.tell = Some(t);
+        let same = s.screen_url.as_deref() == Some(url);
+        s.screen_url = Some(url.to_string());
+        if let (Some(v), false) = (&s.screen, same) { navigate(v, &screen_address(url)); }
+    });
+    start();
+}
+
+/// Sets how many pictures a second are taken of the page, and tells the page.
+pub fn set_frame_rate(fps: u32) {
+    let fps = fps.clamp(1, 60);
+    FPS.set(fps);
+    let view = with(|s| {
+        if s.screen_host != 0 && s.screen.is_some() { unsafe { SetTimer(s.screen_host, CAPTURE_TIMER, capture_ms(), 0) }; }
+        s.screen.as_ref().map(|v| v.view.0 as usize)
+    });
+    if let Some(view) = view {
+        let script = wide(&format!("if(window.nzxt&&window.nzxt.v1)window.nzxt.v1.targetFps={fps};"));
+        unsafe { handing(SCRIPT_DONE, |_, _| {}, |h| call!(view as Ptr, 29, *const u16 = script.as_ptr(), Ptr = h)); }
+    }
+}
+
+/// Closes the page on the cooler's screen, and WebView2 too unless the setup window is open.
+pub fn hide() {
+    let (v, host) = with(|s| { s.screen_url = None; s.last.clear(); (s.screen.take(), std::mem::take(&mut s.screen_host)) });
+    close(v);
+    CAPTURING.set(false); // a picture being taken is never finished once its view is closed
+    unsafe { if host != 0 { DestroyWindow(host); } }
+    let env = with(finish);
+    drop(env);
+}
+
+/// Opens the window for setting up a page.
+pub fn open_setup(url: &str, t: Tell) {
+    let open = with(|s| {
+        s.tell = Some(t);
+        if let Some(w) = &s.window {
+            unsafe { if IsIconic(w.hwnd) != 0 { ShowWindow(w.hwnd, 9); } SetForegroundWindow(w.hwnd); }
+            return false;
+        }
+        true
+    });
+    if !open { return; }
+    // Made outside the state, as Windows calls the new window while making it.
+    let w = SetupWindow::new(url);
+    with(|s| { s.window = Some(w); s.setup_url = Some(url.to_string()).filter(|u| !u.is_empty()); });
+    start();
+}
+
+/// Sends the last picture of the page again, for a window that just opened.
+pub fn picture_again() { with(|s| if !s.last.is_empty() { tell(s, Msg::WebPicture(s.last.clone())); }); }
+
+/// Everything closes, for quitting.
+pub fn stop() {
+    hide();
+    close_setup();
+}
+
+/// The newest readings, passed to the page once a second.
+pub fn readings(liquid: Option<f64>, cpu: Option<f64>) { with(|s| { if liquid.is_some() { s.liquid = liquid; } s.cpu = cpu; }); }
+
+/// The processor's power in watts, from the sensor service.
+pub fn cpu_power(w: Option<f64>) { with(|s| s.power = w); }
+
+/// For the message loop: Enter in the address box opens the page.
+pub fn key(m: &MSG) -> bool {
+    const VK_RETURN: usize = 13;
+    if m.msg != WM_KEYDOWN || m.w != VK_RETURN { return false; }
+    let hit = with(|s| s.window.as_ref().is_some_and(|w| w.edit == m.hwnd));
+    if hit { open_typed(); }
+    hit
+}
+
+/// The site's name, to show under the picture.
+pub fn address_shown(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    rest.split(['/', '?', '#']).next().unwrap_or("").to_string()
+}
+
+/// Makes a typed address usable: only web addresses, with https:// when none is given.
+pub fn clean(typed: &str) -> Option<String> {
+    let t = typed.trim();
+    if t.is_empty() || t.chars().any(|c| c.is_whitespace() || c.is_control()) { return None; }
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") { return Some(t.to_string()); }
+    if t.contains("://") || lower.starts_with("javascript:") || lower.starts_with("data:") || lower.starts_with("file:") { return None; }
+    Some(format!("https://{t}"))
+}
+
+/// Pages made for NZXT CAM show their screen view when the address has kraken=1.
+pub fn screen_address(url: &str) -> String {
+    let (base, fragment) = url.split_once('#').map_or((url, None), |(a, b)| (a, Some(b)));
+    let mut s = format!("{base}{}kraken=1", if base.contains('?') { "&" } else { "?" });
+    if let Some(f) = fragment { s.push('#'); s.push_str(f); }
+    s
+}
+
+// ---- starting and closing WebView2 ------------------------------------------------------------
+
+/// The browser part of WebView2, found the way Microsoft's loader finds it.
+fn runtime_dll() -> Option<Vec<u16>> {
+    const CLIENT: &str = r"SOFTWARE\Microsoft\EdgeUpdate\ClientState\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    const READ_32BIT_VIEW: u32 = 0x20019 | 0x200;
+    for root in [HKLM, HKCU] {
+        unsafe {
+            let mut k = 0;
+            if RegOpenKeyExW(root, wide(CLIENT).as_ptr(), 0, READ_32BIT_VIEW, &mut k) != 0 { continue; }
+            let mut buf = vec![0u16; 1024];
+            let mut len = (buf.len() * 2) as u32;
+            let mut kind = 0;
+            let r = RegQueryValueExW(k, wide("EBWebView").as_ptr(), null_mut(), &mut kind, buf.as_mut_ptr() as *mut u8, &mut len);
+            RegCloseKey(k);
+            if r != 0 || kind != 1 { continue; }
+            let dll = std::path::Path::new(&narrow(&buf)).join(r"EBWebView\x64\EmbeddedBrowserWebView.dll");
+            if dll.is_file() { return Some(wide_path(&dll)); }
+        }
+    }
+    None
+}
+
+fn data_folder() -> Vec<u16> {
+    let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+    let demo = folder().starts_with(std::env::temp_dir());
+    let f = match local { Some(l) if !demo => l.join(r"KrakenControl\WebView"), _ => folder().join("WebView") };
+    wide_path(&f)
+}
+
+/// Starts WebView2 if needed, then makes the views that are wanted.
+fn start() {
+    let go = with(|s| {
+        if s.env.is_some() { return false; }
+        if s.starting { return false; }
+        s.starting = true;
+        true
+    });
+    if !go { return make_views(); }
+    let problem = unsafe {
+        type Create = unsafe extern "system" fn(u32, i32, *const u16, Ptr, Ptr) -> HR;
+        CoInitializeEx(null_mut(), 2); // WebView2 wants a single-threaded apartment on this thread
+        let dll = runtime_dll().map(|d| LoadLibraryExW(d.as_ptr(), 0, 8)).unwrap_or(0);
+        let create = if dll == 0 { 0 } else { GetProcAddress(dll, b"CreateWebViewEnvironmentWithOptionsInternal\0".as_ptr()) };
+        if create == 0 {
+            Some("Web pages need Microsoft Edge WebView2 Runtime, which is part of Windows 11. It was not found on this PC.".to_string())
+        } else {
+            let create: Create = std::mem::transmute(create);
+            let folder = data_folder();
+            let r = handing(ENV_DONE, |hr, env| {
+                let env = if (hr as i32) < 0 { log(&format!("Web page: WebView2 did not start ({:08X})", hr as u32)); None } else { Com::keep(env) };
+                let ok = env.is_some();
+                with(|s| {
+                    s.starting = false;
+                    s.env = env;
+                    if !ok { tell(s, Msg::WebProblem("WebView2 did not start. Details are in the log.".into())); }
+                });
+                if ok { make_views(); }
+            }, |h| create(1, 0, folder.as_ptr(), options(), h));
+            (r < 0).then(|| format!("WebView2 did not start ({:08X}).", r as u32))
+        }
+    };
+    if let Some(p) = problem {
+        log(&format!("Web page: {p}"));
+        with(|s| { s.starting = false; tell(s, Msg::WebProblem(p)); });
+    }
+}
+
+/// Makes the screen view and the setup view when wanted and not there yet.
+fn make_views() {
+    let todo = with(|s| {
+        let Some(env) = &s.env else { return vec![] };
+        let mut todo = vec![];
+        if s.screen_url.is_some() && s.screen.is_none() && s.screen_host == 0 {
+            s.screen_host = screen_host();
+            todo.push((Kind::Screen, s.screen_host, env.0 as usize));
+        }
+        if let Some(w) = s.window.as_mut().filter(|w| !w.creating && s.setup.is_none()) {
+            w.creating = true;
+            todo.push((Kind::Setup, w.hwnd, env.0 as usize));
+        }
+        todo
+    });
+    for (kind, host, env) in todo {
+        let r = unsafe {
+            handing(CONTROLLER_DONE, move |hr, c| {
+                let c = if (hr as i32) < 0 { None } else { Com::keep(c) };
+                made(kind, host, c, hr as u32);
+            }, |h| call!(env as Ptr, 3, H = host, Ptr = h))
+        };
+        if r < 0 { made(kind, host, None, r as u32); }
+    }
+}
+
+/// A new view: set it up and load its page.
+fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
+    let Some(controller) = controller else {
+        log(&format!("Web page: the view could not be made ({hr:08X})"));
+        with(|s| tell(s, Msg::WebProblem("WebView2 could not show the page. Details are in the log.".into())));
+        return;
+    };
+    let Some(view) = (unsafe { controller.get(25) }) else { return };
+    let v = View { controller, view };
+    unsafe {
+        if let Some(c2) = v.controller.query(&CONTROLLER2) { call!(c2.0, 27, u32 = 0x0000_00FF); } // opaque black
+        if let Some(settings) = v.view.get(3) {
+            call!(settings.0, 8, i32 = 0); // no alert boxes that would stop the page
+            call!(settings.0, 10, i32 = 0); // no status bar
+            if kind == Kind::Screen { call!(settings.0, 12, i32 = 0); call!(settings.0, 14, i32 = 0); call!(settings.0, 18, i32 = 0); }
+        }
+        if let Some(v8) = v.view.query(&WEBVIEW8) { call!(v8.0, 84, i32 = 1); }
+        let mut token = 0i64;
+        handing(NAVIGATED, move |_, args| navigated(kind, args), |h| call!(v.view.0, 15, Ptr = h, *mut i64 = &mut token));
+        handing(PROCESS_FAILED, move |_, _| failed(kind), |h| call!(v.view.0, 25, Ptr = h, *mut i64 = &mut token));
+        if kind == Kind::Screen {
+            // The screen view is the cooler's screen: 640 by 640 at scale 1, as NZXT CAM makes it.
+            if let Some(c3) = v.controller.query(&CONTROLLER3) { call!(c3.0, 31, i32 = 0); call!(c3.0, 29, f64 = 1.0); }
+            let r = RECT { l: 0, t: 0, r: 640, b: 640 };
+            call!(v.controller.0, 6, *const RECT = &r);
+            // Pages must not open more windows from the hidden one.
+            handing(NEW_WINDOW, |_, args| { if args != 0 { call!(args as Ptr, 6, i32 = 1); } }, |h| call!(v.view.0, 44, Ptr = h, *mut i64 = &mut token));
+            // The screen takes 10 pictures a second, so the page needs to draw no more often than that.
+            // Animations driven by script are slowed to that pace, which saves drawing work.
+            let script = wide(&concat!(
+                "window.nzxt=window.nzxt||{};window.nzxt.v1=Object.assign(window.nzxt.v1||{},{width:640,height:640,shape:'circle',targetFps:FPS});",
+                "(function(){var ids=0,wait={};",
+                "window.requestAnimationFrame=function(cb){var id=++ids,gap=1000/((window.nzxt.v1&&window.nzxt.v1.targetFps)||15);",
+                "wait[id]=setTimeout(function(){delete wait[id];cb(performance.now());},gap-performance.now()%gap);return id;};",
+                "window.cancelAnimationFrame=function(id){clearTimeout(wait[id]);delete wait[id];};})();"
+            ).replace("FPS", &FPS.get().to_string()));
+            handing(ADD_SCRIPT_DONE, |_, _| {}, |h| call!(v.view.0, 27, *const u16 = script.as_ptr(), Ptr = h));
+        }
+    }
+    let keep = with(|s| {
+        match kind {
+            Kind::Screen if s.screen_url.is_some() && s.screen_host == host => {
+                navigate(&v, &screen_address(s.screen_url.as_deref().unwrap_or("")));
+                unsafe { SetTimer(host, CAPTURE_TIMER, capture_ms(), 0); SetTimer(host, DATA_TIMER, 1000, 0); }
+                s.screen = Some(v);
+                None
+            }
+            Kind::Setup if s.window.as_ref().is_some_and(|w| w.hwnd == host) => {
+                if let Some(w) = s.window.as_mut() { w.creating = false; w.fit(&v); }
+                if let Some(u) = &s.setup_url { navigate(&v, u); }
+                s.setup = Some(v);
+                None
+            }
+            _ => Some(v), // no longer wanted
+        }
+    });
+    close(keep);
+}
+
+fn navigate(v: &View, url: &str) {
+    let r = unsafe { call!(v.view.0, 5, *const u16 = wide(url).as_ptr()) };
+    if r < 0 { log(&format!("Web page: the address was refused ({:08X})", r as u32)); }
+}
+
+fn navigated(kind: Kind, args: usize) {
+    let mut ok = 0i32;
+    let mut status = 0i32;
+    unsafe { if args != 0 { call!(args as Ptr, 3, *mut i32 = &mut ok); call!(args as Ptr, 4, *mut i32 = &mut status); } }
+    if ok != 0 { if kind == Kind::Screen { with(|s| tell(s, Msg::WebLoaded)); } return; }
+    log(&format!("Web page: loading failed, status {status}"));
+    if kind != Kind::Screen { return; }
+    // Maybe there is no internet yet, right after Windows starts: try again a little later.
+    with(|s| {
+        tell(s, Msg::WebProblem("The web page could not be loaded. Trying again every 30 seconds.".into()));
+        unsafe { SetTimer(s.screen_host, RETRY_TIMER, 30_000, 0) };
+    });
+}
+
+fn failed(kind: Kind) {
+    log(&format!("Web page: the browser part stopped ({})", if kind == Kind::Screen { "screen" } else { "setup" }));
+    with(|s| {
+        if kind == Kind::Screen { unsafe { SetTimer(s.screen_host, RESTART_TIMER, 3000, 0) }; }
+    });
+}
+
+/// Closes a view, outside of the state, as closing can call back.
+fn close(v: Option<View>) {
+    if let Some(v) = v { unsafe { call!(v.controller.0, 24); } }
+}
+
+/// Lets WebView2 go when nothing uses it, which ends its processes.
+fn finish(s: &mut State) -> Option<Com> {
+    if s.screen_url.is_some() || s.window.is_some() || s.starting { return None; }
+    s.frames = None;
+    s.clock = None;
+    s.gpu = None;
+    s.env.take()
+}
+
+fn close_setup() {
+    let (v, w) = with(|s| { s.setup_url = None; (s.setup.take(), s.window.take()) });
+    close(v);
+    if let Some(w) = w { w.destroy(); }
+    let env = with(finish);
+    drop(env);
+}
+
+// ---- the hidden window and the pictures --------------------------------------------------------
+
+fn screen_host() -> H {
+    let class = wide("KrakenControlWebScreen");
+    unsafe {
+        let inst = GetModuleHandleW(null());
+        RegisterClassW(&WNDCLASSW { style: 0, proc: screen_proc, cls_extra: 0, wnd_extra: 0, instance: inst, icon: 0, cursor: 0, background: 0, menu: null(), name: class.as_ptr() });
+        const TOOL_NO_ACTIVATE: u32 = 0x80 | 0x0800_0000;
+        const POPUP: u32 = 0x8000_0000;
+        // Far outside every display. It counts as shown, so the browser keeps drawing.
+        let h = CreateWindowExW(TOOL_NO_ACTIVATE, class.as_ptr(), wide("Kraken Control web page").as_ptr(), POPUP, -24000, -24000, 640, 640, 0, 0, inst, null_mut());
+        ShowWindow(h, 4);
+        h
+    }
+}
+
+unsafe extern "system" fn screen_proc(h: H, msg: u32, w: usize, l: isize) -> isize {
+    if msg != WM_TIMER { return DefWindowProcW(h, msg, w, l); }
+    match w {
+        CAPTURE_TIMER => capture(),
+        DATA_TIMER => send_readings(),
+        RETRY_TIMER => { KillTimer(h, w); with(|s| { if let (Some(v), Some(u)) = (&s.screen, &s.screen_url) { navigate(v, &screen_address(u)); } }); }
+        RESTART_TIMER => {
+            KillTimer(h, w);
+            let url = with(|s| s.screen_url.clone());
+            if let Some((url, frames, t)) = url.and_then(|u| with(|s| Some((u, s.frames.clone()?, s.tell.clone()?)))) {
+                hide();
+                show(&url, frames, t);
+            }
+        }
+        _ => {}
+    }
+    0
+}
+
+/// Takes a picture of the page when the cooler is ready for one.
+fn capture() {
+    if CAPTURING.get() { return; }
+    let view = with(|s| {
+        if s.skip > 0 { s.skip -= 1; return None; }
+        let wanted = s.frames.as_ref().is_some_and(|f| f.wanted());
+        s.screen.as_ref().filter(|_| wanted).map(|v| v.view.0 as usize)
+    });
+    let Some(view) = view else { return };
+    unsafe {
+        let stream = SHCreateMemStream(null(), 0);
+        if stream.is_null() { return; }
+        CAPTURING.set(true);
+        let st = stream as usize;
+        // JPEG: the browser makes it many times faster than PNG, which cost it about 2% of the CPU at 10 a second.
+        const JPEG: i32 = 1;
+        let r = handing(CAPTURE_DONE, move |hr, _| captured(hr as i32, st as Ptr), |h| call!(view as Ptr, 30, i32 = JPEG, Ptr = stream, Ptr = h));
+        if r < 0 { CAPTURING.set(false); call!(stream, 2); }
+    }
+}
+
+fn captured(hr: HR, stream: Ptr) {
+    CAPTURING.set(false);
+    let bytes = unsafe {
+        let b = if hr < 0 { vec![] } else { stream_bytes(stream) };
+        call!(stream, 2);
+        b
+    };
+    if bytes.is_empty() { return; }
+    with(|s| {
+        // A page that stays the same is looked at less often, up to twice a second.
+        if bytes == s.last { s.same += 1; s.skip = s.same.min(4); return; }
+        s.same = 0;
+        s.last.clone_from(&bytes);
+        s.pictures += 1;
+        // The main window shows one now and then, if it is open.
+        if s.pictures % 10 == 1 { tell(s, Msg::WebPicture(bytes.clone())); }
+        if let Some(f) = &s.frames { f.send(bytes); }
+    });
+}
+
+unsafe fn stream_bytes(s: Ptr) -> Vec<u8> {
+    let mut size = 0u64;
+    if call!(s, 5, i64 = 0, u32 = 2, *mut u64 = &mut size) < 0 || size == 0 || size > 64 << 20 { return vec![]; }
+    call!(s, 5, i64 = 0, u32 = 0, *mut u64 = null_mut());
+    let mut v = vec![0u8; size as usize];
+    let mut got = 0u32;
+    if call!(s, 3, *mut u8 = v.as_mut_ptr(), u32 = size as u32, *mut u32 = &mut got) < 0 { return vec![]; }
+    v.truncate(got as usize);
+    v
+}
+
+// ---- readings for the page, in the form NZXT CAM gives them ------------------------------------
+
+fn send_readings() {
+    let script = with(|s| {
+        s.screen.as_ref()?;
+        // Processor load since last time.
+        let (mut idle, mut kernel, mut user) = (0u64, 0u64, 0u64);
+        unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
+        let total = kernel + user;
+        let (busy, all) = (total.wrapping_sub(s.times.1).wrapping_sub(idle.wrapping_sub(s.times.0)), total.wrapping_sub(s.times.1));
+        if s.times.1 != 0 && all > 0 { s.load = (busy as f64 / all as f64).clamp(0.0, 1.0); }
+        s.times = (idle, total);
+        let mut m = MEMORYSTATUSEX { size: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        unsafe { GlobalMemoryStatusEx(&mut m) };
+        if s.clock.is_none() { s.clock = Clock::open(); }
+        let clock = s.clock.as_mut().map_or((0.0, 0.0, 0.0), |c| (c.read(), c.base, c.max));
+        let gpu = s.gpu.get_or_insert_with(super::gpu::Gpu::open).as_mut().map(|g| super::gpu::json(&g.read()));
+        Some(format!("(function(d){{var v=window.nzxt&&window.nzxt.v1;if(v&&typeof v.onMonitoringDataUpdate=='function')v.onMonitoringDataUpdate(d);}})({})", readings_json(s.load, clock, s.cpu, s.power, s.liquid, m.total, m.total - m.free, gpu.as_deref())))
+    });
+    let Some(script) = script else { return };
+    let view = with(|s| s.screen.as_ref().map(|v| v.view.0 as usize));
+    let Some(view) = view else { return };
+    let script = wide(&script);
+    unsafe { handing(SCRIPT_DONE, |_, _| {}, |h| call!(view as Ptr, 29, *const u16 = script.as_ptr(), Ptr = h)); }
+}
+
+/// The readings as NZXT CAM's web integration passes them (its version 1 types).
+#[allow(clippy::too_many_arguments)]
+pub fn readings_json(load: f64, clock: (f64, f64, f64), cpu: Option<f64>, power: Option<f64>, liquid: Option<f64>, total: u64, used: u64, gpu: Option<&str>) -> String {
+    let (maker, name) = cpu_name();
+    let name: String = name.chars().filter(|c| !matches!(c, '"' | '\\') && !c.is_control()).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mib = |b: u64| b / (1024 * 1024);
+    format!(
+        concat!(
+            "{{\"cpus\":[{{\"name\":\"{}\",\"manufacturer\":\"{}\",\"codeName\":\"\",\"socket\":\"\",\"numCores\":{},\"numThreads\":{},",
+            "\"load\":{:.3},\"temperature\":{:.1},\"minTemperature\":0,\"maxTemperature\":100,\"frequency\":{:.0},\"stockFrequency\":{:.0},\"maxFrequency\":{:.0},",
+            "\"fanSpeed\":0,\"minFanSpeed\":0,\"maxFanSpeed\":0,\"tdp\":0,\"power\":{:.1}}}],",
+            "\"gpus\":[{}],\"ram\":{{\"totalSize\":{},\"inUse\":{},\"modules\":[]}},\"kraken\":{{\"liquidTemperature\":{:.1}}}}}"
+        ),
+        name, maker, threads, threads, load, cpu.unwrap_or(0.0), clock.0, clock.1, clock.2, power.unwrap_or(0.0), gpu.unwrap_or(""), mib(total), mib(used), liquid.unwrap_or(0.0)
+    )
+}
+
+// ---- the setup window ------------------------------------------------------------------------
+
+/// A window with an address box over the page, for designing it on pages that have a designer.
+/// It shares the hidden view's storage, so what is made here shows on the screen.
+struct SetupWindow { hwnd: H, edit: H, font: H, brush: H, ui: Ui, creating: bool }
+
+const BAR: f32 = 92.0;
+const OPEN: u32 = 1;
+const SHOW: u32 = 2;
+const BOX: Rc = rc(16.0, 14.0, 0.0, 36.0);
+
+impl SetupWindow {
+    fn new(url: &str) -> SetupWindow {
+        const ORDINARY: u32 = 0x00CF0000;
+        let hwnd = create_window("KrakenControlWebSetup", "Web page for the cooler's screen", setup_proc, ORDINARY, (1000.0, 780.0), 0);
+        let s = display_scale();
+        let mut ui = Ui::new(s);
+        unsafe {
+            let font = CreateFontW(-(15.0 * s) as i32, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr());
+            const CHILD_VISIBLE_TAB_SCROLL: u32 = 0x4000_0000 | 0x1000_0000 | 0x0001_0000 | 0x80;
+            let edit = CreateWindowExW(0, wide("EDIT").as_ptr(), wide(url).as_ptr(), CHILD_VISIBLE_TAB_SCROLL, 0, 0, 10, 10, hwnd, 0, GetModuleHandleW(null()), null_mut());
+            const WM_SETFONT: u32 = 0x30;
+            SendMessageW(edit, WM_SETFONT, font as usize, 0);
+            let mut r = RECT::default();
+            GetClientRect(hwnd, &mut r);
+            ui.c.resize(r.r, (BAR * s) as i32);
+            let w = SetupWindow { hwnd, edit, font, brush: CreateSolidBrush(bgr(RAISED)), ui, creating: false };
+            w.place_edit(r.r);
+            ShowWindow(hwnd, 1);
+            SetForegroundWindow(hwnd);
+            SetFocus(edit);
+            const SELECT: u32 = 0xB1;
+            SendMessageW(edit, SELECT, 0, -1);
+            w
+        }
+    }
+
+    fn width(&self) -> f32 { self.ui.c.w as f32 / self.ui.c.scale }
+
+    fn place_edit(&self, px_width: i32) {
+        let s = self.ui.c.scale;
+        let w = px_width as f32 / s;
+        let b = edit_box(w);
+        unsafe { SetWindowPos(self.edit, 0, ((b.x + 10.0) * s) as i32, ((b.y + 8.0) * s) as i32, ((b.w - 20.0) * s) as i32, (21.0 * s) as i32, 0x14) };
+    }
+
+    /// Puts the page under the bar.
+    fn fit(&self, v: &View) {
+        let mut r = RECT::default();
+        unsafe {
+            GetClientRect(self.hwnd, &mut r);
+            r.t = (BAR * self.ui.c.scale) as i32;
+            if r.b < r.t { r.b = r.t; }
+            call!(v.controller.0, 6, *const RECT = &r);
+        }
+    }
+
+    fn text(&self) -> String {
+        unsafe {
+            let n = GetWindowTextLengthW(self.edit).max(0) as usize;
+            let mut b = vec![0u16; n + 1];
+            GetWindowTextW(self.edit, b.as_mut_ptr(), b.len() as i32);
+            narrow(&b)
+        }
+    }
+
+    fn destroy(self) {
+        unsafe { DestroyWindow(self.hwnd); DeleteObject(self.font); DeleteObject(self.brush); }
+    }
+
+    fn pass(&mut self, ev: Ev, dirty: Rc) -> Option<u32> {
+        let width = self.width();
+        let u = &mut self.ui;
+        u.begin(ev, dirty);
+        if ev == Ev::Draw {
+            u.c.fill(rc(0.0, 0.0, width, BAR), BACK);
+            u.c.round(edit_box(width), 6.0, RAISED, 1.0);
+        }
+        let mut hit = None;
+        let b = edit_box(width);
+        if u.button(OPEN, rc(b.right() + 8.0, b.y, 80.0, 36.0), "Open", Some(RAISED)) { hit = Some(OPEN); }
+        if u.button(SHOW, rc(b.right() + 96.0, b.y, 170.0, 36.0), "Show on the Screen", Some(PRIMARY)) { hit = Some(SHOW); }
+        u.note(16.0, 60.0, width - 32.0, "Type the address of a page made for NZXT CAM's web integration and press Open. Pages with a designer can be set up here. Then press Show on the Screen.", MUTED, Align::Left);
+        if u.end() { unsafe { InvalidateRect(self.hwnd, null(), 0) }; }
+        hit
+    }
+}
+
+fn edit_box(width: f32) -> Rc { rc(BOX.x, BOX.y, (width - BOX.x - 16.0 - 96.0 - 178.0).max(80.0), BOX.h) }
+
+
+/// Windows wants colours as blue, green, red.
+fn bgr(c: u32) -> u32 { (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF) }
+
+/// Opens what is typed in the setup window.
+fn open_typed() {
+    let r = with(|s| {
+        let w = s.window.as_ref()?;
+        let url = clean(&w.text());
+        if url.is_none() { return Some(Err(())); }
+        s.setup_url = url.clone();
+        if let Some(v) = &s.setup { navigate(v, url.as_deref().unwrap_or("")); }
+        Some(Ok(()))
+    });
+    if r == Some(Err(())) { with(|s| { if let Some(w) = &s.window { message(w.hwnd, "Please type a web address, such as https://example.com/page.", "Web page", 0x40); } }); }
+    if r == Some(Ok(())) { start(); }
+}
+
+fn show_typed() {
+    let r = with(|s| s.window.as_ref().map(|w| (clean(&w.text()), w.hwnd)));
+    match r {
+        Some((Some(url), _)) => with(|s| tell(s, Msg::WebChosen(url))),
+        Some((None, h)) => { message(h, "Please type a web address, such as https://example.com/page.", "Web page", 0x40); }
+        None => {}
+    }
+}
+
+unsafe extern "system" fn setup_proc(h: H, msg: u32, wp: usize, l: isize) -> isize {
+    let event = |ev: Ev, at: Option<isize>| {
+        let hit = with(|s| {
+            let w = s.window.as_mut()?;
+            if let Some(l) = at { w.ui.mouse = mouse_at(l, w.ui.c.scale); }
+            w.pass(ev, Rc::default())
+        });
+        match hit { Some(OPEN) => open_typed(), Some(SHOW) => show_typed(), _ => {} }
+    };
+    const WM_CTLCOLOREDIT: u32 = 0x133;
+    match msg {
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let dc = BeginPaint(h, &mut ps);
+            with(|s| {
+                let Some(w) = s.window.as_mut() else { return };
+                let (r, k) = (ps.rc, w.ui.c.scale);
+                w.pass(Ev::Draw, rc(r.l as f32 / k, r.t as f32 / k, (r.r - r.l) as f32 / k, (r.b - r.t) as f32 / k));
+                w.ui.c.show(dc, r);
+            });
+            EndPaint(h, &ps);
+        }
+        WM_ERASEBKGND => return 1,
+        WM_SIZE => with(|s| {
+            let Some(w) = s.window.as_mut() else { return };
+            let px = (l & 0xFFFF) as i32;
+            w.ui.c.resize(px, (BAR * w.ui.c.scale) as i32);
+            w.place_edit(px);
+            if let Some(v) = &s.setup { w.fit(v); }
+            InvalidateRect(h, null(), 0);
+        }),
+        WM_MOVE => with(|s| { if let Some(v) = &s.setup { call!(v.controller.0, 23); } }),
+        WM_CTLCOLOREDIT => {
+            SetTextColor(wp as H, bgr(TEXT));
+            SetBkColor(wp as H, bgr(RAISED));
+            return with(|s| s.window.as_ref().map_or(0, |w| w.brush));
+        }
+        WM_MOUSEMOVE => event(Ev::Move, Some(l)),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => { SetCapture(h); event(Ev::Down, Some(l)); }
+        WM_LBUTTONUP => { ReleaseCapture(); event(Ev::Up, Some(l)); }
+        WM_SETCURSOR if l as u16 == 1 && wp as H == h => { let c = with(|s| s.window.as_ref().map_or(Cursor::Arrow as usize, |w| w.ui.cursor as usize)); SetCursor(LoadCursorW(0, c as *const u16)); }
+        WM_CLOSE => close_setup(),
+        _ => return DefWindowProcW(h, msg, wp, l),
+    }
+    0
+}
