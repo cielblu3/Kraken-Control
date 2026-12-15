@@ -40,6 +40,8 @@ const NEW_WINDOW: GUID = iid(0xd4c185fe, 0xc81c, 0x4989, [0x97, 0xaf, 0x2d, 0x3f
 const CONTROLLER2: GUID = iid(0xc979903e, 0xd4ca, 0x4228, [0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab]);
 const CONTROLLER3: GUID = iid(0xf9614724, 0x5d2b, 0x41dc, [0xae, 0xf7, 0x73, 0xd6, 0x2b, 0x51, 0x54, 0x3b]);
 const WEBVIEW8: GUID = iid(0xE9632730, 0x6E1E, 0x43AB, [0xB7, 0xB8, 0x7B, 0x2C, 0x9E, 0x62, 0xE0, 0x94]);
+const WEBVIEW4: GUID = iid(0x20d02d59, 0x6df2, 0x42dc, [0xbd, 0x06, 0xf9, 0x8a, 0x69, 0x4b, 0x13, 0x02]);
+const DOWNLOAD: GUID = iid(0xefedc989, 0xc396, 0x41ca, [0x83, 0xf7, 0x07, 0xf8, 0x45, 0xa5, 0x57, 0x24]);
 const OPTIONS: GUID = iid(0x2fde08a8, 0x1e9a, 0x4766, [0x8c, 0x05, 0x95, 0xa9, 0xce, 0xb9, 0xd1, 0xc5]);
 
 /// A reference to a COM object, released when dropped.
@@ -450,6 +452,10 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
         let mut token = 0i64;
         handing(NAVIGATED, move |_, args| navigated(kind, args), |h| call!(v.view.0, 15, Ptr = h, *mut i64 = &mut token));
         handing(PROCESS_FAILED, move |_, _| failed(kind), |h| call!(v.view.0, 25, Ptr = h, *mut i64 = &mut token));
+        // Pages may not save files on this PC: every download is cancelled before it starts.
+        if let Some(v4) = v.view.query(&WEBVIEW4) {
+            handing(DOWNLOAD, |_, args| { if args != 0 { call!(args as Ptr, 5, i32 = 1); call!(args as Ptr, 9, i32 = 1); } }, |h| call!(v4.0, 75, Ptr = h, *mut i64 = &mut token));
+        }
         if kind == Kind::Screen {
             // The screen view is the cooler's screen: 640 by 640 at scale 1, as NZXT CAM makes it.
             if let Some(c3) = v.controller.query(&CONTROLLER3) { call!(c3.0, 31, i32 = 0); call!(c3.0, 29, f64 = 1.0); }
