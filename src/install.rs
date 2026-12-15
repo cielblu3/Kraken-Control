@@ -82,14 +82,15 @@ impl Installer {
         Ok(())
     }
 
-    /// Deletes the uninstaller and its folder once it has closed.
+    /// Has Windows delete the uninstaller and its folder at the next restart, since the uninstaller is
+    /// still running now. Windows removes the folder only if it is empty by then.
     pub fn remove_folder_later(&self) {
-        // Only the known file is deleted, and the folder only when that leaves it empty.
-        let (file, folder, ping) = (self.uninstaller(), &self.folder, system32().join("ping.exe"));
-        let (file, folder, ping) = (file.display(), folder.display(), ping.display());
-        let _ = Command::new(system32().join("cmd.exe"))
-            .raw_arg(format!("/d /c \"(for /l %i in (1,1,30) do @if exist \"{file}\" (\"{ping}\" -n 2 127.0.0.1 >nul & del /f /q \"{file}\" 2>nul)) & rd \"{folder}\"\""))
-            .current_dir(system32()).creation_flags(NO_WINDOW).spawn();
+        const DELAY_UNTIL_REBOOT: u32 = 4;
+        for p in [self.uninstaller(), self.folder.clone()] {
+            if unsafe { MoveFileExW(wide_path(&p).as_ptr(), std::ptr::null(), DELAY_UNTIL_REBOOT) } == 0 {
+                log(&format!("{} could not be set to go at the next restart.", p.display()));
+            }
+        }
     }
 
     // ---- CPU temperature service ------------------------------------------
