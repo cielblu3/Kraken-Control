@@ -39,6 +39,15 @@ Remove the app under Windows Settings, Apps.
 **Read the CPU temperature** in the setup adds the [PawnIO](https://pawnio.eu) driver and a small Windows service. Without it, speeds follow the liquid temperature.
 Uninstalling leaves PawnIO in place, because other programs may use it.
 
+> [!WARNING]
+> **Antivirus warnings.** Windows Defender and some engines on VirusTotal (for example CrowdStrike, Elastic, SecureAge, SentinelOne and Symantec) may flag `KrakenControlSetup.exe` as a trojan or as suspicious. These come from machine-learning and heuristic guesses, not from a match with known malware, and we believe they are false positives. The app looks unusual to those models because:
+> - it is new and **not code-signed**, so Windows has no reputation for it;
+> - the setup carries the other programs inside it and installs the **PawnIO driver** to read the CPU temperature;
+> - it **starts with Windows** and keeps running in the background;
+> - it talks to **USB hardware directly**.
+>
+> The full source is in this repository, so you can read it or build the app yourself (see [Build](#build)) instead of trusting the download. If your antivirus blocks it, you can report a false positive to the vendor, for example to Microsoft at [microsoft.com/wdsi/filesubmission](https://www.microsoft.com/wdsi/filesubmission).
+
 ## Good to know
 
 - The Kraken Elite V2 is supported and was confirmed working on one real cooler, with firmware 1.2.0. The DeepCool LT360 Vision is in alpha, see below.
