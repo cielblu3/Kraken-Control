@@ -155,8 +155,13 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
 
     // ---- header and footer ----
     let connected = a.link == Link::Connected;
+    let deep = a.deep_link == Link::Connected;
     let (text, dot) = match a.link {
+        Link::Connected if a.demo && deep => ("Demo mode, simulated coolers", LIVE),
         Link::Connected if a.demo => ("Demo mode, simulated cooler", LIVE),
+        Link::Connected if deep => ("Kraken Elite V2 and LT360 Vision connected", 0x5CCB8A),
+        _ if deep && a.demo => ("Demo mode, simulated LT360 Vision", LIVE),
+        _ if deep => ("LT360 Vision connected, screen only", 0x5CCB8A),
         Link::Connected => ("Kraken Elite V2 connected", 0x5CCB8A),
         Link::NotFound => ("Cooler not found", 0xE5705F),
         Link::Failed => ("Connection problem", 0xE5705F),
@@ -178,11 +183,13 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     }
     let mut top = 62.0;
     let mut banner = match a.link {
+        _ if a.deep_only() => "The LT360 Vision's pump, fans and lights are run by the motherboard, so set them in the BIOS or the motherboard's app. This app runs its screen (alpha). The Pump, Fans and Lighting below are for a Kraken Elite V2.".to_string(),
         Link::NotFound if w.products.is_empty() => "Windows does not see any NZXT device on this PC. Check that this is the PC with the Kraken and that its USB cable is plugged into the motherboard.".to_string(),
         Link::NotFound => format!("Found NZXT device {}, but not the Kraken Elite V2 (1e71:3012). Please copy the diagnostic report below and send it.", w.products.iter().map(|p| format!("1e71:{p}")).collect::<Vec<_>>().join(", ")),
         Link::Failed => format!("{} Trying again every few seconds.", a.link_detail),
         _ => String::new(),
     };
+    if a.deep_link == Link::Failed { banner = format!("{}{}LT360 Vision: {}", banner, if banner.is_empty() { "" } else { "\n" }, a.deep_detail); }
     if w.cam { banner = format!("NZXT CAM is running and will fight over the cooler. Quit it from its tray icon, and turn off its start with Windows.{}{banner}", if banner.is_empty() { "" } else { "\n" }); }
     if !banner.is_empty() {
         let h = u.c.measure(&banner, Font::Normal, Some(width - 76.0)).1 + 20.0;
@@ -241,7 +248,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     let (x, cw) = (370.0, width - 24.0 - 370.0);
     let mut y = origin;
     let mut temps = vec![];
-    if let Some(t) = a.cpu_now.temp.filter(|_| connected) { temps.push(("CPU", format!("{t:.0} °C"))); }
+    if let Some(t) = a.cpu_now.temp.filter(|_| connected || deep) { temps.push(("CPU", format!("{t:.0} °C"))); }
     if let Some(s) = a.status { temps.push(("Liquid", format!("{:.1} °C", s.liquid))); }
     // Each reading in its own chip.
     let mut cx = x;
@@ -289,7 +296,8 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
 /// What the screen shows, as the drop-down names it.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Show { Picture, Web, Temperature }
-pub const SHOW_NAMES: [&str; 3] = ["GIF or Image", "Web Integration", "Liquid Temperature"];
+/// Without a Kraken there is no liquid temperature, so the screen shows the CPU's.
+pub fn show_names(deep_only: bool) -> [&'static str; 3] { ["GIF or Image", "Web Integration", if deep_only { "CPU Temperature" } else { "Liquid Temperature" }] }
 
 /// The picture and everything about the cooler's screen. Returns its lower end.
 fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
@@ -339,7 +347,7 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     label(u, y + 2.0, "Show");
     let r = rc(x + 84.0, y, iw - 84.0, 35.0);
     if u.button(MENU, r, "", Some(RAISED)) && !a.picking { *act = Act::ShowMenu(u.c.to_px(r)); }
-    u.label(rc(r.x + 14.0, r.y, r.w - 40.0, r.h), SHOW_NAMES[show as usize], Font::Normal, TEXT, Align::Left);
+    u.label(rc(r.x + 14.0, r.y, r.w - 40.0, r.h), show_names(a.deep_only())[show as usize], Font::Normal, TEXT, Align::Left);
     u.label(rc(r.right() - 30.0, r.y, 20.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
     y += 35.0 + 8.0;
     match show {
@@ -377,6 +385,7 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     if dimmed {
         a.settings.brightness = b;
         a.worker.set_panel(b, a.settings.orientation);
+        a.deep.set_brightness(b);
         a.save_soon();
     }
     if let Some(i) = fill { *act = Act::Fill(i == 0); }
@@ -385,10 +394,10 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
 }
 
 /// Opens the drop-down's menu under it and returns the choice.
-pub fn show_menu(owner: H, at: RECT, now: Show) -> Option<Show> {
+pub fn show_menu(owner: H, at: RECT, now: Show, deep_only: bool) -> Option<Show> {
     unsafe {
         let m = CreatePopupMenu();
-        for (i, n) in SHOW_NAMES.iter().enumerate() {
+        for (i, n) in show_names(deep_only).iter().enumerate() {
             const CHECKED: u32 = 8;
             AppendMenuW(m, if i == now as usize { CHECKED } else { 0 }, i + 1, wide(n).as_ptr());
         }

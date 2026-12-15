@@ -135,6 +135,74 @@ impl MediaFile {
     }
 }
 
+impl MediaFile {
+    /// Renders a frame as w x h pixels on black: filling them and cutting off what sticks out, or whole.
+    pub fn render_fit(&self, frame: usize, w: usize, h: usize, fill: bool, px: &mut Vec<u32>) {
+        const RGB32: i32 = 0x22009;
+        const HIGH_QUALITY_BICUBIC: i32 = 7;
+        const HIGH_QUALITY: i32 = 2;
+        const TILE_FLIP_XY: i32 = 3;
+        const PIXELS: i32 = 2;
+        px.clear();
+        px.resize(w * h, 0);
+        let (iw, ih) = (self.width as f64, self.height as f64);
+        let s = if fill { (w as f64 / iw).max(h as f64 / ih) } else { (w as f64 / iw).min(h as f64 / ih) };
+        let (dw, dh) = (iw * s, ih * s);
+        let (dx, dy) = ((w as f64 - dw) / 2.0, (h as f64 - dh) / 2.0);
+        unsafe {
+            if self.frames() > 1 { GdipImageSelectActiveFrame(self.image, &self.dimension, frame as u32); }
+            let (mut bmp, mut g, mut attr) = (null_mut(), null_mut(), null_mut());
+            GdipCreateBitmapFromScan0(w as i32, h as i32, w as i32 * 4, RGB32, px.as_mut_ptr() as *mut u8, &mut bmp);
+            GdipGetImageGraphicsContext(bmp, &mut g);
+            GdipSetInterpolationMode(g, HIGH_QUALITY_BICUBIC);
+            GdipSetPixelOffsetMode(g, HIGH_QUALITY);
+            GdipCreateImageAttributes(&mut attr);
+            GdipSetImageAttributesWrapMode(attr, TILE_FLIP_XY, 0, 0);
+            let p = |x: f64, y: f64| PointF { x: x as f32, y: y as f32 };
+            let corners = [p(dx, dy), p(dx + dw, dy), p(dx, dy + dh)];
+            GdipDrawImagePointsRect(g, self.image, corners.as_ptr(), 3, 0.0, 0.0, iw as f32, ih as f32, PIXELS, attr, null_mut(), null_mut());
+            GdipDisposeImageAttributes(attr);
+            GdipDeleteGraphics(g);
+            GdipDisposeImage(bmp);
+        }
+        for p in px.iter_mut() { *p &= 0xFFFFFF; }
+    }
+}
+
+/// Encodes w x h pixels (0x00RRGGBB) as a JPEG with Windows' own encoder.
+pub fn jpeg(px: &[u32], w: usize, h: usize, quality: u32) -> Result<Vec<u8>, String> {
+    start_gdiplus();
+    const RGB32: i32 = 0x22009;
+    const JPEG: GUID = GUID(0x557cf401, 0x1a04, 0x11d3, [0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e]);
+    const QUALITY: GUID = GUID(0x1d5be4b5, 0xfa4a, 0x452d, [0x9c, 0xdd, 0x5d, 0xb3, 0x51, 0x05, 0xe7, 0xeb]);
+    const LONG: u32 = 4;
+    assert_eq!(px.len(), w * h);
+    let q = quality.min(100);
+    unsafe {
+        let mut bmp = null_mut();
+        if GdipCreateBitmapFromScan0(w as i32, h as i32, w as i32 * 4, RGB32, px.as_ptr() as *mut u8, &mut bmp) != 0 { return Err("The picture could not be made.".into()); }
+        let stream = SHCreateMemStream(std::ptr::null(), 0);
+        if stream.is_null() { GdipDisposeImage(bmp); return Err("No memory for the picture.".into()); }
+        let params = EncoderParameters { count: 1, param: EncoderParameter { guid: QUALITY, values: 1, kind: LONG, value: &q } };
+        let r = GdipSaveImageToStream(bmp, stream, &JPEG, &params);
+        GdipDisposeImage(bmp);
+        // IStream: Read is entry 3, Seek entry 5, Release entry 2.
+        let table = *(stream as *const *const usize);
+        let read: unsafe extern "system" fn(Ptr, *mut u8, u32, *mut u32) -> i32 = std::mem::transmute(*table.add(3));
+        let seek: unsafe extern "system" fn(Ptr, i64, u32, *mut u64) -> i32 = std::mem::transmute(*table.add(5));
+        let release: unsafe extern "system" fn(Ptr) -> u32 = std::mem::transmute(*table.add(2));
+        let mut out = vec![];
+        let mut size = 0u64;
+        if r == 0 && seek(stream, 0, 2, &mut size) >= 0 && size > 0 && seek(stream, 0, 0, null_mut()) >= 0 {
+            out = vec![0u8; size as usize];
+            let mut got = 0;
+            if read(stream, out.as_mut_ptr(), size as u32, &mut got) < 0 { out.clear(); } else { out.truncate(got as usize); }
+        }
+        release(stream);
+        if out.is_empty() { Err(format!("The picture could not be made into a JPEG ({r}).")) } else { Ok(out) }
+    }
+}
+
 // ---- fitting into the screen's memory -------------------------------------------
 
 pub struct Converted { pub kind: LcdKind, pub data: Vec<u8>, pub used: usize, pub total: usize, pub colors: usize }

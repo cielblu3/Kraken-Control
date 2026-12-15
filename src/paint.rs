@@ -84,6 +84,11 @@ impl Canvas {
         self.set_clip(None);
     }
 
+    /// A copy of the pixels, as 0x00RRGGBB.
+    pub fn pixels(&self) -> Vec<u32> {
+        unsafe { GdiFlush(); std::slice::from_raw_parts(self.px, (self.w * self.h) as usize).iter().map(|p| p & 0xFFFFFF).collect() }
+    }
+
     pub fn to_px(&self, r: Rc) -> RECT {
         let s = self.scale;
         RECT { l: (r.x * s).floor() as i32, t: (r.y * s).floor() as i32, r: (r.right() * s).ceil() as i32, b: (r.bottom() * s).ceil() as i32 }

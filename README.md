@@ -5,6 +5,7 @@
 
 A small, unofficial replacement for NZXT CAM on Windows, for the **NZXT Kraken Elite V2** (Kraken Elite 2024, USB `1e71:3012`).
 It shows GIFs, images and web pages on the pump's screen and controls pump speed, fan speed and RGB lighting.
+Alpha releases also run the screen of the **DeepCool LT360 Vision**, see below.
 
 ![Main window with a GIF preview, a pump curve and a fan curve](screenshots/main.png)
 
@@ -40,7 +41,7 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
 
 ## Good to know
 
-- Only the Kraken Elite V2 is supported. It was confirmed working on one real cooler, with firmware 1.2.0.
+- The Kraken Elite V2 is supported and was confirmed working on one real cooler, with firmware 1.2.0. The DeepCool LT360 Vision is in alpha, see below.
 - On first start the app applies the Balanced curves to the pump and fans. The screen and lights stay as they are until you change them.
 - CPU curves and moving light effects need the app running. When it closes, the cooler follows its liquid temperature by itself.
 - From 59 °C liquid the pump and fans run at 100 %, whatever the curve says. The pump never goes below 20 %.
@@ -50,7 +51,19 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
   This way of sending pictures was tried on the real cooler by other projects, but not yet with this app. Others found that sending pictures without waiting for the cooler could put it into a recovery mode that only cutting power at the wall undoes; the app always waits and stops after three refused pictures.
 - Screen readers cannot read the window.
 - If something does not work, press **Copy diagnostic report** at the bottom of the window. Settings and the log are in `%APPDATA%\KrakenControl`.
-- `KrakenControl.exe --demo` runs the app with a simulated cooler.
+- `KrakenControl.exe --demo` runs the app with a simulated cooler. Add `--lt360` for a simulated LT360 Vision too, and `--no-kraken` to leave the Kraken out.
+
+## DeepCool LT360 Vision (alpha)
+
+Alpha releases (marked **Pre-release** on the Releases page) also drive the screen of the **DeepCool LT360 Vision** (USB `3633:002e`).
+Nobody has tried this on a real LT360 Vision yet, so expect problems, and please send the diagnostic report if it does not work.
+
+- The screen shows whatever the **Show** menu says, the same as a Kraken would: a GIF or image, a web page, or the temperature. Without a Kraken there is no liquid temperature, so it shows the CPU temperature.
+- **Rotation** and **Brightness** work. **Fill** and **Fit Whole** fit the picture into the wide screen; **Choose Visible Area** only applies to the Kraken's round screen. Web pages made for the Kraken's round screen are shown whole in the middle.
+- The pump, fans and lighting of the LT360 Vision are connected to the motherboard, not to USB, so this app cannot control them. Set them in the BIOS or the motherboard's own app.
+- The screen keeps no pictures of its own, so the app sends them all the time, up to 30 a second. It has to stay running for the screen to show anything.
+- Quit DeepCool's own app first. The screen uses a WinUSB driver; if Windows has none for it, the window says so, and installing DeepCool's app once adds it.
+- A Kraken and an LT360 Vision can be used at the same time; both screens then show the same thing.
 
 ## Build
 
@@ -67,7 +80,8 @@ NZXT publishes no protocol documentation. The protocol facts used here were work
 [liquidctl](https://github.com/liquidctl/liquidctl), [OpenKraken](https://github.com/davidboulay/OpenKraken),
 [OpenRGB](https://openrgb.org) and [sanshoku](https://github.com/ushineko/sanshoku).
 The CPU temperature decoding follows [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) and the Linux k10temp driver.
-The live picture format for web pages and its safety rules come from the protocol notes of the kraken-unleashed project. WebView2 is started the way [OpenWebView2Loader](https://github.com/jchv/OpenWebView2Loader) does, and the readings passed to pages follow [NZXT's web integration types](https://github.com/NZXTCorp/web-integrations-types).
+The live picture format for web pages and its safety rules come from the protocol notes of the kraken-unleashed project.
+The DeepCool LT360 Vision protocol comes from the notes of [deepcool-lt360-driver](https://github.com/hereisren/deepcool-lt360-driver) (MIT). WebView2 is started the way [OpenWebView2Loader](https://github.com/jchv/OpenWebView2Loader) does, and the readings passed to pages follow [NZXT's web integration types](https://github.com/NZXTCorp/web-integrations-types).
 
 ## License
 

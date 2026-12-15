@@ -482,3 +482,81 @@ fn installer() {
     assert!(!i.folder.exists() && Key::open(HKCU, key).is_none() && !menu.join("Kraken Control.lnk").exists() && !desktop.join("Kraken Control.lnk").exists());
     delete_key(HKCU, r"Software\KrakenControlTests2");
 }
+#[test]
+fn deepcool_screen() {
+    use crate::deepcool::*;
+    dir();
+    // The frames the notes give for DeepCool's own app.
+    let mut start = vec![0xAA, 0x2E, 0x05, 0x01];
+    start.resize(44, 0);
+    start.extend([0xDE, 0x00]);
+    assert_eq!(start_command(), start);
+    let b = brightness_command(30);
+    assert_eq!((&b[..5], &b[44..]), (&[0xAA, 0x2E, 0x04, 0x00, 0x1E][..], &[0xFA, 0x00][..]));
+    for (len, packets) in [(1000, 4), (1010, 5), (1, 3)] {
+        let data: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+        let p = image_packets(&data);
+        assert_eq!(p.len(), packets * 512, "{len} bytes");
+        assert_eq!(read_packets(&p).unwrap(), data);
+    }
+
+    // Turning: a 3 x 2 picture.
+    let px = [1, 2, 3, 4, 5, 6];
+    let (t, w, h) = turn(&px, 3, 2, 1);
+    assert_eq!((w, h, t.as_slice()), (2, 3, &[4, 1, 5, 2, 6, 3][..]));
+    assert_eq!(turn(&t, 2, 3, 3).0, px);
+    assert_eq!(turn(&px, 3, 2, 2).0, [6, 5, 4, 3, 2, 1]);
+    for turns in 0..4 { let (w, h) = canvas(turns); assert_eq!(w * h, WIDTH * HEIGHT); }
+
+    let gradient: Vec<u32> = (0..WIDTH * HEIGHT).map(|i| ((i % WIDTH) * 255 / WIDTH) as u32 * 0x10101).collect();
+    let j = jpeg(&gradient, WIDTH, HEIGHT, 90).unwrap();
+    assert_eq!(&j[..2], &[0xFF, 0xD8]);
+    let m = MediaFile::from_bytes(&j).unwrap();
+    assert_eq!((m.width, m.height), (WIDTH as u32, HEIGHT as u32));
+    let picture = dir().join("deepcool.jpg");
+    std::fs::write(&picture, jpeg(&gradient[..640 * 400], 640, 400, 80).unwrap()).unwrap();
+
+    let sim = SimScreen::default();
+    let s2 = sim.clone();
+    let mut screen = Screen::start(move || Ok(Some(Box::new(s2.clone()) as Box<dyn Pipe>)), || Reading { temp: Some(55.0), detail: String::new(), power: Some(80.0) }, |_| {});
+    let shown = |n: usize| {
+        let at = Instant::now();
+        while sim.0.lock().unwrap().pictures < n && at.elapsed() < Duration::from_secs(10) { sleep(20); }
+        let s = sim.0.lock().unwrap();
+        let m = MediaFile::from_bytes(&s.last).unwrap();
+        assert_eq!((m.width, m.height), (WIDTH as u32, HEIGHT as u32));
+        s.pictures
+    };
+    screen.show(Source::Temperature, 0);
+    let n = shown(1);
+    {
+        let s = sim.0.lock().unwrap();
+        assert_eq!(s.commands, [start_command(), brightness_command(50)]);
+    }
+    // The same picture keeps coming, five a second.
+    sleep(1000);
+    let more = sim.0.lock().unwrap().pictures - n;
+    assert!((3..=8).contains(&more), "{more} pictures in a second");
+
+    screen.set_brightness(80);
+    sleep(300);
+    assert_eq!(sim.0.lock().unwrap().commands.last(), Some(&brightness_command(80)));
+
+    screen.show(Source::Picture { path: picture.to_string_lossy().into(), fill: true }, 1);
+    let before = sim.0.lock().unwrap().pictures;
+    let n = shown(before + 1);
+    // Filled: no black edge on the long sides of the panel.
+    let s = sim.0.lock().unwrap().last.clone();
+    let mut px = vec![];
+    MediaFile::from_bytes(&s).unwrap().render_fit(0, WIDTH, HEIGHT, false, &mut px);
+    assert!(px[HEIGHT / 2 * WIDTH] & 0xFF > 0 || px[HEIGHT / 2 * WIDTH + WIDTH - 1] & 0xFF > 0);
+
+    let pages = screen.pages();
+    assert!(!pages.wanted());
+    screen.show(Source::Web, 0);
+    sleep(100);
+    assert!(pages.wanted());
+    pages.send(&std::fs::read(&picture).unwrap());
+    shown(n + 1);
+    screen.stop();
+}

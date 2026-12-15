@@ -93,7 +93,7 @@ impl Worker {
             Run {
                 shared: s, open: Box::new(open), read_cpu: Box::new(read_cpu), tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
                 held: [None; 2], start: now, next_status: now, next_cpu: now, next_lights: Some(now), store: Store::No, repaint_until: now, cpu_logged: false,
-                live: Live::default(),
+                live: Live::default(), not_found_logged: false,
             }.run()
         }).expect("no thread");
         Worker { shared, thread: Some(thread) }
@@ -116,7 +116,7 @@ impl Worker {
     /// For waking from sleep: the cooler may have lost its settings.
     pub fn reconnect(&self) { self.want(0, |w| w.reconnect = true); }
     /// Hands over a picture of the web page for the screen.
-    pub fn frames(&self) -> Frames { Frames(self.shared.clone()) }
+    pub fn frames(&self) -> Frames { Frames(self.shared.clone(), None) }
     pub fn watch(&self, on: bool) { self.want(0, |w| { w.watched = on; w.refresh = on; }); }
 
     pub fn stop(&mut self) {
@@ -127,11 +127,14 @@ impl Worker {
 
 impl Drop for Worker { fn drop(&mut self) { self.stop(); } }
 
-/// Passes pictures of the web page to the worker. The newest one replaces any not yet sent.
+/// Passes pictures of the web page to the worker, and to a DeepCool screen if there is one.
+/// The newest one replaces any not yet sent.
 #[derive(Clone)]
-pub struct Frames(Shared);
+pub struct Frames(Shared, Option<crate::deepcool::Pages>);
 impl Frames {
+    pub fn with(self, p: crate::deepcool::Pages) -> Frames { Frames(self.0, Some(p)) }
     pub fn send(&self, image: Vec<u8>) {
+        if let Some(p) = &self.1 { p.send(&image); }
         let mut w = self.0 .0.lock().unwrap();
         if w.screen != Some(LcdKind::Web) { return; }
         w.page = Some(image);
@@ -139,7 +142,11 @@ impl Frames {
         self.0 .1.notify_one();
     }
     /// True when a web page is on the screen and the last picture was taken in, so a new one is welcome.
-    pub fn wanted(&self) -> bool { let w = self.0 .0.lock().unwrap(); w.screen == Some(LcdKind::Web) && w.page.is_none() }
+    pub fn wanted(&self) -> bool {
+        if self.1.as_ref().is_some_and(|p| p.wanted()) { return true; }
+        let w = self.0 .0.lock().unwrap();
+        w.screen == Some(LcdKind::Web) && w.page.is_none()
+    }
 }
 
 /// The web page on the screen.
@@ -179,6 +186,8 @@ struct Run {
     repaint_until: Instant,
     cpu_logged: bool,
     live: Live,
+    /// "Not found" was logged and has not changed since.
+    not_found_logged: bool,
 }
 
 impl Run {
@@ -229,6 +238,7 @@ impl Run {
     fn connect(&mut self) -> Option<Device> {
         match (self.open)() {
             Ok(Some(d)) => {
+                self.not_found_logged = false;
                 self.shared.0.lock().unwrap().todo = ALL;
                 self.next_status = Instant::now();
                 (self.tell)(Event::Panel(d.brightness, d.orientation));
@@ -238,7 +248,8 @@ impl Run {
             }
             Ok(None) => {
                 let ids = crate::diag::nzxt_products();
-                log(&format!("Cooler not found. NZXT devices present: {}", if ids.is_empty() { "none".into() } else { ids.join(", ") }));
+                // Once: someone with only a DeepCool screen would otherwise get this every few seconds.
+                if !std::mem::replace(&mut self.not_found_logged, true) { log(&format!("Cooler not found. NZXT devices present: {}", if ids.is_empty() { "none".into() } else { ids.join(", ") })); }
                 (self.tell)(Event::Link(Link::NotFound, String::new()));
                 None
             }

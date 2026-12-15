@@ -386,6 +386,11 @@ pub struct GdiplusStartupInput { pub version: u32, pub debug: usize, pub no_thre
 #[derive(Clone, Copy)]
 pub struct PointF { pub x: f32, pub y: f32 }
 #[repr(C)]
+pub struct EncoderParameters { pub count: u32, pub param: EncoderParameter }
+/// Aligned to 8 by its pointer, so it starts at byte 8 of the parameters, as in C.
+#[repr(C)]
+pub struct EncoderParameter { pub guid: GUID, pub values: u32, pub kind: u32, pub value: *const u32 }
+#[repr(C)]
 pub struct BitmapData { pub w: u32, pub h: u32, pub stride: i32, pub format: i32, pub scan0: *mut u8, pub reserved: usize }
 
 on_demand! { "gdiplus.dll";
@@ -413,6 +418,7 @@ on_demand! { "gdiplus.dll";
     fn GdipImageRotateFlip(img: Ptr, k: i32) -> i32;
     fn GdipBitmapLockBits(img: Ptr, r: *const [i32; 4], flags: u32, format: i32, d: *mut BitmapData) -> i32;
     fn GdipBitmapUnlockBits(img: Ptr, d: *mut BitmapData) -> i32;
+    fn GdipSaveImageToStream(img: Ptr, s: Ptr, encoder: *const GUID, params: *const EncoderParameters) -> i32;
 }
 
 pub const GENERIC_RW: u32 = 0xC000_0000;

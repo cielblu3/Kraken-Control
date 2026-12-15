@@ -4,6 +4,7 @@
 pub mod area;
 pub mod cpu;
 pub mod curve;
+pub mod deepcool;
 pub mod device;
 pub mod diag;
 pub mod install;
