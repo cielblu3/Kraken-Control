@@ -449,6 +449,7 @@ impl App {
         let preview_size = self.win.as_ref().map(|w| w.preview_size());
         let preview = self.preview_job.fetch_add(1, Ordering::Relaxed) + 1;
         let convert = if send { self.set_progress("Preparing", 0.0); self.convert_job.fetch_add(1, Ordering::Relaxed) + 1 } else { 0 };
+        if send && self.settings.screen == LcdKind::Web { self.choice = Some(window::Show::Picture); }
         let (previews, converts) = (self.preview_job.clone(), self.convert_job.clone());
         let (path, fill, turns, tell) = (path.to_string(), self.settings.fill, self.turns(), self.tell.clone());
         std::thread::spawn(move || {
@@ -514,7 +515,8 @@ impl App {
                 Msg::Picked(p) => { self.picking = false; if let Some(p) = p { self.open_media(&p, true, None); } else { self.choice = None; self.redraw(); } }
                 Msg::AreaChosen(a) => { self.picking = false; if a.is_some() { let p = self.settings.media.clone(); self.open_media(&p, true, a); } }
                 Msg::WebChosen(url) => self.show_web(url),
-                Msg::WebPicture(png) => if self.settings.screen == LcdKind::Web { self.web_picture(&png) },
+                // Not once another choice is on its way: its preview would be painted over.
+                Msg::WebPicture(png) => if self.settings.screen == LcdKind::Web && self.showing() == window::Show::Web { self.web_picture(&png) },
                 Msg::WebProblem(e) => self.set_info(&e, true),
                 Msg::WebLoaded => if self.settings.screen == LcdKind::Web && self.info.1 { self.set_info("", false) },
             }
