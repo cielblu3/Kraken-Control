@@ -139,7 +139,8 @@ pub mod autostart {
 
     fn command(exe: &str) -> String { format!("\"{exe}\" --minimized") }
 
-    pub fn is_on(exe: &str) -> bool { Key::open(HKCU, PATH).and_then(|k| k.text(NAME)).as_deref() == Some(&command(exe)) }
+    /// On for this program file. Windows may hand back the path in other letter case.
+    pub fn is_on(exe: &str) -> bool { Key::open(HKCU, PATH).and_then(|k| k.text(NAME)).is_some_and(|v| v.eq_ignore_ascii_case(&command(exe))) }
 
     /// Turns it on for this program file, or off for any.
     pub fn set(exe: &str, on: bool) {
