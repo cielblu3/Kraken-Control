@@ -112,7 +112,6 @@ pub struct SERVICE_FAILURE_ACTIONSW { pub reset: u32, pub reboot: *const u16, pu
 
 #[link(name = "kernel32")]
 extern "system" {
-    pub fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
     pub fn CreateFileW(path: *const u16, access: u32, share: u32, sec: *const SECURITY_ATTRIBUTES, disp: u32, flags: u32, template: H) -> H;
     pub fn ReadFile(h: H, buf: *mut u8, len: u32, read: *mut u32, ov: *mut OVERLAPPED) -> i32;
     pub fn WriteFile(h: H, buf: *const u8, len: u32, written: *mut u32, ov: *mut OVERLAPPED) -> i32;
