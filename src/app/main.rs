@@ -70,8 +70,6 @@ pub enum Act {
     FrameRate(u32),
     /// Quarter turns clockwise.
     Turn(i32),
-    /// Which screen the preview shows when both coolers are connected: true for the LT360 Vision.
-    PreviewDeep(bool),
     CopyReport,
     Color { fans: bool, index: Option<usize>, color: u32 },
     Tray,
@@ -85,7 +83,6 @@ pub struct App {
     pub deep: deepcool::Screen,
     pub deep_link: Link,
     pub deep_detail: String,
-    pub preview_deep: bool,
     pub demo: bool,
     pub exe: String,
     rx: Receiver<Msg>,
@@ -205,7 +202,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     };
     let settings = Settings::load();
     let app = App {
-        host, worker, deep, deep_link: Link::Searching, deep_detail: String::new(), preview_deep: true, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None,
+        host, worker, deep, deep_link: Link::Searching, deep_detail: String::new(), demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, panel: (50, 0), info: (String::new(), false), progress: None, sent_note: String::new(),
         convert_job: Default::default(), preview_job: Default::default(), picking: false, win: None, place: None, choice: None, settings,
@@ -341,7 +338,6 @@ pub fn perform(act: Act) {
         Act::Fill(f) => with_app(|a| { a.set_fill(f); Act::None }),
         Act::FrameRate(n) => with_app(|a| { a.settings.web_fps = n; web::set_frame_rate(n); a.save_soon(); a.redraw(); Act::None }),
         Act::Turn(t) => with_app(|a| { a.set_turns(t); Act::None }),
-        Act::PreviewDeep(on) => with_app(|a| { a.preview_deep = on; a.sync_preview(); Act::None }),
         Act::CopyReport => {
             let deep = APP.with(|a| a.borrow().as_ref().map(|a| a.deep_state())).unwrap_or_default();
             let text = diag::report().replacen("\r\n\r\nLog:", &format!("\r\nGraphics card: {}\r\n{}: {deep}\r\n\r\nLog:", gpu::describe(), deepcool::NAME), 1);
@@ -387,8 +383,9 @@ impl App {
         self.deep.set_brightness(self.brightness());
     }
 
-    /// The preview shows the LT360 Vision's wide screen.
-    pub fn preview_wide(&self) -> bool { self.deep_link == Link::Connected && (self.link != Link::Connected || self.preview_deep) }
+    /// The preview takes the LT360 Vision's wide shape when that is the cooler connected.
+    /// With a Kraken, or with nothing connected, it stays the Kraken's round screen.
+    pub fn preview_wide(&self) -> bool { self.deep_only() }
 
     /// Makes the preview again when the screen it shows changes shape.
     fn sync_preview(&mut self) {

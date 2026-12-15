@@ -16,7 +16,6 @@ const AREA: u32 = 2;
 const MENU: u32 = 3;
 const RATE: u32 = 90;
 const WEB: u32 = 4;
-const WHICH: u32 = 6;
 const FILL: u32 = 10;
 const TURN: u32 = 15;
 const BRIGHT: u32 = 20;
@@ -324,18 +323,11 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let area = applied && !a.deep_only();
     let buttons = match show { Show::Picture if area => 2.0, Show::Picture | Show::Web => 1.0, Show::Temperature => 0.0 };
     let rows = if (show == Show::Picture && applied) || show == Show::Web { 3.0 } else { 2.0 };
-    // With both coolers, a switch for which screen the preview shows.
-    let both = a.link == Link::Connected && a.deep_link == Link::Connected;
-    let top = if both { 46.0 } else { 0.0 };
+    let top = 0.0;
     let pic_h = if w.wide { WIDE.1 + 12.0 } else { 270.0 };
     let card = rc(at.x, at.y, at.w, 18.0 + top + pic_h + 12.0 + 18.0 + 3.0 + ih + 12.0 + 38.0 + buttons * 43.0 + 8.0 + rows * 38.0 + 14.0);
     let picture = !w.preview.frames.is_empty();
     w.ui.card(card);
-    if both {
-        let names = ["Kraken", "LT360 Vision"];
-        let sw = names.iter().map(|t| w.ui.c.measure(t, Font::Normal, None).0 + 22.0).sum::<f32>() + 4.0;
-        if let Some(i) = w.ui.segments(WHICH, at.x + (at.w - sw) / 2.0, at.y + 16.0, &names, Some(a.preview_deep as usize)).0 { *act = Act::PreviewDeep(i == 1); }
-    }
     let disc = if w.wide { rc(x, at.y + 18.0 + top, iw, pic_h) } else { rc(at.x + 30.0, at.y + 18.0 + top, 270.0, 270.0) };
     w.picture_at = if w.wide { (disc.x + 6.0, disc.y + 6.0) } else { (disc.x + 13.0, disc.y + 13.0) };
     if w.wide {
