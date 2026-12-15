@@ -50,8 +50,10 @@ unsafe extern "system" fn service(_: u32, _: *const *const u16) {
     let stop = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
     STOP.store(stop, Ordering::SeqCst);
     STATUS.store(RegisterServiceCtrlHandlerExW(wide(NAME).as_ptr(), control, std::ptr::null_mut()), Ordering::SeqCst);
-    let shared = match Writer::new(SHARED_NAME) { Ok(s) => s, Err(_) => return tell(STOPPED, 1) };
     tell(RUNNING, 0);
+    // An existing name is never taken over, as someone else may have made it. Until it is free the
+    // service keeps trying, instead of stopping for good.
+    let Some(shared) = Writer::new_when_free(SHARED_NAME, || WaitForSingleObject(stop, 1000) != 0) else { return tell(STOPPED, 0) };
     let mut sensor = Sensor::open();
     let mut missed = 0;
     loop {

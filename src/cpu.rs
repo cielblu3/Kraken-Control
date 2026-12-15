@@ -53,6 +53,16 @@ impl Writer {
         }
     }
 
+    /// Makes the memory once nothing holds an older copy open. After the service restarts, the app may
+    /// still hold the old memory for a few seconds, until it sees that it stopped changing. `wait`
+    /// pauses between tries and returns false to give up.
+    pub fn new_when_free(name: &str, mut wait: impl FnMut() -> bool) -> Option<Writer> {
+        loop {
+            if let Ok(w) = Writer::new(name) { return Some(w); }
+            if !wait() { return None; }
+        }
+    }
+
     pub fn write(&self, r: &Reading) {
         let text = &r.detail.as_bytes()[..r.detail.len().min(POWER_AT - 20)];
         unsafe {
