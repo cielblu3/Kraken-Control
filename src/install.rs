@@ -82,11 +82,14 @@ impl Installer {
         Ok(())
     }
 
-    /// Has Windows delete the uninstaller and its folder at the next restart, since the uninstaller is
-    /// still running now. Windows removes the folder only if it is empty by then.
+    /// Deletes the uninstaller and its folder. The running uninstaller cannot delete itself, so whatever
+    /// is still there goes at the next restart, by Windows. The folder goes only if it is empty.
     pub fn remove_folder_later(&self) {
         const DELAY_UNTIL_REBOOT: u32 = 4;
-        for p in [self.uninstaller(), self.folder.clone()] {
+        let file = self.uninstaller();
+        let gone = [!file.exists() || std::fs::remove_file(&file).is_ok(), std::fs::remove_dir(&self.folder).is_ok()];
+        for (p, gone) in [file, self.folder.clone()].into_iter().zip(gone) {
+            if gone || !p.exists() { continue; }
             if unsafe { MoveFileExW(wide_path(&p).as_ptr(), std::ptr::null(), DELAY_UNTIL_REBOOT) } == 0 {
                 log(&format!("{} could not be set to go at the next restart.", p.display()));
             }
