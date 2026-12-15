@@ -320,6 +320,13 @@ fn smoothing_and_shared_memory() {
     assert!(r.read().temp.is_none(), "old readings are refused");
     w.write(&Reading { temp: Some(51.0), detail: "x".into(), power: None });
     assert_eq!(r.read().temp, Some(51.0), "recovers");
+    // The service restarts while the app still holds the old memory.
+    drop(w);
+    assert!(cpu::Writer::new(&name).is_err());
+    let mut tries = 0;
+    let w = cpu::Writer::new_when_free(&name, || { r.read(); tries += 1; sleep(500); tries < 20 }).expect("the name comes free");
+    w.write(&Reading { temp: Some(52.0), detail: "x".into(), power: None });
+    assert_eq!(r.read().temp, Some(52.0), "readings come back after the service restarts");
 }
 
 fn worker(p: &SimPipe, cpu: Arc<Mutex<Option<f64>>>, tell: impl Fn(Event) + Send + 'static) -> Worker {
