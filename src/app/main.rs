@@ -46,7 +46,8 @@ pub enum Msg {
 }
 
 #[derive(Default)]
-pub struct Preview { pub size: usize, pub frames: Vec<Vec<u16>>, pub delays: Vec<u32> }
+/// Frames are size x size, or size x height for a wide screen.
+pub struct Preview { pub size: usize, pub height: usize, pub frames: Vec<Vec<u16>>, pub delays: Vec<u32> }
 
 /// Sends a message and wakes the window thread.
 #[derive(Clone)]
@@ -69,6 +70,8 @@ pub enum Act {
     FrameRate(u32),
     /// Quarter turns clockwise.
     Turn(i32),
+    /// Which screen the preview shows when both coolers are connected: true for the LT360 Vision.
+    PreviewDeep(bool),
     CopyReport,
     Color { fans: bool, index: Option<usize>, color: u32 },
     Tray,
@@ -82,6 +85,7 @@ pub struct App {
     pub deep: deepcool::Screen,
     pub deep_link: Link,
     pub deep_detail: String,
+    pub preview_deep: bool,
     pub demo: bool,
     pub exe: String,
     rx: Receiver<Msg>,
@@ -201,7 +205,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     };
     let settings = Settings::load();
     let app = App {
-        host, worker, deep, deep_link: Link::Searching, deep_detail: String::new(), demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None,
+        host, worker, deep, deep_link: Link::Searching, deep_detail: String::new(), preview_deep: true, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, panel: (50, 0), info: (String::new(), false), progress: None, sent_note: String::new(),
         convert_job: Default::default(), preview_job: Default::default(), picking: false, win: None, place: None, choice: None, settings,
@@ -231,6 +235,8 @@ fn open_window() {
         a.info = Default::default();
         a.progress = None;
         a.win = Some(Win::new(a.place));
+        let wide = a.preview_wide();
+        if let Some(w) = &mut a.win { w.wide = wide; }
         a.worker.watch(true);
         let s = &a.settings;
         if matches!(s.screen, LcdKind::Gif | LcdKind::Static) {
@@ -335,6 +341,7 @@ pub fn perform(act: Act) {
         Act::Fill(f) => with_app(|a| { a.set_fill(f); Act::None }),
         Act::FrameRate(n) => with_app(|a| { a.settings.web_fps = n; web::set_frame_rate(n); a.save_soon(); a.redraw(); Act::None }),
         Act::Turn(t) => with_app(|a| { a.set_turns(t); Act::None }),
+        Act::PreviewDeep(on) => with_app(|a| { a.preview_deep = on; a.sync_preview(); Act::None }),
         Act::CopyReport => {
             let deep = APP.with(|a| a.borrow().as_ref().map(|a| a.deep_state())).unwrap_or_default();
             let text = diag::report().replacen("\r\n\r\nLog:", &format!("\r\nGraphics card: {}\r\n{}: {deep}\r\n\r\nLog:", gpu::describe(), deepcool::NAME), 1);
@@ -378,6 +385,25 @@ impl App {
         };
         self.deep.show(source, self.turns());
         self.deep.set_brightness(self.brightness());
+    }
+
+    /// The preview shows the LT360 Vision's wide screen.
+    pub fn preview_wide(&self) -> bool { self.deep_link == Link::Connected && (self.link != Link::Connected || self.preview_deep) }
+
+    /// Makes the preview again when the screen it shows changes shape.
+    fn sync_preview(&mut self) {
+        let wide = self.preview_wide();
+        let Some(w) = &mut self.win else { return };
+        if w.wide == wide { return; }
+        w.wide = wide;
+        w.set_preview(Preview::default());
+        let s = &self.settings;
+        match s.screen {
+            LcdKind::Gif | LcdKind::Static if Path::new(&s.media).is_file() => { let (p, area) = (s.media.clone(), s.area); self.open_media(&p, false, area); }
+            LcdKind::Web => web::picture_again(),
+            _ => {}
+        }
+        self.redraw();
     }
 
     /// The LT360 Vision is connected and the Kraken is not.
@@ -498,7 +524,7 @@ impl App {
     /// Loads the preview and, when asked to, converts the file and sends it to the cooler.
     /// Without `chosen` the area goes by the Fill setting.
     pub fn open_media(&mut self, path: &str, send: bool, chosen: Option<Area>) {
-        let preview_size = self.win.as_ref().map(|w| w.preview_size());
+        let preview_size = self.win.as_ref().map(|w| w.preview_dims());
         let preview = self.preview_job.fetch_add(1, Ordering::Relaxed) + 1;
         let convert = if send { self.set_progress("Preparing", 0.0); self.convert_job.fetch_add(1, Ordering::Relaxed) + 1 } else { 0 };
         if send && self.settings.screen == LcdKind::Web { self.choice = Some(window::Show::Picture); }
@@ -513,15 +539,17 @@ impl App {
                 }
             };
             let area = chosen.unwrap_or(if fill { Area::FILLED } else { m.whole() });
-            if let Some(size) = preview_size {
+            if let Some((pw, ph)) = preview_size {
                 const MOST_MEMORY: usize = 14 << 20;
-                let step = m.frames().div_ceil((MOST_MEMORY / (size * size * 2)).max(1));
-                let mut p = Preview { size, ..Default::default() };
+                let step = m.frames().div_ceil((MOST_MEMORY / (pw * ph * 2)).max(1));
+                let wide = pw != ph;
+                let mut p = Preview { size: pw, height: if wide { ph } else { 0 }, ..Default::default() };
                 let mut px = vec![];
                 for (i, d) in m.delays.chunks(step).enumerate() {
                     if previews.load(Ordering::Relaxed) != preview { break; }
-                    m.render(i * step, size, area, 0, &mut px);
-                    p.frames.push(paint::small_colors(&px, size));
+                    // The wide screen is filled or fitted; the visible area is for the round one.
+                    if wide { m.render_fit(i * step, pw, ph, fill, &mut px) } else { m.render(i * step, pw, area, 0, &mut px) }
+                    p.frames.push(paint::small_colors(&px, pw));
                     p.delays.push(d.iter().sum());
                 }
                 tell.send(Msg::Preview(preview, p));
@@ -573,7 +601,7 @@ impl App {
                 Msg::WebPicture(png) => if self.settings.screen == LcdKind::Web && self.showing() == window::Show::Web { self.web_picture(&png) },
                 Msg::WebProblem(e) => self.set_info(&e, true),
                 Msg::WebLoaded => if self.settings.screen == LcdKind::Web && (self.info.1 || self.deep_only()) { self.set_info("", false) },
-                Msg::Deep(deepcool::Event::Link(l, d)) => { (self.deep_link, self.deep_detail) = (l, d); self.redraw(); }
+                Msg::Deep(deepcool::Event::Link(l, d)) => { (self.deep_link, self.deep_detail) = (l, d); self.sync_preview(); self.redraw(); }
                 // Without a Kraken, the readings come from here.
                 Msg::Deep(deepcool::Event::Cpu(r)) => if self.link != Link::Connected {
                     web::readings(None, r.temp);
@@ -593,6 +621,7 @@ impl App {
                 self.link_detail = d;
                 if l != Link::Connected { self.status = None; self.cpu = None; self.cpu_now = Reading::default(); self.deep.set_liquid(None); }
                 if let Some(w) = &mut self.win { w.products = if l == Link::NotFound { diag::nzxt_products() } else { vec![] }; }
+                self.sync_preview();
                 self.redraw();
             }
             Event::Status(s) => { web::readings(Some(s.liquid), self.cpu); self.deep.set_liquid(Some(s.liquid)); self.status = Some(s); self.redraw_live(); }
@@ -616,11 +645,11 @@ impl App {
         let Some(w) = &mut self.win else { return };
         if unsafe { IsIconic(w.hwnd) } != 0 { return; }
         let Ok(m) = MediaFile::from_bytes(png) else { return };
-        let size = w.preview_size();
+        let (pw, ph) = w.preview_dims();
         let mut px = vec![];
-        m.render(0, size, m.whole(), 0, &mut px);
+        if pw != ph { m.render_fit(0, pw, ph, false, &mut px) } else { m.render(0, pw, m.whole(), 0, &mut px) }
         let first = w.has_no_picture();
-        w.set_preview(Preview { size, frames: vec![paint::small_colors(&px, size)], delays: vec![0] });
+        w.set_preview(Preview { size: pw, height: if pw != ph { ph } else { 0 }, frames: vec![paint::small_colors(&px, pw)], delays: vec![0] });
         if first { self.redraw() } else { w.draw_picture_now(); }
     }
 

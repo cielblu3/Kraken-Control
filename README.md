@@ -58,6 +58,7 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
 Alpha releases (marked **Pre-release** on the Releases page) also drive the screen of the **DeepCool LT360 Vision** (USB `3633:002e`).
 Nobody has tried this on a real LT360 Vision yet, so expect problems, and please send the diagnostic report if it does not work.
 
+- The preview in the window takes the LT360 Vision's wide shape. With a Kraken connected as well, a switch above it picks which screen it shows.
 - The screen shows whatever the **Show** menu says, the same as a Kraken would: a GIF or image, a web page, or the temperature. Without a Kraken there is no liquid temperature, so it shows the CPU temperature.
 - **Rotation** and **Brightness** work. **Fill** and **Fit Whole** fit the picture into the wide screen; **Choose Visible Area** only applies to the Kraken's round screen. Web pages made for the Kraken's round screen are shown whole in the middle.
 - The pump, fans and lighting of the LT360 Vision are connected to the motherboard, not to USB, so this app cannot control them. Set them in the BIOS or the motherboard's own app.

@@ -16,6 +16,7 @@ const AREA: u32 = 2;
 const MENU: u32 = 3;
 const RATE: u32 = 90;
 const WEB: u32 = 4;
+const WHICH: u32 = 6;
 const FILL: u32 = 10;
 const TURN: u32 = 15;
 const BRIGHT: u32 = 20;
@@ -38,6 +39,8 @@ const CAM_CHECK: usize = 2;
 const COPIED: usize = 3;
 
 const PICTURE: f32 = 244.0;
+/// The LT360 Vision's preview, in the screen's shape of 854 by 480.
+const WIDE: (f32, f32) = (282.0, 158.5);
 const RING_BACK: u32 = 0x07080A;
 
 pub struct Win {
@@ -57,6 +60,8 @@ pub struct Win {
     preview: Preview,
     frame: usize,
     picture_at: (f32, f32),
+    /// The preview shows the LT360 Vision's wide screen.
+    pub wide: bool,
     report_label: &'static str,
     test_note: &'static str,
     autostart: bool,
@@ -84,13 +89,18 @@ impl Win {
         ui.c.resize(r.r, r.b);
         Win {
             hwnd, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, content: 0.0, view: Rc::default(), bar_grab: 0.0,
-            editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0),
+            editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false,
             report_label: "Copy Diagnostic Report", test_note: "", autostart: false, icons, tracking: false,
         }
     }
 
-    /// Edge length of preview frames in display pixels.
-    pub fn preview_size(&self) -> usize { (PICTURE * self.ui.c.scale).round() as usize }
+    /// Size of preview frames in display pixels.
+    pub fn preview_dims(&self) -> (usize, usize) {
+        let s = self.ui.c.scale;
+        if self.wide { ((WIDE.0 * s).round() as usize, (WIDE.1 * s).round() as usize) } else { let n = (PICTURE * s).round() as usize; (n, n) }
+    }
+
+    fn picture_rect(&self) -> Rc { let (w, h) = if self.wide { WIDE } else { (PICTURE, PICTURE) }; rc(self.picture_at.0, self.picture_at.1, w, h) }
 
     pub fn set_preview(&mut self, p: Preview) {
         self.preview = p;
@@ -111,7 +121,7 @@ impl Win {
     /// Draws only the picture, at once.
     pub fn draw_picture_now(&mut self) {
         if self.preview.frames.is_empty() || unsafe { IsIconic(self.hwnd) } != 0 { return; }
-        let r = rc(self.picture_at.0, self.picture_at.1, PICTURE, PICTURE).and(&self.view);
+        let r = self.picture_rect().and(&self.view);
         if r.h <= 0.0 { return; }
         self.ui.c.set_clip(Some(r));
         self.draw_picture();
@@ -124,7 +134,11 @@ impl Win {
 
     fn draw_picture(&mut self) {
         let (p, at) = (&self.preview, self.picture_at);
-        self.ui.c.round_picture(at.0, at.1, p.size, &p.frames[self.frame], RING_BACK);
+        let (w, h) = self.preview_dims();
+        let f = &p.frames[self.frame];
+        // A preview made for the other screen, until the new one is ready.
+        if (p.height != 0) != self.wide || p.size != w || f.len() != w * h { return; }
+        if self.wide { self.ui.c.rect_picture(at.0, at.1, w, h, f) } else { self.ui.c.round_picture(at.0, at.1, p.size, f, RING_BACK) }
     }
 
     pub fn say_copied(&mut self, ok: bool) {
@@ -306,14 +320,41 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let ih = if info.is_empty() { 18.0 } else { w.ui.c.measure(&info, Font::Normal, Some(iw)).1.max(18.0) };
     let show = a.showing();
     let applied = matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static);
-    let buttons = match show { Show::Picture if applied => 2.0, Show::Picture | Show::Web => 1.0, Show::Temperature => 0.0 };
+    // The visible area is a circle for the Kraken's round screen.
+    let area = applied && !a.deep_only();
+    let buttons = match show { Show::Picture if area => 2.0, Show::Picture | Show::Web => 1.0, Show::Temperature => 0.0 };
     let rows = if (show == Show::Picture && applied) || show == Show::Web { 3.0 } else { 2.0 };
-    let card = rc(at.x, at.y, at.w, 18.0 + 270.0 + 12.0 + 18.0 + 3.0 + ih + 12.0 + 38.0 + buttons * 43.0 + 8.0 + rows * 38.0 + 14.0);
-    let disc = rc(at.x + 30.0, at.y + 18.0, 270.0, 270.0);
-    w.picture_at = (disc.x + 13.0, disc.y + 13.0);
+    // With both coolers, a switch for which screen the preview shows.
+    let both = a.link == Link::Connected && a.deep_link == Link::Connected;
+    let top = if both { 46.0 } else { 0.0 };
+    let pic_h = if w.wide { WIDE.1 + 12.0 } else { 270.0 };
+    let card = rc(at.x, at.y, at.w, 18.0 + top + pic_h + 12.0 + 18.0 + 3.0 + ih + 12.0 + 38.0 + buttons * 43.0 + 8.0 + rows * 38.0 + 14.0);
     let picture = !w.preview.frames.is_empty();
     w.ui.card(card);
-    if w.ui.draws(disc) {
+    if both {
+        let names = ["Kraken", "LT360 Vision"];
+        let sw = names.iter().map(|t| w.ui.c.measure(t, Font::Normal, None).0 + 22.0).sum::<f32>() + 4.0;
+        if let Some(i) = w.ui.segments(WHICH, at.x + (at.w - sw) / 2.0, at.y + 16.0, &names, Some(a.preview_deep as usize)).0 { *act = Act::PreviewDeep(i == 1); }
+    }
+    let disc = if w.wide { rc(x, at.y + 18.0 + top, iw, pic_h) } else { rc(at.x + 30.0, at.y + 18.0 + top, 270.0, 270.0) };
+    w.picture_at = if w.wide { (disc.x + 6.0, disc.y + 6.0) } else { (disc.x + 13.0, disc.y + 13.0) };
+    if w.wide {
+        if w.ui.draws(disc) {
+            w.ui.c.round(disc, 13.0, 0x31373F, 1.0);
+            w.ui.c.round(disc.grow(-4.0), 10.0, 0, 1.0);
+            if picture { w.draw_picture(); } else {
+                // The temperature screen, as the LT360 Vision draws it.
+                let t = a.cpu_now.temp.map_or("--".into(), |t| format!("{t:.0}°"));
+                w.ui.c.text(rc(disc.x, disc.y + 22.0, disc.w, 20.0), "CPU", Font::Normal, MUTED, Align::Center, false);
+                w.ui.c.text(rc(disc.x, disc.y + 40.0, disc.w, 80.0), &t, Font::Huge, TEXT, Align::Center, false);
+                let mut d = vec![];
+                if let Some(s) = a.status { d.push(format!("Liquid {:.1} °C", s.liquid)); }
+                if let Some(p) = a.cpu_now.power { d.push(format!("{p:.0} W")); }
+                w.ui.c.text(rc(disc.x, disc.y + 122.0, disc.w, 22.0), &d.join("   "), Font::Medium, ACCENT, Align::Center, false);
+            }
+        }
+        if !picture { w.live.push(disc); }
+    } else if w.ui.draws(disc) {
         w.ui.c.round(disc, 135.0, 0x31373F, 1.0);
         w.ui.c.round(disc.grow(-5.0), 130.0, RING_BACK, 1.0);
         if picture { w.draw_picture(); } else {
@@ -322,7 +363,7 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
             w.ui.c.text(rc(disc.x, disc.y + 162.0, 270.0, 20.0), "Liquid °C", Font::Normal, MUTED, Align::Center, false);
         }
     }
-    if !picture { w.live.push(rc(disc.x + 60.0, disc.y + 78.0, 150.0, 80.0)); }
+    if !picture && !w.wide { w.live.push(rc(disc.x + 60.0, disc.y + 78.0, 150.0, 80.0)); }
 
     let u = &mut w.ui;
     let mut y = disc.bottom() + 12.0;
@@ -353,7 +394,7 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     match show {
         Show::Picture => {
             if u.button(CHOOSE, rc(x, y, iw, 35.0), "Choose GIF or Image", Some(PRIMARY)) && !a.picking { *act = Act::ChooseFile; }
-            if applied && u.button(AREA, rc(x, y + 43.0, iw, 35.0), "Choose Visible Area", Some(RAISED)) && !a.picking { *act = Act::ChooseArea; }
+            if area && u.button(AREA, rc(x, y + 43.0, iw, 35.0), "Choose Visible Area", Some(RAISED)) && !a.picking { *act = Act::ChooseArea; }
         }
         Show::Web => { if u.button(WEB, rc(x, y, iw, 35.0), "Set Up Web Page", Some(PRIMARY)) { *act = Act::WebPage; } }
         Show::Temperature => {}
