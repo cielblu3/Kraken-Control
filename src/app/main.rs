@@ -211,6 +211,8 @@ fn open_window() {
         a.info = Default::default();
         a.progress = None;
         a.win = Some(Win::new(a.place));
+        let on = !a.demo && kraken::util::autostart::is_on(&a.exe);
+        if let Some(w) = &mut a.win { w.autostart = on; }
         a.worker.watch(true);
         let s = &a.settings;
         if matches!(s.screen, LcdKind::Gif | LcdKind::Static) {

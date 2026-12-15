@@ -25,13 +25,13 @@ const TOGETHER: u32 = 300;
 const TEST: u32 = 301;
 const RING_LIGHT: u32 = 400;
 const FAN_LIGHT: u32 = 500;
+const AUTOSTART: u32 = 601;
+const KEEP: u32 = 602;
+const TRAY: u32 = 603;
+const REPORT: u32 = 604;
+const QUIT: u32 = 605;
 const FIXED: u32 = 900; // from here on outside the scrolling part
 const BAR: u32 = 900;
-const AUTOSTART: u32 = 901;
-const KEEP: u32 = 902;
-const TRAY: u32 = 903;
-const REPORT: u32 = 904;
-const QUIT: u32 = 905;
 
 const ANIMATION: usize = 1;
 const CAM_CHECK: usize = 2;
@@ -59,7 +59,7 @@ pub struct Win {
     picture_at: (f32, f32),
     report_label: &'static str,
     test_note: &'static str,
-    autostart: bool,
+    pub autostart: bool,
     icons: [H; 3],
     tracking: bool,
 }
@@ -191,30 +191,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         top += h + 14.0;
     }
 
-    let mut y = height - 40.0;
-    let mut x = 24.0;
-    let mut on = w.autostart;
-    let (hit, cw) = u.checkbox(AUTOSTART, x, y, "Start with Windows", &mut on);
-    if hit && !a.demo { autostart::set(&a.exe, on); w.autostart = autostart::is_on(&a.exe); } // shows the truth if Windows refused
-    x += cw + 22.0;
-    let (hit, cw) = u.checkbox(KEEP, x, y, "Keep Running When Closed", &mut a.settings.keep_running);
-    if hit { a.save_soon(); }
-    x += cw + 22.0;
-    let (hit, cw) = u.checkbox(TRAY, x, y, "Show Tray Icon", &mut a.settings.show_tray);
-    if hit { a.save_soon(); act = Act::Tray; }
-    x += cw + 18.0;
-    for (id, t) in [(REPORT, w.report_label), (QUIT, "Quit")] {
-        let bw = u.c.measure(t, Font::Normal, None).0 + 12.0;
-        if u.button(id, rc(x, y - 2.0, bw, 26.0), t, None) { act = if id == QUIT { Act::Quit } else { Act::CopyReport }; }
-        x += bw + 8.0;
-    }
-    y -= 12.0;
-    if !a.settings.show_tray {
-        let t = "The tray icon is hidden. To open this window again, start Kraken Control once more. It will not start twice.";
-        let h = u.c.measure(t, Font::Normal, Some(width - 48.0)).1;
-        u.note(24.0, y - h - 4.0, width - 48.0, t, WARN, Align::Left);
-        y -= h + 14.0;
-    }
+    let y = height;
 
     // ---- the scrolling part ----
     let view = rc(0.0, top, width, (y - top).max(0.0));
@@ -237,6 +214,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     w.ui.set_view(view);
     w.live.clear();
     let left = screen_card(a, &mut w, &mut act, rc(24.0, origin, 330.0, 0.0));
+    let left = settings_card(a, &mut w, &mut act, rc(24.0, left + 16.0, 330.0, 0.0)) + 12.0;
 
     let (x, cw) = (370.0, width - 24.0 - 370.0);
     let mut y = origin;
@@ -381,6 +359,37 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     }
     if let Some(i) = fill { *act = Act::Fill(i == 0); }
     if let Some(i) = turn { *act = Act::Turn(i as i32); }
+    card.bottom()
+}
+
+/// How the app itself behaves. Returns its lower end.
+fn settings_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
+    let (x, iw) = (at.x + 18.0, at.w - 36.0);
+    let hidden = "The tray icon is hidden. To open this window again, start Kraken Control once more. It will not start twice.";
+    let note = if a.settings.show_tray { 0.0 } else { w.ui.c.measure(hidden, Font::Normal, Some(iw)).1 + 10.0 };
+    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + 3.0 * 36.0 + note + 10.0 + 35.0 + 12.0 + 18.0 + 16.0);
+    let u = &mut w.ui;
+    u.card(card);
+    let mut y = at.y + 18.0;
+    u.label(rc(x, y, iw, 22.0), "Settings", Font::Heading, TEXT, Align::Left);
+    y += 36.0;
+    let mut on = w.autostart;
+    if u.checkbox(AUTOSTART, x, y, "Start with Windows", &mut on).0 && !a.demo {
+        autostart::set(&a.exe, on);
+        w.autostart = autostart::is_on(&a.exe); // shows the truth if Windows refused
+    }
+    y += 36.0;
+    if u.checkbox(KEEP, x, y, "Keep Running When Closed", &mut a.settings.keep_running).0 { a.save_soon(); }
+    y += 36.0;
+    if u.checkbox(TRAY, x, y, "Show Tray Icon", &mut a.settings.show_tray).0 { a.save_soon(); *act = Act::Tray; }
+    y += 36.0;
+    if note > 0.0 { u.note(x, y, iw, hidden, WARN, Align::Left); y += note; }
+    y += 10.0;
+    let qw = 80.0;
+    if u.button(REPORT, rc(x, y, iw - qw - 10.0, 35.0), w.report_label, Some(RAISED)) { *act = Act::CopyReport; }
+    if u.button(QUIT, rc(x + iw - qw, y, qw, 35.0), "Quit", Some(RAISED)) { *act = Act::Quit; }
+    y += 35.0 + 12.0;
+    u.label(rc(x, y, iw, 18.0), &format!("Version {}", kraken::VERSION), Font::Small, MUTED, Align::Left);
     card.bottom()
 }
 

@@ -49,7 +49,7 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
   Pick **Web Integration** in the **Show** menu, then **Set Up Web Page** opens a window where you type the address. Pages with a designer, like NZXT-ESC, are set up in that window; then press **Show on the Screen**. The page gets CPU temperature, load, clock and power, graphics card load, temperature, clock and fan speed, RAM use and liquid temperature. Graphics card power in watts is available on NVIDIA cards. **Frame Rate** (15, 30 or 60 pictures a second) sets how smoothly the page moves; lower uses less CPU and GPU.
   This way of sending pictures was tried on the real cooler by other projects, but not yet with this app. Others found that sending pictures without waiting for the cooler could put it into a recovery mode that only cutting power at the wall undoes; the app always waits and stops after three refused pictures.
 - Screen readers cannot read the window.
-- If something does not work, press **Copy diagnostic report** at the bottom of the window. Settings and the log are in `%APPDATA%\KrakenControl`.
+- **Settings**, under the screen, has Start with Windows, Keep Running When Closed, Show Tray Icon and Quit. If something does not work, press **Copy Diagnostic Report** there. Settings and the log are in `%APPDATA%\KrakenControl`.
 - `KrakenControl.exe --demo` runs the app with a simulated cooler.
 
 ## Build
