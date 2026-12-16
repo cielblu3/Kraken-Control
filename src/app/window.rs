@@ -14,6 +14,7 @@ use kraken::worker::Link;
 const CHOOSE: u32 = 1;
 const AREA: u32 = 2;
 const MENU: u32 = 3;
+const SAVED: u32 = 5;
 const RATE: u32 = 90;
 const WEB: u32 = 4;
 const FILL: u32 = 10;
@@ -196,7 +197,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     }
     let mut top = 62.0;
     let mut banner = match a.link {
-        _ if a.deep_only() => "The LT360 Vision's pump, fans and lights are run by the motherboard, so set them in the BIOS or the motherboard's app. This app runs its screen (alpha). The Pump, Fans and Lighting below are for a Kraken Elite V2.".to_string(),
+        _ if a.deep_only() => "The LT360 Vision's pump, fans and lights are run by the motherboard, so set them in the BIOS or the motherboard's app. This app runs its screen (alpha). The Pump, Fans and Lighting below are greyed out: they are for a Kraken Elite V2.".to_string(),
         Link::NotFound if w.products.is_empty() => "Windows does not see any NZXT device on this PC. Check that this is the PC with the Kraken and that its USB cable is plugged into the motherboard.".to_string(),
         Link::NotFound => format!("Found NZXT device {}, but not the Kraken Elite V2 (1e71:3012). Please copy the diagnostic report below and send it.", w.products.iter().map(|p| format!("1e71:{p}")).collect::<Vec<_>>().join(", ")),
         Link::Failed => format!("{} Trying again every few seconds.", a.link_detail),
@@ -259,6 +260,10 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     y += 50.0;
     if let Some(t) = a.cpu_note() { y += w.ui.note(x + 4.0, y, cw - 8.0, &t, WARN, Align::Left) + 12.0; }
 
+    // Only the screen of an LT360 Vision is connected to the PC, so the rest can't be used.
+    let greyed = a.deep_only();
+    let greyed_from = y;
+    w.ui.disabled = greyed;
     for (i, ch) in [Channel::Pump, Channel::Fan].into_iter().enumerate() {
         let now = a.status.map(|s| if i == 0 { format!("{} rpm, {}%", s.pump_rpm, s.pump_duty) } else { format!("{} rpm, {}%", s.fan_rpm, s.fan_duty) }).unwrap_or_default();
         let s = if i == 0 { &mut a.settings.pump } else { &mut a.settings.fan };
@@ -268,6 +273,11 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         y += h + 16.0;
     }
     y += lighting_card(a, &mut w, &mut act, rc(x, y, cw, 0.0)) + 12.0;
+    w.ui.disabled = false;
+    if greyed {
+        let r = rc(x - 2.0, greyed_from - 2.0, cw + 4.0, y - 12.0 - greyed_from + 4.0);
+        if w.ui.draws(r) { w.ui.c.round(r, 15.0, BACK, 0.62); }
+    }
     y += w.ui.note(x + 4.0, y, cw - 8.0, "Drag the points of a curve to shape it. Double-click adds a point, right-click removes one.\n\nCPU curves need this app running. When it is closed, or the CPU temperature is missing, the cooler follows its liquid with the same preset or your custom liquid curve. Both always run at 100% once the liquid reaches 59°, whatever the Max Speed, to keep the cooler safe.", MUTED, Align::Left) + 12.0;
     w.content = y.max(left) - origin;
 
@@ -297,9 +307,9 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let ih = if info.is_empty() { 18.0 } else { w.ui.c.measure(&info, Font::Normal, Some(iw)).1.max(18.0) };
     let show = a.showing();
     let applied = matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static);
-    // The visible area is a circle for the Kraken's round screen.
-    let area = applied && !a.deep_only();
-    let buttons = match show { Show::Picture if area => 2.0, Show::Picture | Show::Web => 1.0, Show::Temperature => 0.0 };
+    let area = applied;
+    let saved = !a.settings.saved.is_empty();
+    let buttons = match show { Show::Picture => 1.0 + area as u8 as f32 + saved as u8 as f32, Show::Web => 1.0, Show::Temperature => 0.0 };
     let rows = if (show == Show::Picture && applied) || show == Show::Web { 3.0 } else { 2.0 };
     let top = 0.0;
     let pic_h = if w.wide { WIDE.1 + 12.0 } else { 270.0 };
@@ -363,8 +373,20 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     y += 35.0 + 8.0;
     match show {
         Show::Picture => {
-            if u.button(CHOOSE, rc(x, y, iw, 35.0), "Choose GIF or Image", Some(PRIMARY)) && !a.picking { *act = Act::ChooseFile; }
-            if area && u.button(AREA, rc(x, y + 43.0, iw, 35.0), "Choose Visible Area", Some(RAISED)) && !a.picking { *act = Act::ChooseArea; }
+            if u.button(CHOOSE, rc(x, y, iw, 35.0), "Choose GIF, Image or Video", Some(PRIMARY)) && !a.picking { *act = Act::ChooseFile; }
+            let mut by = y + 43.0;
+            if area {
+                if u.button(AREA, rc(x, by, iw, 35.0), "Position and Size", Some(RAISED)) && !a.picking { *act = Act::ChooseArea; }
+                by += 43.0;
+            }
+            if saved {
+                label(u, by + 2.0, "Saved");
+                let r = rc(x + 84.0, by, iw - 84.0, 35.0);
+                if u.button(SAVED, r, "", Some(RAISED)) && !a.picking { *act = Act::SavedMenu(u.c.to_px(r)); }
+                let n = a.settings.saved.len();
+                u.label(rc(r.x + 14.0, r.y, r.w - 40.0, r.h), &format!("{n} {}", if n == 1 { "Picture" } else { "Pictures" }), Font::Normal, TEXT, Align::Left);
+                u.label(rc(r.right() - 30.0, r.y, 20.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
+            }
         }
         Show::Web => { if u.button(WEB, rc(x, y, iw, 35.0), "Set Up Web Page", Some(PRIMARY)) { *act = Act::WebPage; } }
         Show::Temperature => {}
@@ -451,6 +473,36 @@ pub fn show_menu(owner: H, at: RECT, now: Show, deep_only: bool) -> Option<Show>
         [Show::Picture, Show::Web, Show::Temperature].get((choice as usize).wrapping_sub(1)).copied()
     }
 }
+/// What was picked in the menu of saved pictures.
+pub enum SavedChoice { Show(usize), Forget(usize) }
+
+/// Opens the menu of saved pictures under its button and returns the choice.
+pub fn saved_menu(owner: H, at: RECT, saved: &[kraken::settings::Saved], now: &str) -> Option<SavedChoice> {
+    const CHECKED: u32 = 8;
+    const GREYED: u32 = 1;
+    const SEPARATOR: u32 = 0x800;
+    const POPUP: u32 = 0x10;
+    unsafe {
+        let m = CreatePopupMenu();
+        let forget = CreatePopupMenu();
+        for (i, s) in saved.iter().enumerate() {
+            let name = s.path.rsplit(['\\', '/']).next().unwrap_or(&s.path).replace('&', "&&");
+            let gone = !std::path::Path::new(&s.path).is_file();
+            let flags = if s.path.eq_ignore_ascii_case(now) { CHECKED } else { 0 } | if gone { GREYED } else { 0 };
+            AppendMenuW(m, flags, i + 1, wide(&if gone { format!("{name} (missing)") } else { name.clone() }).as_ptr());
+            AppendMenuW(forget, 0, 100 + i, wide(&name).as_ptr());
+        }
+        AppendMenuW(m, SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(m, POPUP, forget as usize, wide("Remove From Saved").as_ptr());
+        let mut p = POINT { x: at.l, y: at.b };
+        ClientToScreen(owner, &mut p);
+        const RETURN_CHOICE: u32 = 0x100;
+        let choice = TrackPopupMenu(m, RETURN_CHOICE, p.x, p.y, 0, owner, std::ptr::null()) as usize;
+        DestroyMenu(m); // and the submenu with it
+        match choice { 0 => None, 1..100 => Some(SavedChoice::Show(choice - 1)), _ => Some(SavedChoice::Forget(choice - 100)) }
+    }
+}
+
 fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channel, s: &mut Speed, now: &str, temp: Option<f64>) -> (f32, bool) {
     const MODES: [SpeedMode; 5] = [SpeedMode::Quiet, SpeedMode::Balanced, SpeedMode::Performance, SpeedMode::Custom, SpeedMode::Fixed];
     let base = if ch == Channel::Pump { PUMP } else { FAN };

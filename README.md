@@ -11,8 +11,10 @@ Alpha releases also run the screen of the **DeepCool LT360 Vision**, see below.
 
 ## Features
 
-- **LCD screen:** show a GIF, an image or the liquid temperature, with brightness and rotation.
-- **Visible area:** choose which part of a picture the round screen shows.
+- **LCD screen:** show a GIF, an image, a video or the liquid temperature, with brightness and rotation.
+- **Position and Size:** drag the picture to where you want it on the screen and make it larger or smaller, down to a quarter of its whole size.
+- **Saved pictures:** the GIFs, images and videos you showed before stay in the **Saved** menu, with their position, so you can switch back in two clicks.
+- **Videos:** H.264 MP4 files (and MOV, MKV, WMV and AVI that Windows can play) are read with Windows' own Media Foundation, loaded only when a video is opened. The first 45 seconds are used, at up to 20 frames a second.
 - **Web pages:** show a page made for NZXT CAM's web integration, such as a design from [NZXT-ESC](https://nzxt-esc.com), with live CPU, RAM and liquid readings. Experimental, see below.
 - **Pump and fans:** Quiet, Balanced and Performance presets, a fixed speed, or a curve you shape yourself.
 - **Max Speed:** set a top speed for the pump and for the fans; the curves never go above it (both still run at 100% once the liquid reaches 59 °C, for safety).
@@ -65,12 +67,12 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
 ## DeepCool LT360 Vision (alpha)
 
 Alpha releases (marked **Pre-release** on the Releases page) also drive the screen of the **DeepCool LT360 Vision** (USB `3633:002e`).
-Nobody has tried this on a real LT360 Vision yet, so expect problems, and please send the diagnostic report if it does not work.
+It has been reported working on one real LT360 Vision. Expect problems all the same, and please send the diagnostic report if it does not work.
 
 - The preview in the window takes the LT360 Vision's wide shape when it is the cooler connected. With a Kraken, or with nothing connected, it stays round.
 - The screen shows whatever the **Show** menu says, the same as a Kraken would: a GIF or image, a web page, or the temperature. Without a Kraken there is no liquid temperature, so it shows the CPU temperature.
-- **Rotation** and **Brightness** work. **Fill** and **Fit Whole** fit the picture into the wide screen; **Choose Visible Area** only applies to the Kraken's round screen. Web pages made for the Kraken's round screen are shown whole in the middle.
-- The pump, fans and lighting of the LT360 Vision are connected to the motherboard, not to USB, so this app cannot control them. Set them in the BIOS or the motherboard's own app.
+- **Rotation** and **Brightness** work. **Fill**, **Fit Whole** and **Position and Size** work on the wide screen too. Web pages made for the Kraken's round screen are shown whole in the middle.
+- The pump, fans and lighting of the LT360 Vision are connected to the motherboard, not to USB, so this app cannot control them, and greys out those controls when only an LT360 Vision is connected. Set them in the BIOS or the motherboard's own app.
 - The screen keeps no pictures of its own, so the app sends them all the time, up to 30 a second. It has to stay running for the screen to show anything.
 - Quit DeepCool's own app first. The screen uses a WinUSB driver; if Windows has none for it, the window says so, and installing DeepCool's app once adds it.
 - A Kraken and an LT360 Vision can be used at the same time; both screens then show the same thing.

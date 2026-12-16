@@ -190,6 +190,10 @@ fn settings_file() {
     s.fan.custom = vec![c(25, 33)];
     s.fan.cpu_custom = vec![c(30, 40), Point { temp: 80.5, duty: 90.0 }];
     s.ring_light = Light { mode: Mode::Fade, colors: vec![0xFF0000, 0x00FF00], brightness: 40, pace: Pace::Fast };
+    s.remember(crate::settings::Saved { path: r"C:\x\one.gif".into(), fill: true, area: None });
+    s.remember(crate::settings::Saved { path: r"C:\x\two & <b>.mp4".into(), fill: false, area: Some(Area { x: 0.3, y: 0.7, size: 2.5 }) });
+    s.remember(crate::settings::Saved { path: r"C:\X\ONE.gif".into(), fill: false, area: None });
+    assert_eq!(s.saved.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), [r"C:\X\ONE.gif", r"C:\x\two & <b>.mp4"], "newest first, once each");
     s.save();
     s.save();
     assert_eq!(Settings::load(), s);
@@ -276,22 +280,130 @@ fn curve_editor() {
 }
 
 #[test]
-fn area_editor() {
+fn placing_pictures() {
     let near = |a: f64, b: f64| (a - b).abs() < 0.01;
-    let mut e = AreaEditor::new(800.0, 400.0, Area::FILLED);
-    let (x, y, s) = e.frame();
-    assert!(near(x, 110.0) && near(y, 110.0) && near(s, 220.0));
-    e.press((220.0, 220.0)); e.move_to((10.0, 220.0)); e.grab = Grab::None;
-    assert!(near(e.frame().0, 0.0) && near(e.area().x, 0.25), "drag stops at the edge");
-    e.press((220.0, 330.0)); e.move_to((110.0, 225.0)); e.grab = Grab::None;
-    let (x, y, s) = e.frame();
-    assert!(near(s, 115.0) && near(x, 0.0) && near(y, 110.0), "opposite corner stays");
-    for _ in 0..80 { e.zoom(0.9); }
-    assert!(near(e.area().size, MIN_SIZE));
-    for _ in 0..80 { e.zoom(1.1); }
-    assert!(near(e.area().size, 2.0) && near(e.frame().2, 440.0) && near(e.area().x, 0.5));
+    // A 2:1 picture on the round screen: fill covers it, whole takes it all in.
+    let mut p = Placement::new(800.0, 400.0, 1.0, Area::FILLED);
+    assert_eq!(p.percent(), 100);
+    p.drag(1.0, 0.0);
+    assert!(near(p.area().x, 0.25), "the screen stays on the picture");
+    p.whole();
+    assert!(near(p.area().size, 2.0) && p.percent() == 50);
+    p.drag(1.0, 1.0);
+    assert!(near(p.area().x, 0.5), "a picture smaller than the screen only moves inside it, along the long side it fills");
+    for _ in 0..80 { p.zoom(0.9); }
+    assert!(near(p.area().size, MAX_OUT * 2.0), "it can be made a quarter of whole");
+    p.drag(0.2, -0.2);
+    let a = p.area();
+    assert!(a.x < 0.5 && a.y > 0.5, "and placed anywhere on the screen: {a:?}");
+    for _ in 0..80 { p.zoom(1.1); }
+    assert!(near(p.area().size, MIN_SIZE));
+    p.set_percent(200);
+    assert!(near(p.area().size, 0.5));
+
+    // The LT360 Vision's wide screen.
+    let mut p = Placement::new(400.0, 400.0, 854.0 / 480.0, Area::FILLED);
+    p.fill();
+    assert!(near(p.area().size, 480.0 / 854.0) && p.percent() == 100);
+    p.whole();
+    assert!(near(p.area().size, 1.0));
+    let m = MediaFile::open(&make_bmp("quarters.bmp", 400, 400, |x, y| if x < 200 && y < 200 { 0xFF0000 } else { 0x0000FF })).unwrap();
+    let mut px = vec![];
+    m.render_area(0, 854, 480, Area::whole_for(400.0, 400.0, 854.0 / 480.0), &mut px);
+    assert!(px[240 * 854 + 100] == 0 && px[100 * 854 + 300] == 0xFF0000 && px[400 * 854 + 500] == 0xFF, "whole leaves bars at the sides");
+    m.render_area(0, 854, 480, Area { x: 0.25, y: 0.25, size: 0.2 }, &mut px);
+    assert!(px.iter().all(|&p| p == 0xFF0000), "a close-up of the red quarter");
+    let small = Area { x: 0.5, y: 0.5, size: 4.0 };
+    m.render_area(0, 854, 480, small, &mut px);
+    assert!(px[210 * 854 + 377] == 0xFF0000 && px[240 * 854 + 300] == 0 && px[20 * 854 + 427] == 0, "small in the middle: {:x}", px[210 * 854 + 377]);
 }
 
+/// Makes an H.264 MP4 with Windows' own encoder: `frames` frames at 30 a second, red then blue.
+fn make_video(name: &str, frames: usize) -> PathBuf {
+    use crate::video::*;
+    let path = dir().join(name);
+    let _ = std::fs::remove_file(&path);
+    let (w, h) = (320u32, 240u32);
+    const H264: crate::win::GUID = crate::win::GUID(0x34363248, 0, 0x10, [0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71]);
+    const MAJOR: crate::win::GUID = crate::win::GUID(0x48eba18e, 0xf8c9, 0x4687, [0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f]);
+    const SUB: crate::win::GUID = crate::win::GUID(0xf7e34c9a, 0x42e8, 0x4714, [0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5]);
+    const SIZE: crate::win::GUID = crate::win::GUID(0x1652c33d, 0xd6b2, 0x4012, [0xb8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xa3, 0x7d]);
+    const RATE: crate::win::GUID = crate::win::GUID(0xc459a2e8, 0x3d2c, 0x4e44, [0xb1, 0x32, 0xfe, 0xe5, 0x15, 0x6c, 0x7b, 0xb0]);
+    const BITRATE: crate::win::GUID = crate::win::GUID(0x20332624, 0xfb0d, 0x4d9e, [0xbd, 0x0d, 0xcb, 0xf6, 0x78, 0x6c, 0x10, 0x2e]);
+    const INTERLACE: crate::win::GUID = crate::win::GUID(0xe2724bb8, 0xe676, 0x4806, [0xb4, 0xb2, 0xa8, 0xd6, 0xef, 0xb4, 0x4c, 0xcd]);
+    const ASPECT: crate::win::GUID = crate::win::GUID(0xc6376a1e, 0x8d0a, 0x4027, [0xbe, 0x45, 0x6d, 0x9a, 0x0a, 0xd3, 0x9b, 0xb6]);
+    type F<A> = A;
+    let mf = mf().unwrap();
+    unsafe {
+        crate::win::CoInitializeEx(std::ptr::null_mut(), 0);
+        let mut s = std::ptr::null_mut();
+        assert!((mf.writer_from_url)(util::wide(&path.to_string_lossy()).as_ptr(), std::ptr::null_mut(), std::ptr::null_mut(), &mut s) >= 0);
+        let writer = Com(s);
+        let video_type = |sub: &crate::win::GUID| {
+            let mut t = std::ptr::null_mut();
+            (mf.create_media_type)(&mut t);
+            set_guid(t, &MAJOR, &MEDIATYPE_VIDEO);
+            set_guid(t, &SUB, sub);
+            set_u64(t, &SIZE, (w as u64) << 32 | h as u64);
+            set_u64(t, &RATE, 30 << 32 | 1);
+            set_u64(t, &ASPECT, 1 << 32 | 1);
+            set_u32(t, &INTERLACE, 2);
+            Com(t)
+        };
+        let out = video_type(&H264);
+        set_u32(out.0, &BITRATE, 800_000);
+        let mut stream = 0u32;
+        assert!(method::<F<unsafe extern "system" fn(crate::win::Ptr, crate::win::Ptr, *mut u32) -> i32>>(writer.0, 3)(writer.0, out.0, &mut stream) >= 0, "add stream");
+        let input = video_type(&FORMAT_RGB32);
+        let hr = method::<F<unsafe extern "system" fn(crate::win::Ptr, u32, crate::win::Ptr, crate::win::Ptr) -> i32>>(writer.0, 4)(writer.0, stream, input.0, std::ptr::null_mut());
+        assert!(hr >= 0, "input type {hr:#x}");
+        assert!(method::<F<unsafe extern "system" fn(crate::win::Ptr) -> i32>>(writer.0, 5)(writer.0) >= 0, "begin");
+        let len = w * h * 4;
+        for i in 0..frames {
+            let color: u32 = if i < frames / 2 { 0xFF0000 } else { 0x0000FF };
+            let mut b = std::ptr::null_mut();
+            (mf.create_memory_buffer)(len, &mut b);
+            let buffer = Com(b);
+            let mut data = std::ptr::null_mut::<u8>();
+            method::<F<unsafe extern "system" fn(crate::win::Ptr, *mut *mut u8, *mut u32, *mut u32) -> i32>>(b, 3)(b, &mut data, std::ptr::null_mut(), std::ptr::null_mut());
+            std::slice::from_raw_parts_mut(data as *mut u32, (w * h) as usize).fill(color);
+            method::<F<unsafe extern "system" fn(crate::win::Ptr) -> i32>>(b, 4)(b);
+            method::<F<unsafe extern "system" fn(crate::win::Ptr, u32) -> i32>>(b, 6)(b, len);
+            let mut s = std::ptr::null_mut();
+            (mf.create_sample)(&mut s);
+            let sample = Com(s);
+            method::<F<unsafe extern "system" fn(crate::win::Ptr, crate::win::Ptr) -> i32>>(s, 42)(s, buffer.0);
+            method::<F<unsafe extern "system" fn(crate::win::Ptr, i64) -> i32>>(s, 36)(s, i as i64 * 333_333);
+            method::<F<unsafe extern "system" fn(crate::win::Ptr, i64) -> i32>>(s, 38)(s, 333_333);
+            assert!(method::<F<unsafe extern "system" fn(crate::win::Ptr, u32, crate::win::Ptr) -> i32>>(writer.0, 6)(writer.0, stream, sample.0) >= 0, "write");
+        }
+        assert!(method::<F<unsafe extern "system" fn(crate::win::Ptr) -> i32>>(writer.0, 11)(writer.0) >= 0, "finish");
+    }
+    path
+}
+
+#[test]
+fn videos() {
+    let path = make_video("clip.mp4", 60);
+    assert!(crate::video::is_video(&path) && !crate::video::is_video(std::path::Path::new("a.gif")));
+    let m = MediaFile::open(&path).unwrap();
+    assert_eq!((m.width, m.height), (320, 240));
+    assert!((38..=42).contains(&m.frames()), "two seconds at 20 frames a second: {}", m.frames());
+    let total: u32 = m.delays.iter().sum();
+    assert!((195..=205).contains(&total), "lasts two seconds: {total}");
+    let again = MediaFile::open(&path).unwrap();
+    assert_eq!(again.frames(), m.frames(), "opened again from memory");
+    let near = |p: u32, c: u32| [16, 8, 0].iter().all(|s| ((p >> s & 255) as i32 - (c >> s & 255) as i32).abs() < 40);
+    let mut px = vec![];
+    m.render(0, 200, Area::FILLED, 0, &mut px);
+    assert!(near(px[100 * 200 + 100], 0xFF0000), "first frame red: {:06x}", px[100 * 200 + 100]);
+    m.render(m.frames() - 1, 200, Area::FILLED, 0, &mut px);
+    assert!(near(px[100 * 200 + 100], 0x0000FF), "last frame blue: {:06x}", px[100 * 200 + 100]);
+    let r = encode(&m, Area::FILLED, 0, DEFAULT_LIMIT, &mut |_| true).unwrap();
+    assert_eq!(r.kind, LcdKind::Gif, "the Kraken gets it as a GIF");
+    std::fs::write(dir().join("broken.mp4"), b"not a video").unwrap();
+    assert!(MediaFile::open(&dir().join("broken.mp4")).is_err());
+}
 #[test]
 fn smoothing_and_shared_memory() {
     dir();
@@ -549,7 +661,7 @@ fn deepcool_screen() {
     sleep(300);
     assert_eq!(sim.0.lock().unwrap().commands.last(), Some(&brightness_command(80)));
 
-    screen.show(Source::Picture { path: picture.to_string_lossy().into(), fill: true }, 1);
+    screen.show(Source::Picture { path: picture.to_string_lossy().into(), fill: true, area: None }, 1);
     let before = sim.0.lock().unwrap().pictures;
     let n = shown(before + 1);
     // Filled: no black edge on the long sides of the panel.

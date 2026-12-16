@@ -247,6 +247,11 @@ impl Canvas {
         unsafe { SetDIBitsToDevice(self.dc, (x * self.scale).round() as i32, (y * self.scale).round() as i32, size as u32, size as u32, 0, 0, 0, size as u32, px.as_ptr() as *const _, &header(size, size), 0) };
     }
 
+    /// Puts pixels (0x00RRGGBB, w x h display pixels) at a place.
+    pub fn picture_wh(&mut self, x: f32, y: f32, w: i32, h: i32, px: &[u32]) {
+        unsafe { SetDIBitsToDevice(self.dc, (x * self.scale).round() as i32, (y * self.scale).round() as i32, w as u32, h as u32, 0, 0, 0, h as u32, px.as_ptr() as *const _, &header(w, h), 0) };
+    }
+
     /// Puts a picture from `small_colors`, w x h display pixels, at a place, with round corners.
     pub fn rect_picture(&mut self, x: f32, y: f32, w: usize, h: usize, px: &[u16]) {
         unsafe { GdiFlush() };

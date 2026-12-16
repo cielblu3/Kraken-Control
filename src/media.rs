@@ -4,7 +4,9 @@ use crate::area::Area;
 use crate::device::{LcdKind, LCD_SIZE, LCD_UNITS};
 use crate::win::*;
 use std::ptr::null_mut;
-use std::sync::OnceLock;
+use crate::video::{self, Video};
+use std::cell::RefCell;
+use std::sync::{Arc, OnceLock};
 
 fn start_gdiplus() {
     static STARTED: OnceLock<usize> = OnceLock::new();
@@ -15,7 +17,7 @@ fn start_gdiplus() {
     });
 }
 
-/// A GIF or still image, rendered to square frames on request.
+/// A GIF, still image or video, rendered to frames on request.
 pub struct MediaFile {
     image: Ptr,
     stream: Ptr,
@@ -24,6 +26,8 @@ pub struct MediaFile {
     pub height: u32,
     /// Per-frame delay in hundredths of a second. One entry for a still image.
     pub delays: Vec<u32>,
+    /// A video's frames, and the last one read back.
+    video: Option<(Arc<Video>, RefCell<Option<(usize, Box<MediaFile>)>>)>,
 }
 
 unsafe impl Send for MediaFile {}
@@ -43,7 +47,29 @@ impl Drop for MediaFile {
 }
 
 impl MediaFile {
-    pub fn open(path: &std::path::Path) -> Result<MediaFile, String> { Self::from_bytes(&std::fs::read(path).map_err(|e| e.to_string())?) }
+    pub fn open(path: &std::path::Path) -> Result<MediaFile, String> {
+        if video::is_video(path) { return Self::from_video(video::open(path)?); }
+        Self::from_bytes(&std::fs::read(path).map_err(|e| e.to_string())?)
+    }
+
+    fn from_video(v: Arc<Video>) -> Result<MediaFile, String> {
+        if v.jpegs.is_empty() { return Err("This video has no frames Windows could read.".into()); }
+        Ok(MediaFile { image: null_mut(), stream: null_mut(), dimension: GUID::default(), width: v.width, height: v.height, delays: v.delays.clone(), video: Some((v, RefCell::new(None))) })
+    }
+
+    /// Runs `f` with the frame as a picture of its own: itself, or for a video the frame read back.
+    fn with_frame<R>(&self, frame: usize, f: impl FnOnce(&MediaFile, usize) -> R) -> R {
+        let Some((v, last)) = &self.video else { return f(self, frame) };
+        let i = frame.min(v.jpegs.len() - 1);
+        let mut last = last.borrow_mut();
+        if last.as_ref().is_none_or(|l| l.0 != i) {
+            match MediaFile::from_bytes(&v.jpegs[i]) { Ok(m) => *last = Some((i, Box::new(m))), Err(_) => *last = None }
+        }
+        match last.as_ref() { Some((_, m)) => f(m, 0), None => f(&MediaFile::blank(self.width, self.height), 0) }
+    }
+
+    /// Nothing to draw, for a frame that could not be read.
+    fn blank(width: u32, height: u32) -> MediaFile { MediaFile { image: null_mut(), stream: null_mut(), dimension: GUID::default(), width, height, delays: vec![10], video: None } }
 
     /// From the bytes of an image file. Windows keeps its own copy.
     pub fn from_bytes(bytes: &[u8]) -> Result<MediaFile, String> {
@@ -51,7 +77,7 @@ impl MediaFile {
         const FRAME_DELAY: u32 = 0x5100;
         const GIF: GUID = GUID(0xb96b3cb0, 0x0728, 0x11d3, [0x9d, 0x7b, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e]);
         unsafe {
-            let mut m = MediaFile { image: null_mut(), stream: SHCreateMemStream(bytes.as_ptr(), bytes.len() as u32), dimension: GUID::default(), width: 0, height: 0, delays: vec![] };
+            let mut m = MediaFile { image: null_mut(), stream: SHCreateMemStream(bytes.as_ptr(), bytes.len() as u32), dimension: GUID::default(), width: 0, height: 0, delays: vec![], video: None };
             if m.stream.is_null() || GdipLoadImageFromStream(m.stream, &mut m.image) != 0 { return Err("This file is not an image Windows can read.".into()); }
             GdipGetImageWidth(m.image, &mut m.width);
             GdipGetImageHeight(m.image, &mut m.height);
@@ -81,48 +107,28 @@ impl MediaFile {
     }
 
     pub fn frames(&self) -> usize { self.delays.len() }
+    /// A video longer than what is kept of it.
+    pub fn cut_short(&self) -> bool { self.video.as_ref().is_some_and(|v| v.0.cut) }
     pub fn whole(&self) -> Area { Area::whole(self.width as f64, self.height as f64) }
 
     /// Renders part of a frame as size x size 0x00RRGGBB pixels on black. `turns` are clockwise quarter turns.
     pub fn render(&self, frame: usize, size: usize, area: Area, turns: i32, px: &mut Vec<u32>) {
         const RGB32: i32 = 0x22009; // 32 bits per pixel, the fourth byte unused
-        const HIGH_QUALITY_BICUBIC: i32 = 7;
-        const HIGH_QUALITY: i32 = 2;
-        const TILE_FLIP_XY: i32 = 3;
-        const PIXELS: i32 = 2;
-        px.clear();
-        px.resize(size * size, 0);
         let (w, h) = (self.width as f64, self.height as f64);
         // A picture that already has the size wanted, such as a web page, is copied as it is.
-        let copied = self.frames() == 1 && self.width as usize == size && self.height as usize == size && area.clamped(w, h).size > 0.999_999 && unsafe {
+        let copied = self.video.is_none() && self.frames() == 1 && self.width as usize == size && self.height as usize == size && area.clamped(w, h).size > 0.999_999 && unsafe {
             const READ_INTO_OWN: u32 = 1 | 4;
+            px.clear();
+            px.resize(size * size, 0);
             let mut d = BitmapData { w: size as u32, h: size as u32, stride: size as i32 * 4, format: RGB32, scan0: px.as_mut_ptr() as *mut u8, reserved: 0 };
             let r = [0, 0, size as i32, size as i32];
             GdipBitmapLockBits(self.image, &r, READ_INTO_OWN, RGB32, &mut d) == 0 && GdipBitmapUnlockBits(self.image, &mut d) == 0
         };
-        if !copied { unsafe {
-            if self.frames() > 1 { GdipImageSelectActiveFrame(self.image, &self.dimension, frame as u32); }
-            let (mut bmp, mut g, mut attr) = (null_mut(), null_mut(), null_mut());
-            GdipCreateBitmapFromScan0(size as i32, size as i32, size as i32 * 4, RGB32, px.as_mut_ptr() as *mut u8, &mut bmp);
-            GdipGetImageGraphicsContext(bmp, &mut g);
-            GdipSetInterpolationMode(g, HIGH_QUALITY_BICUBIC);
-            GdipSetPixelOffsetMode(g, HIGH_QUALITY);
-            GdipCreateImageAttributes(&mut attr);
-            GdipSetImageAttributesWrapMode(attr, TILE_FLIP_XY, 0, 0); // avoids dark fringes at the edges
+        if copied { for p in px.iter_mut() { *p &= 0xFFFFFF; } } else {
             let a = area.clamped(w, h);
             let side = a.size * w.min(h);
-            let s = size as f64 / side;
-            let (left, top) = (a.x * w - side / 2.0, a.y * h - side / 2.0);
-            // Only the part of the picture inside the area is drawn, so a tight area stays fast.
-            let (x0, y0, x1, y1) = (left.max(0.0), top.max(0.0), w.min(left + side), h.min(top + side));
-            let at = |x: f64, y: f64| PointF { x: ((x - left) * s) as f32, y: ((y - top) * s) as f32 };
-            let corners = [at(x0, y0), at(x1, y0), at(x0, y1)];
-            GdipDrawImagePointsRect(g, self.image, corners.as_ptr(), 3, x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32, PIXELS, attr, null_mut(), null_mut());
-            GdipDisposeImageAttributes(attr);
-            GdipDeleteGraphics(g);
-            GdipDisposeImage(bmp);
-        } }
-        for p in px.iter_mut() { *p &= 0xFFFFFF; }
+            self.draw(frame, size, size, (a.x * w - side / 2.0, a.y * h - side / 2.0, side, side), px);
+        }
         if turns & 3 != 0 {
             let src = std::mem::replace(px, vec![0; size * size]);
             let n = size - 1;
@@ -133,11 +139,25 @@ impl MediaFile {
             }
         }
     }
-}
 
-impl MediaFile {
     /// Renders a frame as w x h pixels on black: filling them and cutting off what sticks out, or whole.
     pub fn render_fit(&self, frame: usize, w: usize, h: usize, fill: bool, px: &mut Vec<u32>) {
+        let (iw, ih) = (self.width as f64, self.height as f64);
+        let s = if fill { (w as f64 / iw).max(h as f64 / ih) } else { (w as f64 / iw).min(h as f64 / ih) };
+        let (fw, fh) = (w as f64 / s, h as f64 / s);
+        self.draw(frame, w, h, ((iw - fw) / 2.0, (ih - fh) / 2.0, fw, fh), px);
+    }
+
+    /// Renders the part of a frame an area picks as w x h pixels on black, for a screen of that shape.
+    pub fn render_area(&self, frame: usize, w: usize, h: usize, area: Area, px: &mut Vec<u32>) {
+        let (iw, ih, aspect) = (self.width as f64, self.height as f64, w as f64 / h as f64);
+        let a = area.clamped_for(iw, ih, aspect);
+        let (fw, fh) = a.frame(iw, ih, aspect);
+        self.draw(frame, w, h, (a.x * iw - fw / 2.0, a.y * ih - fh / 2.0, fw, fh), px);
+    }
+
+    /// Draws the part of a frame from `left`, `top`, `fw` by `fh` picture pixels, as w x h pixels on black.
+    fn draw(&self, frame: usize, w: usize, h: usize, (left, top, fw, fh): (f64, f64, f64, f64), px: &mut Vec<u32>) {
         const RGB32: i32 = 0x22009;
         const HIGH_QUALITY_BICUBIC: i32 = 7;
         const HIGH_QUALITY: i32 = 2;
@@ -145,30 +165,61 @@ impl MediaFile {
         const PIXELS: i32 = 2;
         px.clear();
         px.resize(w * h, 0);
-        let (iw, ih) = (self.width as f64, self.height as f64);
-        let s = if fill { (w as f64 / iw).max(h as f64 / ih) } else { (w as f64 / iw).min(h as f64 / ih) };
-        let (dw, dh) = (iw * s, ih * s);
-        let (dx, dy) = ((w as f64 - dw) / 2.0, (h as f64 - dh) / 2.0);
-        unsafe {
-            if self.frames() > 1 { GdipImageSelectActiveFrame(self.image, &self.dimension, frame as u32); }
+        self.with_frame(frame, |m, frame| unsafe {
+            if m.image.is_null() { return; }
+            if m.frames() > 1 { GdipImageSelectActiveFrame(m.image, &m.dimension, frame as u32); }
+            let (iw, ih) = (m.width as f64, m.height as f64);
             let (mut bmp, mut g, mut attr) = (null_mut(), null_mut(), null_mut());
             GdipCreateBitmapFromScan0(w as i32, h as i32, w as i32 * 4, RGB32, px.as_mut_ptr() as *mut u8, &mut bmp);
             GdipGetImageGraphicsContext(bmp, &mut g);
             GdipSetInterpolationMode(g, HIGH_QUALITY_BICUBIC);
             GdipSetPixelOffsetMode(g, HIGH_QUALITY);
             GdipCreateImageAttributes(&mut attr);
-            GdipSetImageAttributesWrapMode(attr, TILE_FLIP_XY, 0, 0);
-            let p = |x: f64, y: f64| PointF { x: x as f32, y: y as f32 };
-            let corners = [p(dx, dy), p(dx + dw, dy), p(dx, dy + dh)];
-            GdipDrawImagePointsRect(g, self.image, corners.as_ptr(), 3, 0.0, 0.0, iw as f32, ih as f32, PIXELS, attr, null_mut(), null_mut());
+            GdipSetImageAttributesWrapMode(attr, TILE_FLIP_XY, 0, 0); // avoids dark fringes at the edges
+            let s = w as f64 / fw;
+            // Only the part of the picture inside the area is drawn, so a tight area stays fast.
+            let (x0, y0, x1, y1) = (left.max(0.0), top.max(0.0), iw.min(left + fw), ih.min(top + fh));
+            if x1 > x0 && y1 > y0 {
+                let at = |x: f64, y: f64| PointF { x: ((x - left) * s) as f32, y: ((y - top) * s) as f32 };
+                let corners = [at(x0, y0), at(x1, y0), at(x0, y1)];
+                GdipDrawImagePointsRect(g, m.image, corners.as_ptr(), 3, x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32, PIXELS, attr, null_mut(), null_mut());
+            }
             GdipDisposeImageAttributes(attr);
             GdipDeleteGraphics(g);
             GdipDisposeImage(bmp);
-        }
+        });
         for p in px.iter_mut() { *p &= 0xFFFFFF; }
     }
 }
 
+/// Makes w x h pixels (0x00RRGGBB) into dw x dh.
+pub fn shrink(px: &[u32], w: usize, h: usize, dw: usize, dh: usize) -> Vec<u32> {
+    start_gdiplus();
+    const RGB32: i32 = 0x22009;
+    const HIGH_QUALITY_BILINEAR: i32 = 6;
+    const HIGH_QUALITY: i32 = 2;
+    const TILE_FLIP_XY: i32 = 3;
+    const PIXELS: i32 = 2;
+    let mut out = vec![0u32; dw * dh];
+    unsafe {
+        let (mut src, mut bmp, mut g, mut attr) = (null_mut(), null_mut(), null_mut(), null_mut());
+        GdipCreateBitmapFromScan0(w as i32, h as i32, w as i32 * 4, RGB32, px.as_ptr() as *mut u8, &mut src);
+        GdipCreateBitmapFromScan0(dw as i32, dh as i32, dw as i32 * 4, RGB32, out.as_mut_ptr() as *mut u8, &mut bmp);
+        GdipGetImageGraphicsContext(bmp, &mut g);
+        GdipSetInterpolationMode(g, HIGH_QUALITY_BILINEAR);
+        GdipSetPixelOffsetMode(g, HIGH_QUALITY);
+        GdipCreateImageAttributes(&mut attr);
+        GdipSetImageAttributesWrapMode(attr, TILE_FLIP_XY, 0, 0);
+        let corners = [PointF { x: 0.0, y: 0.0 }, PointF { x: dw as f32, y: 0.0 }, PointF { x: 0.0, y: dh as f32 }];
+        GdipDrawImagePointsRect(g, src, corners.as_ptr(), 3, 0.0, 0.0, w as f32, h as f32, PIXELS, attr, null_mut(), null_mut());
+        GdipDisposeImageAttributes(attr);
+        GdipDeleteGraphics(g);
+        GdipDisposeImage(bmp);
+        GdipDisposeImage(src);
+    }
+    for p in out.iter_mut() { *p &= 0xFFFFFF; }
+    out
+}
 /// Encodes w x h pixels (0x00RRGGBB) as a JPEG with Windows' own encoder.
 pub fn jpeg(px: &[u32], w: usize, h: usize, quality: u32) -> Result<Vec<u8>, String> {
     start_gdiplus();

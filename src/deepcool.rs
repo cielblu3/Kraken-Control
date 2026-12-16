@@ -7,6 +7,7 @@
 //! The screen keeps nothing. The PC sends every picture as a JPEG of 480 x 854, about 30 a second
 //! at most, so GIFs, the temperature screen and web pages are all drawn here and streamed.
 
+use crate::area::Area;
 use crate::cpu::{Reading, Smoother};
 use crate::media::{self, MediaFile};
 use crate::paint::{rc, Align, Canvas, Font};
@@ -220,7 +221,7 @@ impl Pipe for SimScreen {
 
 /// What the screen shows.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Source { Off, Picture { path: String, fill: bool }, Web, Temperature }
+pub enum Source { Off, Picture { path: String, fill: bool, area: Option<Area> }, Web, Temperature }
 
 pub enum Event {
     Link(Link, String),
@@ -304,6 +305,8 @@ impl Pages {
 struct Clip {
     media: MediaFile,
     fill: bool,
+    /// Where the picture goes on the screen, when placed by hand.
+    area: Option<Area>,
     turns: i32,
     jpegs: Vec<Option<Vec<u8>>>,
     kept: usize,
@@ -329,7 +332,7 @@ impl Clip {
         if let Some(j) = &self.jpegs[i] { return Ok(j.clone()); }
         let (w, h) = canvas(self.turns);
         let mut px = vec![];
-        self.media.render_fit(i, w, h, self.fill, &mut px);
+        match self.area { Some(a) => self.media.render_area(i, w, h, a, &mut px), None => self.media.render_fit(i, w, h, self.fill, &mut px) }
         let j = to_jpeg(&px, self.turns)?;
         if self.kept + j.len() <= KEEP_BYTES { self.kept += j.len(); self.jpegs[i] = Some(j.clone()); }
         Ok(j)
@@ -448,13 +451,13 @@ impl Run {
             Source::Off => Content::None,
             Source::Web => Content::Page(Still { jpeg: vec![], fresh: false }, turns),
             Source::Temperature => Content::Temperature(Still { jpeg: vec![], fresh: false }, turns, Readings::default()),
-            Source::Picture { path, fill } => match MediaFile::open(std::path::Path::new(path)) {
+            Source::Picture { path, fill, area } => match MediaFile::open(std::path::Path::new(path)) {
                 Ok(m) => {
                     let mut ends = vec![];
                     let mut t = 0;
                     for d in &m.delays { t += *d as u64 * 10; ends.push(t); }
                     log(&format!("{NAME}: showing a picture of {} frames", ends.len()));
-                    Content::Clip(Box::new(Clip { jpegs: vec![None; m.frames()], media: m, fill: *fill, turns, kept: 0, ends, start: Instant::now(), shown: None }))
+                    Content::Clip(Box::new(Clip { jpegs: vec![None; m.frames()], media: m, fill: *fill, area: *area, turns, kept: 0, ends, start: Instant::now(), shown: None }))
                 }
                 Err(e) => { log(&format!("{NAME}: the picture could not be read: {e}")); Content::None }
             },
