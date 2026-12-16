@@ -601,3 +601,54 @@ fn installer() {
     assert!(!i.folder.exists() && Key::open(HKCU, key).is_none() && !menu.join("Kraken Control.lnk").exists() && !desktop.join("Kraken Control.lnk").exists());
     delete_key(HKCU, r"Software\KrakenControlTests2");
 }
+#[test]
+fn profiles_and_rules_round_trip() {
+    use crate::settings::*;
+    let mut s = Settings::default();
+    s.media = r#"C:\Pics\a "b" & <c>.gif"#.into();
+    s.overlay = true;
+    s.brightness = 70;
+    let mut l = s.look();
+    l.screen = LcdKind::Gif;
+    l.fill = false;
+    l.area = Some(Area { x: 0.25, y: 0.5, size: 0.75 });
+    s.profiles.push(Profile { name: "Quiet".into(), look: s.look() });
+    s.profiles.push(Profile { name: "Game \"Mode\"".into(), look: l.clone() });
+    s.profile = "Quiet".into();
+    s.rules.push(Rule { app: "game.exe".into(), target: Target::Profile("Game \"Mode\"".into()) });
+    s.rules.push(Rule { app: "obs64.exe".into(), target: Target::Picture(r"C:\Pics\live.png".into()) });
+    s.night = Night { mode: NightMode::Dim, from: 23, to: 6 };
+    s.idle_off = 30;
+    s.check_updates = false;
+    s.update_skipped = "v2.6.0".into();
+    let back = Settings::parse(&s.text()).unwrap();
+    assert_eq!(back, s);
+    let mut t = s.clone();
+    t.set_look(&l);
+    assert_eq!(t.look(), l);
+    assert_eq!(t.profile_index("Game \"Mode\""), Some(1));
+}
+
+#[test]
+fn night_hours() {
+    use crate::settings::*;
+    let n = Night { mode: NightMode::Off, from: 22, to: 7 };
+    assert!(n.covers(22) && n.covers(0) && n.covers(6));
+    assert!(!n.covers(7) && !n.covers(12) && !n.covers(21));
+    let d = Night { mode: NightMode::Dim, from: 1, to: 5 };
+    assert!(d.covers(1) && d.covers(4) && !d.covers(5) && !d.covers(0));
+    assert!(!Night { mode: NightMode::Never, ..n }.covers(23));
+    assert!(!Night { from: 3, to: 3, ..n }.covers(3));
+}
+
+#[test]
+fn versions() {
+    assert!(util::newer("v2.5.0", "2.4.3"));
+    assert!(util::newer("2.10.0", "2.9.9"));
+    assert!(!util::newer("v2.4.3", "2.4.3"));
+    assert!(!util::newer("2.4.2", "2.4.3"));
+    assert!(util::newer("2.5.0", "2.5.0-alpha.3"));
+    assert!(util::newer("2.5.0-alpha.4", "2.5.0-alpha.3"));
+    assert!(!util::newer("2.5.0-alpha.3", "2.5.0"));
+    assert!(!util::newer("junk", "2.4.3"));
+}

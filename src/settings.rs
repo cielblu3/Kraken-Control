@@ -33,7 +33,70 @@ pub struct Settings {
     pub tray_hint_shown: bool,
     /// GIFs, images and videos shown before, newest first, to switch between.
     pub saved: Vec<Saved>,
+    /// CPU and GPU temperatures drawn over the GIF or image, sent live.
+    pub overlay: bool,
+    pub profiles: Vec<Profile>,
+    /// The profile last switched to, or empty.
+    pub profile: String,
+    /// Profiles or pictures to switch to while an app runs.
+    pub rules: Vec<Rule>,
+    pub night: Night,
+    /// Minutes without input after which the screen turns off, or 0.
+    pub idle_off: u32,
+    pub check_updates: bool,
+    /// A newer version the user chose not to be told about again.
+    pub update_skipped: String,
 }
+
+/// What a profile keeps: the speeds, the lights and what the screen shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    pub pump: Speed,
+    pub fan: Speed,
+    pub ring_light: Light,
+    pub fan_light: Light,
+    pub lights_together: bool,
+    pub screen: LcdKind,
+    pub media: String,
+    pub web: String,
+    pub fill: bool,
+    pub area: Option<Area>,
+    pub overlay: bool,
+    pub brightness: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile { pub name: String, pub look: Look }
+pub const MAX_PROFILES: usize = 10;
+
+/// What an app switches to while it runs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target { Profile(String), Picture(String) }
+
+/// `app` is a program's file name, such as game.exe.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rule { pub app: String, pub target: Target }
+pub const MAX_RULES: usize = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NightMode { Never, Dim, Off }
+
+/// The screen at night, from one whole hour to another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Night { pub mode: NightMode, pub from: u32, pub to: u32 }
+
+impl Default for Night { fn default() -> Self { Night { mode: NightMode::Never, from: 22, to: 7 } } }
+
+impl Night {
+    /// Whether an hour of the day (0 to 23) is in the night.
+    pub fn covers(&self, hour: u32) -> bool {
+        if self.mode == NightMode::Never || self.from == self.to { return false; }
+        if self.from < self.to { hour >= self.from && hour < self.to } else { hour >= self.from || hour < self.to }
+    }
+}
+
+/// The brightness of a dimmed screen.
+pub const DIM: i32 = 20;
 
 /// A picture shown before, and how it was shown.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +110,7 @@ impl Default for Settings {
             pump: Speed::default(), fan: Speed::default(), ring_light: Light::default(), fan_light: Light::default(), lights_together: true,
             screen: LcdKind::None, media: String::new(), web: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
+            overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, check_updates: true, update_skipped: String::new(),
         }
     }
 }
@@ -74,24 +138,28 @@ impl Settings {
         self.saved.truncate(MAX_SAVED);
     }
 
+    pub fn look(&self) -> Look {
+        Look {
+            pump: self.pump.clone(), fan: self.fan.clone(), ring_light: self.ring_light.clone(), fan_light: self.fan_light.clone(), lights_together: self.lights_together,
+            screen: self.screen, media: self.media.clone(), web: self.web.clone(), fill: self.fill, area: self.area, overlay: self.overlay, brightness: self.brightness,
+        }
+    }
+
+    pub fn set_look(&mut self, l: &Look) {
+        let l = l.clone();
+        (self.pump, self.fan, self.ring_light, self.fan_light, self.lights_together) = (l.pump, l.fan, l.ring_light, l.fan_light, l.lights_together);
+        (self.screen, self.media, self.web, self.fill, self.area, self.overlay, self.brightness) = (l.screen, l.media, l.web, l.fill, l.area, l.overlay, l.brightness);
+    }
+
+    pub fn profile_index(&self, name: &str) -> Option<usize> { self.profiles.iter().position(|p| p.name == name) }
+
     /// The fans' own lighting, or the ring's when they go together.
     pub fn fan_lighting(&self) -> &Light { if self.lights_together { &self.ring_light } else { &self.fan_light } }
 
     pub fn text(&self) -> String {
         let mut s = String::from("<?xml version=\"1.0\"?>\r\n<AppSettings xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\r\n");
-        for (name, v) in [("Pump", &self.pump), ("Fan", &self.fan)] {
-            let _ = write!(s, "  <{name}>\r\n    <Source>{:?}</Source>\r\n    <CpuCustom>{}</CpuCustom>\r\n    <Mode>{:?}</Mode>\r\n    <FixedDuty>{}</FixedDuty>\r\n    <MaxDuty>{}</MaxDuty>\r\n    <Custom>{}</Custom>\r\n  </{name}>\r\n",
-                v.source, curve_text(&v.cpu_custom), v.mode, v.fixed, v.max, curve_text(&v.custom));
-        }
-        for (name, v) in [("RingLight", &self.ring_light), ("FanLight", &self.fan_light)] {
-            let colors: String = v.colors.iter().map(|c| format!("<int>{c}</int>")).collect();
-            let _ = write!(s, "  <{name}>\r\n    <Mode>{:?}</Mode>\r\n    <Colors>{colors}</Colors>\r\n    <Brightness>{}</Brightness>\r\n    <Speed>{:?}</Speed>\r\n  </{name}>\r\n", v.mode, v.brightness, v.pace);
-        }
-        let _ = write!(s, "  <LightsTogether>{}</LightsTogether>\r\n  <Screen>{:?}</Screen>\r\n  <MediaPath>{}</MediaPath>\r\n  <Fill>{}</Fill>\r\n", self.lights_together,
-            if self.screen == LcdKind::Web { LcdKind::None } else { self.screen }, escape(&self.media), self.fill); // so version 1.3 can still read it
-        if !self.web.is_empty() { let _ = write!(s, "  <WebPage show=\"{}\">{}</WebPage>\r\n", self.screen == LcdKind::Web, escape(&self.web)); }
+        look_text(&mut s, &self.look(), "  ");
         let _ = write!(s, "  <WebFrameRate>{}</WebFrameRate>\r\n", self.web_fps);
-        if let Some(a) = self.area { let _ = write!(s, "  <Area>\r\n    <X>{}</X>\r\n    <Y>{}</Y>\r\n    <Size>{}</Size>\r\n  </Area>\r\n", a.x, a.y, a.size); }
         if !self.saved.is_empty() {
             s.push_str("  <Saved>\r\n");
             for p in &self.saved {
@@ -100,8 +168,29 @@ impl Settings {
             }
             s.push_str("  </Saved>\r\n");
         }
-        let _ = write!(s, "  <Brightness>{}</Brightness>\r\n  <Orientation>{}</Orientation>\r\n  <KeepInTray>{}</KeepInTray>\r\n  <ShowTray>{}</ShowTray>\r\n  <TrayHintShown>{}</TrayHintShown>\r\n</AppSettings>\r\n",
-            self.brightness, self.orientation, self.keep_running, self.show_tray, self.tray_hint_shown);
+        if !self.profiles.is_empty() {
+            s.push_str("  <Profiles>\r\n");
+            for p in &self.profiles {
+                let _ = write!(s, "    <Profile Name=\"{}\">\r\n", attribute(&p.name));
+                look_text(&mut s, &p.look, "      ");
+                s.push_str("    </Profile>\r\n");
+            }
+            s.push_str("  </Profiles>\r\n");
+        }
+        if !self.profile.is_empty() { let _ = write!(s, "  <ActiveProfile>{}</ActiveProfile>\r\n", escape(&self.profile)); }
+        if !self.rules.is_empty() {
+            s.push_str("  <AutoSwitch>\r\n");
+            for r in &self.rules {
+                let (kind, to) = match &r.target { Target::Profile(p) => ("Profile", p), Target::Picture(p) => ("Picture", p) };
+                let _ = write!(s, "    <Rule App=\"{}\" {kind}=\"{}\" />\r\n", attribute(&r.app), attribute(to));
+            }
+            s.push_str("  </AutoSwitch>\r\n");
+        }
+        let n = self.night;
+        let _ = write!(s, "  <Night Mode=\"{:?}\" From=\"{}\" To=\"{}\" />\r\n  <IdleOff>{}</IdleOff>\r\n  <CheckUpdates>{}</CheckUpdates>\r\n", n.mode, n.from, n.to, self.idle_off, self.check_updates);
+        if !self.update_skipped.is_empty() { let _ = write!(s, "  <UpdateSkipped>{}</UpdateSkipped>\r\n", escape(&self.update_skipped)); }
+        let _ = write!(s, "  <Orientation>{}</Orientation>\r\n  <KeepInTray>{}</KeepInTray>\r\n  <ShowTray>{}</ShowTray>\r\n  <TrayHintShown>{}</TrayHintShown>\r\n</AppSettings>\r\n",
+            self.orientation, self.keep_running, self.show_tray, self.tray_hint_shown);
         s
     }
 
@@ -109,7 +198,14 @@ impl Settings {
         let doc = Node::parse(text)?;
         if doc.name != "AppSettings" { return None; }
         let mut s = Settings::default();
-        for n in &doc.children {
+        for n in &doc.children { s.read(n); }
+        Some(s)
+    }
+
+    /// Takes in one element of the settings file.
+    fn read(&mut self, n: &Node) {
+        let s = self;
+        {
             match n.name.as_str() {
                 "Pump" => s.pump = speed(n),
                 "Fan" => s.fan = speed(n),
@@ -131,12 +227,52 @@ impl Settings {
                     let get = |k: &str| p.attribute(k).and_then(|v| v.parse().ok()).filter(|v: &f64| v.is_finite());
                     Saved { path: p.text.clone(), fill: p.attribute("Fill") != Some("false"), area: (|| Some(Area { x: get("X")?, y: get("Y")?, size: get("Size")? }))() }
                 }).collect(),
+                "Overlay" => s.overlay = n.text == "true",
+                "Profiles" => s.profiles = n.children.iter().filter(|p| p.name == "Profile").filter_map(|p| {
+                    let name = p.attribute("Name").filter(|n| !n.trim().is_empty())?.to_string();
+                    let mut t = Settings::default();
+                    for c in &p.children { t.read(c); }
+                    Some(Profile { name, look: t.look() })
+                }).take(MAX_PROFILES).collect(),
+                "ActiveProfile" => s.profile = n.text.clone(),
+                "AutoSwitch" => s.rules = n.children.iter().filter(|r| r.name == "Rule").filter_map(|r| {
+                    let app = r.attribute("App").filter(|a| !a.trim().is_empty())?.to_string();
+                    let target = if let Some(p) = r.attribute("Profile") { Target::Profile(p.into()) } else { Target::Picture(r.attribute("Picture")?.into()) };
+                    Some(Rule { app, target })
+                }).take(MAX_RULES).collect(),
+                "Night" => {
+                    let hour = |k: &str, d: u32| n.attribute(k).and_then(|v| v.parse().ok()).filter(|h| *h < 24).unwrap_or(d);
+                    let mode = pick(n.attribute("Mode").unwrap_or(""), &[NightMode::Never, NightMode::Dim, NightMode::Off], NightMode::Never);
+                    s.night = Night { mode, from: hour("From", 22), to: hour("To", 7) };
+                }
+                "IdleOff" => s.idle_off = n.text.parse().unwrap_or(0).min(240),
+                "CheckUpdates" => s.check_updates = n.text != "false",
+                "UpdateSkipped" => s.update_skipped = n.text.clone(),
                 _ => {}
             }
         }
-        Some(s)
     }
 }
+
+/// The parts of the file that a profile keeps too.
+fn look_text(s: &mut String, l: &Look, ind: &str) {
+    for (name, v) in [("Pump", &l.pump), ("Fan", &l.fan)] {
+        let _ = write!(s, "{ind}<{name}>\r\n{ind}  <Source>{:?}</Source>\r\n{ind}  <CpuCustom>{}</CpuCustom>\r\n{ind}  <Mode>{:?}</Mode>\r\n{ind}  <FixedDuty>{}</FixedDuty>\r\n{ind}  <MaxDuty>{}</MaxDuty>\r\n{ind}  <Custom>{}</Custom>\r\n{ind}</{name}>\r\n",
+            v.source, curve_text(&v.cpu_custom), v.mode, v.fixed, v.max, curve_text(&v.custom));
+    }
+    for (name, v) in [("RingLight", &l.ring_light), ("FanLight", &l.fan_light)] {
+        let colors: String = v.colors.iter().map(|c| format!("<int>{c}</int>")).collect();
+        let _ = write!(s, "{ind}<{name}>\r\n{ind}  <Mode>{:?}</Mode>\r\n{ind}  <Colors>{colors}</Colors>\r\n{ind}  <Brightness>{}</Brightness>\r\n{ind}  <Speed>{:?}</Speed>\r\n{ind}</{name}>\r\n", v.mode, v.brightness, v.pace);
+    }
+    let _ = write!(s, "{ind}<LightsTogether>{}</LightsTogether>\r\n{ind}<Screen>{:?}</Screen>\r\n{ind}<MediaPath>{}</MediaPath>\r\n{ind}<Fill>{}</Fill>\r\n", l.lights_together,
+        if l.screen == LcdKind::Web { LcdKind::None } else { l.screen }, escape(&l.media), l.fill); // so version 1.3 can still read it
+    if !l.web.is_empty() { let _ = write!(s, "{ind}<WebPage show=\"{}\">{}</WebPage>\r\n", l.screen == LcdKind::Web, escape(&l.web)); }
+    if let Some(a) = l.area { let _ = write!(s, "{ind}<Area>\r\n{ind}  <X>{}</X>\r\n{ind}  <Y>{}</Y>\r\n{ind}  <Size>{}</Size>\r\n{ind}</Area>\r\n", a.x, a.y, a.size); }
+    if l.overlay { let _ = write!(s, "{ind}<Overlay>true</Overlay>\r\n"); }
+    let _ = write!(s, "{ind}<Brightness>{}</Brightness>\r\n", l.brightness);
+}
+
+fn attribute(s: &str) -> String { escape(s).replace('"', "&quot;") }
 
 /// The option whose name is `text`.
 fn pick<T: Copy + std::fmt::Debug>(text: &str, all: &[T], default: T) -> T { all.iter().copied().find(|v| format!("{v:?}") == text).unwrap_or(default) }

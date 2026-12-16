@@ -51,6 +51,8 @@ struct Wants {
     test_until: Option<Instant>,
     /// The newest picture of the web page, as an image file.
     page: Option<Vec<u8>>,
+    /// Or a finished picture: LCD_SIZE x LCD_SIZE pixels, already turned.
+    pixels: Option<Vec<u32>>,
 }
 
 // Light effects are sent as single pictures. Others measured five a second as the safe limit.
@@ -138,8 +140,16 @@ impl Frames {
         w.todo |= FRAME;
         self.0 .1.notify_one();
     }
+    /// Hands over a finished picture for the screen, drawn by this program.
+    pub fn send_pixels(&self, px: Vec<u32>) {
+        let mut w = self.0 .0.lock().unwrap();
+        if w.screen != Some(LcdKind::Web) || px.len() != LCD_SIZE * LCD_SIZE { return; }
+        w.pixels = Some(px);
+        w.todo |= FRAME;
+        self.0 .1.notify_one();
+    }
     /// True when a web page is on the screen and the last picture was taken in, so a new one is welcome.
-    pub fn wanted(&self) -> bool { let w = self.0 .0.lock().unwrap(); w.screen == Some(LcdKind::Web) && w.page.is_none() }
+    pub fn wanted(&self) -> bool { let w = self.0 .0.lock().unwrap(); w.screen == Some(LcdKind::Web) && w.page.is_none() && w.pixels.is_none() }
 }
 
 /// The web page on the screen.
@@ -219,6 +229,9 @@ impl Run {
         }
         // Nobody follows the CPU from here on, so let the cooler follow its liquid by itself.
         let Some(mut d) = dev else { return };
+        // A brightness asked for just before stopping, such as lighting the screen again after the night.
+        let (todo, b, o) = { let w = self.shared.0.lock().unwrap(); (w.todo, w.brightness, w.orientation) };
+        if todo & PANEL != 0 && (b >= 0 || o >= 0) { let _ = d.set_screen(if b >= 0 { b } else { d.brightness }, if o >= 0 { o } else { d.orientation }); }
         for ch in [Channel::Pump, Channel::Fan] {
             if !matches!(self.held[ch as usize], Some(Held::Duty(_))) { continue; }
             let plan = self.shared.0.lock().unwrap().plans[ch as usize].clone();
@@ -288,11 +301,17 @@ impl Run {
 
     /// Converts the newest picture of the web page and sends it when due.
     fn stream(&mut self, d: &mut Device) -> Result<Option<Instant>, String> {
-        let (page, turns) = {
+        let (page, pixels, turns) = {
             let mut w = self.shared.0.lock().unwrap();
-            (w.page.take(), if w.orientation >= 0 { w.orientation } else { d.orientation })
+            (w.page.take(), w.pixels.take(), if w.orientation >= 0 { w.orientation } else { d.orientation })
         };
         let l = &mut self.live;
+        if let Some(px) = pixels {
+            l.page.clear();
+            let mut frame = crate::media::q565(&px, LCD_SIZE, LCD_SIZE, 0);
+            for shift in 1..=3 { if frame.len() <= FRAME_TARGET { break; } frame = crate::media::q565(&px, LCD_SIZE, LCD_SIZE, shift); }
+            if frame != l.frame { l.frame = frame; l.changed = true; }
+        }
         let page = page.filter(|p| *p != l.page); // the same picture again needs no work
         if page.is_some() || (turns != l.turns && !l.page.is_empty()) {
             if let Some(p) = page { l.page = p; }
@@ -317,7 +336,7 @@ impl Run {
         match result {
             Ok(()) => {
                 (l.sent, l.changed, l.refused) = (Some(Instant::now()), false, 0);
-                if !l.shown { l.shown = true; log(&format!("Screen: showing the web page, {} KB a picture", l.frame.len() / 1024)); (self.tell)(Event::ScreenDone(None)); }
+                if !l.shown { l.shown = true; log(&format!("Screen: showing live pictures, {} KB each", l.frame.len() / 1024)); (self.tell)(Event::ScreenDone(None)); }
             }
             Err(Error::Link(e)) => return Err(e),
             Err(Error::Screen(e)) => {
@@ -328,6 +347,7 @@ impl Run {
                     let mut w = self.shared.0.lock().unwrap();
                     w.screen = None;
                     w.page = None;
+                    w.pixels = None;
                     drop(w);
                     self.live = Live::default();
                     (self.tell)(Event::ScreenDone(Some(format!("{e} The web page was stopped."))));

@@ -41,6 +41,9 @@ pub struct Sim {
     /// Bulk data without the screen's go-ahead: what put real coolers into their bootloader.
     pub unasked_frames: usize,
     streaming: Option<usize>,
+    /// For the demo: where to keep a picture of the live frames, now and then.
+    pub save_live: Option<std::path::PathBuf>,
+    saved_at: Option<Instant>,
 }
 
 impl Default for Sim {
@@ -49,6 +52,7 @@ impl Default for Sim {
             replies: VecDeque::new(), buckets: Default::default(), duties: [[60; 40], [40; 40]], incoming: vec![], receiving: None,
             start: Instant::now(), switch_ready: Instant::now(), settle_ms: 900, fixed_temp: None, mode: 2, bucket: 0, brightness: 50,
             orientation: 0, keep: false, sent: vec![], stored: [[0; 120]; 2], lights: [[0; 120]; 2], live_lights: true, refused: 0, frames: 0, live: None, unasked_frames: 0, streaming: None,
+            save_live: None, saved_at: None,
         }
     }
 }
@@ -180,6 +184,13 @@ impl Pipe for SimPipe {
             s.streaming = None;
             s.frames += 1;
             s.live = Some(data.to_vec());
+            if let Some(p) = s.save_live.clone().filter(|_| s.saved_at.is_none_or(|t| t.elapsed().as_secs() >= 2)) {
+                s.saved_at = Some(Instant::now());
+                if let Some((w, px)) = crate::media::q565_pixels(data) {
+                    let px: Vec<u32> = px.iter().map(|&v| { let v = v as u32; (v & 0xF800) << 8 | (v & 0x7E0) << 5 | (v & 0x1F) << 3 }).collect();
+                    if let Ok(j) = crate::media::jpeg(&px, w, px.len() / w.max(1), 85) { let _ = std::fs::write(p, j); }
+                }
+            }
             return Ok(());
         }
         if s.receiving.is_none() { if data.len() == 20 && data[12] == 8 { s.unasked_frames += 1; } return Err("Bulk data without a started transfer.".into()); }

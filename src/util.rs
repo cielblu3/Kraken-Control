@@ -148,3 +148,16 @@ pub mod autostart {
         if let Err(e) = r { log(&format!("Start with Windows could not be changed: {e}")); }
     }
 }
+
+/// Whether a version such as "v2.5.0" or "2.5.0-alpha.3" comes after another. A pre-release comes before its release.
+pub fn newer(version: &str, than: &str) -> bool {
+    fn parts(v: &str) -> (Vec<u64>, Option<Vec<u64>>) {
+        let v = v.trim().trim_start_matches(['v', 'V']);
+        let (main, pre) = v.split_once('-').map_or((v, None), |(m, p)| (m, Some(p)));
+        let numbers = |s: &str| s.split('.').map(|n| n.chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0)).collect::<Vec<u64>>();
+        (numbers(main), pre.map(numbers))
+    }
+    let (a, b) = (parts(version), parts(than));
+    if a.0 != b.0 { return a.0 > b.0; }
+    match (a.1, b.1) { (None, Some(_)) => true, (Some(x), Some(y)) => x > y, _ => false }
+}
