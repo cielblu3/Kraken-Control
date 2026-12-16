@@ -203,7 +203,7 @@ fn settings_file() {
     for bad in ["", "<", "<a", "<a>", "</a>", "<a></b>", "<a b=\"", "<AppSettings><Pump></AppSettings>"] { assert!(Settings::parse(bad).is_none(), "{bad}"); }
 
     // A web page is kept apart, so version 1.3 still reads the file and shows no picture.
-    let w = Settings { screen: LcdKind::Web, web: "https://example.com/a?b=1&c=<2>".into(), ..Default::default() };
+    let w = Settings { screen: LcdKind::Web, web: "https://example.com/a?b=1&c=<2>".into(), web_custom: "https://example.com/a?b=1&c=<2>".into(), ..Default::default() };
     let text = w.text();
     assert!(text.contains("<Screen>None</Screen>") && text.contains("<WebPage show=\"true\">"), "{text}");
     assert_eq!(Settings::parse(&text).unwrap(), w);
@@ -730,4 +730,59 @@ fn versions() {
     assert!(util::newer("2.5.0-alpha.4", "2.5.0-alpha.3"));
     assert!(!util::newer("2.5.0-alpha.3", "2.5.0"));
     assert!(!util::newer("junk", "2.4.3"));
+}
+
+#[test]
+fn designer_files() {
+    use crate::layout;
+    dir();
+    // The page and its folder.
+    let d = layout::prepare().unwrap();
+    assert_eq!(std::fs::read_to_string(d.join("index.html")).unwrap(), layout::PAGE);
+    assert!(layout::PAGE.contains("kraken-control-layout"));
+    for online in ["src=\"http", "href=\"http", "url(http", "@import", "fetch('http", "<link"] { assert!(!layout::PAGE.contains(online), "the page must need no internet: {online}"); }
+    assert_eq!(layout::editor_url(854, 480, false), "https://kraken-designer.example/index.html?w=854&h=480&shape=rect");
+    // Layouts: saved as they come, but only what looks like one.
+    let text = "{\"format\":\"kraken-control-layout\",\"version\":1,\"name\":\"Test\",\"elements\":[]}";
+    layout::save(text).unwrap();
+    assert_eq!(std::fs::read_to_string(layout::layout_path()).unwrap(), text);
+    for bad in ["", "   ", "[1]", "not json", "{"] { assert!(layout::save(bad).is_err(), "{bad:?}"); }
+    assert!(layout::check(&format!("{{{}}}", " ".repeat(layout::MAX_LAYOUT))).is_err());
+    assert_eq!(std::fs::read_to_string(layout::layout_path()).unwrap(), text, "a refused layout leaves the saved one");
+    // Pictures are copied under a name the page accepts, once.
+    assert_eq!(layout::media_name(std::path::Path::new(r"C:\x\Cat (1)!.GIF")), "Cat _1__.gif");
+    assert_eq!(layout::media_name(std::path::Path::new(r"C:\x\..\..\évil.png")), "_vil.png");
+    let src = dir().join("designer cat.gif");
+    std::fs::write(&src, b"GIF89a one").unwrap();
+    let a = layout::copy_media(&src).unwrap();
+    assert_eq!(a, "media/designer cat.gif");
+    assert_eq!(layout::copy_media(&src).unwrap(), a, "the same file is not copied again");
+    let other = dir().join("other").join("designer cat.gif");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, b"GIF89a two!").unwrap();
+    assert_eq!(layout::copy_media(&other).unwrap(), "media/designer cat 1.gif");
+    let _ = std::fs::remove_dir_all(d.join("media"));
+    assert_eq!(layout::split("save\n{}\nx"), ("save", "{}\nx"));
+    assert_eq!(layout::split("import"), ("import", ""));
+}
+
+#[test]
+fn designer_readings() {
+    use crate::layout::{json, Readings};
+    assert_eq!(json(&Readings::default()), "{\"cpu\":{\"temp\":null,\"load\":null,\"clock\":null,\"power\":null},\"gpu\":{\"temp\":null,\"load\":null,\"clock\":null,\"power\":null,\"fan\":null},\"liquid\":null,\"pump\":null,\"fan\":null,\"ram\":{\"used\":null,\"total\":null,\"load\":null}}");
+    let r = Readings { cpu_temp: Some(55.25), cpu_load: Some(12.0), liquid: Some(31.5), pump: Some(2100.0), ram_used: Some(8.0), ram_total: Some(32.0), gpu_power: Some(f64::NAN), ..Default::default() };
+    let j = json(&r);
+    assert!(j.contains("\"temp\":55.25,\"load\":12,") && j.contains("\"liquid\":31.5,\"pump\":2100,") && j.contains("\"used\":8,\"total\":32,\"load\":25}") && j.contains("\"power\":null,\"fan\""), "{j}");
+}
+
+#[test]
+fn designer_settings() {
+    let mut s = Settings { screen: LcdKind::Web, web: crate::layout::URL.into(), web_custom: "https://example.com/page".into(), ..Default::default() };
+    let back = Settings::parse(&s.text()).unwrap();
+    assert_eq!(back, s);
+    // Files from before the designer keep their page as the one typed.
+    s.web = "https://example.com/old".into();
+    s.web_custom.clear();
+    let text = s.text();
+    assert_eq!(Settings::parse(&text).unwrap().web_custom, "https://example.com/old");
 }

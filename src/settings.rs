@@ -20,6 +20,8 @@ pub struct Settings {
     pub media: String,
     /// The web page shown in Web mode.
     pub web: String,
+    /// The last web page address typed, kept while the designer's layout is shown.
+    pub web_custom: String,
     /// Pictures a second taken of the web page.
     pub web_fps: u32,
     pub fill: bool,
@@ -108,7 +110,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             pump: Speed::default(), fan: Speed::default(), ring_light: Light::default(), fan_light: Light::default(), lights_together: true,
-            screen: LcdKind::None, media: String::new(), web: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
+            screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
             overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, check_updates: true, update_skipped: String::new(),
         }
@@ -160,6 +162,7 @@ impl Settings {
         let mut s = String::from("<?xml version=\"1.0\"?>\r\n<AppSettings xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\r\n");
         look_text(&mut s, &self.look(), "  ");
         let _ = write!(s, "  <WebFrameRate>{}</WebFrameRate>\r\n", self.web_fps);
+        if !self.web_custom.is_empty() { let _ = write!(s, "  <CustomWebPage>{}</CustomWebPage>\r\n", escape(&self.web_custom)); }
         if !self.saved.is_empty() {
             s.push_str("  <Saved>\r\n");
             for p in &self.saved {
@@ -199,6 +202,7 @@ impl Settings {
         if doc.name != "AppSettings" { return None; }
         let mut s = Settings::default();
         for n in &doc.children { s.read(n); }
+        if s.web_custom.is_empty() && !s.web.is_empty() && !crate::layout::is_designer(&s.web) { s.web_custom = s.web.clone(); }
         Some(s)
     }
 
@@ -215,6 +219,7 @@ impl Settings {
                 "Screen" => s.screen = pick(&n.text, &[LcdKind::None, LcdKind::Temperature, LcdKind::Static, LcdKind::Gif], s.screen),
                 "MediaPath" => s.media = n.text.clone(),
                 "WebPage" => { s.web = n.text.clone(); if n.attribute("show") == Some("true") && !s.web.is_empty() { s.screen = LcdKind::Web; } }
+                "CustomWebPage" => s.web_custom = n.text.clone(),
                 "WebFrameRate" => s.web_fps = match n.text.parse().unwrap_or(15) { ..=22 => 15, 23..=45 => 30, _ => 60 },
                 "Fill" => s.fill = n.text == "true",
                 "Area" => s.area = (|| Some(Area { x: n.number("X")?, y: n.number("Y")?, size: n.number("Size")? }))(),

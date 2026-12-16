@@ -329,9 +329,9 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
 
 /// What the screen shows, as the drop-down names it.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Show { Picture, Web, Temperature }
+pub enum Show { Picture, Web, Designer, Temperature }
 /// Without a Kraken there is no liquid temperature, so the screen shows the CPU's.
-pub fn show_names(deep_only: bool) -> [&'static str; 3] { ["GIF or Image", "Web Integration", if deep_only { "CPU Temperature" } else { "Liquid Temperature" }] }
+pub fn show_names(deep_only: bool) -> [&'static str; 4] { ["GIF or Image", "Web Integration", "LCD Designer", if deep_only { "CPU Temperature" } else { "Liquid Temperature" }] }
 
 /// The picture and everything about the cooler's screen. Returns its lower end.
 fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
@@ -342,9 +342,9 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let applied = matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static);
     let area = applied;
     let saved = !a.settings.saved.is_empty();
-    let buttons = match show { Show::Picture => 1.0 + area as u8 as f32 + saved as u8 as f32, Show::Web => 1.0, Show::Temperature => 0.0 };
+    let buttons = match show { Show::Picture => 1.0 + area as u8 as f32 + saved as u8 as f32, Show::Web | Show::Designer => 1.0, Show::Temperature => 0.0 };
     let overlay_row = show == Show::Picture && applied && !w.wide;
-    let rows = if (show == Show::Picture && applied) || show == Show::Web { 3.0 } else { 2.0 } + overlay_row as u8 as f32;
+    let rows = if (show == Show::Picture && applied) || matches!(show, Show::Web | Show::Designer) { 3.0 } else { 2.0 } + overlay_row as u8 as f32;
     let top = 0.0;
     let pic_h = if w.wide { WIDE.1 + 12.0 } else { 270.0 };
     let card = rc(at.x, at.y, at.w, 18.0 + top + pic_h + 12.0 + 18.0 + 3.0 + ih + 12.0 + 38.0 + buttons * 43.0 + 8.0 + rows * 38.0 + 14.0);
@@ -386,6 +386,7 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let web_name = crate::web::address_shown(&a.settings.web);
     let name = match a.settings.screen {
         LcdKind::None | LcdKind::Temperature => "",
+        LcdKind::Web if kraken::layout::is_designer(&a.settings.web) => "LCD Designer",
         LcdKind::Web => &web_name,
         _ => a.settings.media.rsplit(['\\', '/']).next().unwrap_or(""),
     };
@@ -425,12 +426,13 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
             }
         }
         Show::Web => { if u.button(WEB, rc(x, y, iw, 35.0), "Set Up Web Page", Some(PRIMARY)) { *act = Act::WebPage; } }
+        Show::Designer => { if u.button(WEB, rc(x, y, iw, 35.0), "Open Designer", Some(PRIMARY)) { *act = Act::OpenDesigner; } }
         Show::Temperature => {}
     }
     y += buttons * 43.0 + 8.0;
 
     let mut fill = None;
-    if show == Show::Web {
+    if matches!(show, Show::Web | Show::Designer) {
         label(u, y, "Frame Rate");
         let names: Vec<String> = crate::web::FRAME_RATES.iter().map(|n| n.to_string()).collect();
         let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
@@ -656,7 +658,7 @@ pub fn show_menu(owner: H, at: RECT, now: Show, deep_only: bool) -> Option<Show>
         const RETURN_CHOICE: u32 = 0x100;
         let choice = TrackPopupMenu(m, RETURN_CHOICE, p.x, p.y, 0, owner, std::ptr::null());
         DestroyMenu(m);
-        [Show::Picture, Show::Web, Show::Temperature].get((choice as usize).wrapping_sub(1)).copied()
+        [Show::Picture, Show::Web, Show::Designer, Show::Temperature].get((choice as usize).wrapping_sub(1)).copied()
     }
 }
 /// What was picked in the menu of saved pictures.

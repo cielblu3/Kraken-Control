@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Kraken Control's LCD designer. One page, built into the program, that needs no internet:
+     without ?kraken=1 it is the editor, with it the page the cooler's screen shows. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob: file:; media-src 'self' data: blob: file:; connect-src 'self'">
+<title>LCD Designer</title>
+<style>
+:root { --back:#0d0f12; --card:#16191e; --border:#23282f; --raised:#232830; --chosen:#333a44; --text:#e9ecef; --soft:#b4bbc3; --muted:#8c959f; --accent:#4fd1e8; --primary:#3ec6de; --on-primary:#062027; --warn:#f6c892; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+#screen { position: fixed; inset: 0; }
+html, body { margin: 0; height: 100%; background: var(--back); color: var(--text); font: 14px "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+body.render { background: #000; }
+button, select, input { font: inherit; color: var(--text); }
+button { background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+button:hover { background: var(--chosen); }
+button.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 600; }
+button.primary:hover { filter: brightness(1.08); }
+button.danger:hover { background: #5a2a2a; }
+select, input[type=text], input[type=number] { background: var(--raised); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; min-width: 0; }
+input[type=color] { width: 38px; height: 26px; padding: 0 2px; background: var(--raised); border: 1px solid var(--border); border-radius: 6px; }
+input[type=range] { accent-color: var(--accent); width: 100%; }
+label { color: var(--muted); }
+
+/* ---- editor ---- */
+#editor { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+#bar { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--card); flex-wrap: wrap; }
+#bar .grow { flex: 1; }
+#bar input#name { width: 170px; }
+#state { color: var(--muted); min-width: 110px; text-align: right; }
+#state.unsaved { color: var(--warn); }
+#main { display: grid; grid-template-columns: 290px 1fr 300px; min-height: 0; }
+.panel { overflow-y: auto; padding: 12px 14px; background: var(--card); }
+#left { border-right: 1px solid var(--border); }
+#right { border-left: 1px solid var(--border); }
+h3 { margin: 14px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--soft); }
+h3:first-child { margin-top: 0; }
+.row { display: grid; grid-template-columns: 92px 1fr; gap: 8px; align-items: center; margin: 6px 0; }
+.row.wide { grid-template-columns: 1fr; }
+.row .pair { display: flex; gap: 6px; align-items: center; }
+.row .pair > * { flex: 1; }
+.adds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#list { list-style: none; margin: 0; padding: 0; }
+#list li { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+#list li:hover { background: var(--raised); }
+#list li.on { background: var(--chosen); border-color: var(--accent); }
+#list li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#list li button { padding: 0 6px; border-radius: 4px; font-size: 12px; }
+.note { color: var(--muted); font-size: 12px; line-height: 1.45; }
+#view { position: relative; overflow: hidden; background: radial-gradient(circle at 50% 40%, #1a1f26, var(--back)); }
+#holder { position: absolute; transform-origin: 0 0; }
+#holder.round #stage { border-radius: 50%; }
+#mask { position: absolute; inset: 0; pointer-events: none; }
+#holder.round #mask { border-radius: 50%; box-shadow: 0 0 0 4000px rgba(13,15,18,.78), 0 0 0 2px #31373f; }
+#holder.rect #mask { box-shadow: 0 0 0 4000px rgba(13,15,18,.78), 0 0 0 2px #31373f; border-radius: 6px; }
+#sel { position: absolute; border: 2px dashed var(--accent); pointer-events: none; display: none; }
+#sel .grip { position: absolute; right: -9px; bottom: -9px; width: 16px; height: 16px; border-radius: 4px; background: var(--accent); border: 2px solid var(--back); pointer-events: auto; cursor: nwse-resize; }
+#sel .turn { position: absolute; left: 50%; top: -26px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--accent); border: 2px solid var(--back); pointer-events: auto; cursor: grab; }
+#size { position: absolute; left: 12px; bottom: 10px; color: var(--muted); font-size: 12px; }
+.el.pick { cursor: move; }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--border); padding: 8px 16px; border-radius: 8px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+#toast.show { opacity: 1; }
+
+/* ---- the screen itself ---- */
+#stage { position: relative; overflow: hidden; background: #000; }
+.bg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dim { position: absolute; inset: 0; background: #000; pointer-events: none; }
+.el { position: absolute; left: 0; top: 0; white-space: pre; line-height: 1.05; text-align: center; user-select: none; }
+.el .lbl { display: block; font-weight: 600; letter-spacing: .04em; }
+.el svg { display: block; overflow: visible; }
+.el .in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.el .track { position: relative; overflow: hidden; }
+.el .fill { position: absolute; left: 0; top: 0; bottom: 0; }
+.el img { display: block; }
+</style>
+</head>
+<body>
+<div id="editor" hidden>
+  <div id="bar">
+    <strong>LCD Designer</strong>
+    <input id="name" type="text" maxlength="60" title="Layout name">
+    <label for="starter">Start From</label>
+    <select id="starter"></select>
+    <span class="grow"></span>
+    <button id="import" title="Open a layout saved as a .json file">Import</button>
+    <button id="export" title="Save this layout as a .json file">Export</button>
+    <span id="state">Saved</span>
+    <button id="save" title="Ctrl+S">Save</button>
+    <button id="show" class="primary">Show on the Screen</button>
+  </div>
+  <div id="main">
+    <div class="panel" id="left">
+      <h3>Screen</h3>
+      <div class="row wide"><label for="preset">Preview As</label><select id="preset"></select></div>
+      <div class="row" id="customRow" hidden><label>Size</label><div class="pair"><input id="cw" type="number" min="64" max="2048"><input id="ch" type="number" min="64" max="2048"><select id="cshape"><option value="round">Round</option><option value="rect">Rectangle</option></select></div></div>
+      <h3>Background</h3>
+      <div class="row"><label for="bgcolor">Colour</label><input id="bgcolor" type="color"></div>
+      <div class="row"><label>Picture</label><div class="pair"><button id="bgpick">Choose…</button><button id="bgclear" class="danger">Clear</button></div></div>
+      <div class="row"><label for="bgfit">Fit</label><select id="bgfit"><option value="cover">Fill</option><option value="contain">Fit Whole</option><option value="stretch">Stretch</option></select></div>
+      <div class="row"><label for="bgdim">Darken</label><input id="bgdim" type="range" min="0" max="0.9" step="0.05"></div>
+      <div class="note" id="bgname"></div>
+      <h3>Add</h3>
+      <div class="adds">
+        <button data-add="sensor">Reading</button>
+        <button data-add="gauge">Gauge</button>
+        <button data-add="text">Text</button>
+        <button data-add="clock">Clock</button>
+        <button data-add="image">Picture</button>
+      </div>
+      <h3>Elements</h3>
+      <ul id="list"></ul>
+      <p class="note">Drag to move. Drag the corner to resize, the dot above to turn. Arrow keys nudge, Delete removes, Ctrl+D duplicates.</p>
+    </div>
+    <div id="view">
+      <div id="holder"><div id="stage"></div><div id="mask"></div><div id="sel"><div class="turn"></div><div class="grip"></div></div></div>
+      <div id="size"></div>
+    </div>
+    <div class="panel" id="right"><div id="props"></div></div>
+  </div>
+</div>
+<div id="screen" hidden></div>
+<div id="toast"></div>
+<script>
+'use strict';
+// ======================================================================================
+// The layout: what the screen shows. Positions are fractions of the screen's width and
+// height, sizes are fractions of its shorter side, so a layout fits any size and shape.
+// ======================================================================================
+const FORMAT = 'kraken-control-layout';
+const SENSORS = [
+  ['cpu.temp', 'CPU Temperature', '°C', 0, 0, 100], ['cpu.load', 'CPU Load', '%', 0, 0, 100],
+  ['cpu.clock', 'CPU Clock', 'MHz', 0, 0, 6000], ['cpu.power', 'CPU Power', 'W', 0, 0, 250],
+  ['gpu.temp', 'GPU Temperature', '°C', 0, 0, 100], ['gpu.load', 'GPU Load', '%', 0, 0, 100],
+  ['gpu.clock', 'GPU Clock', 'MHz', 0, 0, 3500], ['gpu.power', 'GPU Power', 'W', 0, 0, 450],
+  ['gpu.fan', 'GPU Fan', 'rpm', 0, 0, 4000], ['liquid', 'Liquid Temperature', '°C', 1, 20, 60],
+  ['pump', 'Pump Speed', 'rpm', 0, 0, 3000], ['fan', 'Fan Speed', 'rpm', 0, 0, 2500],
+  ['ram.load', 'RAM Load', '%', 0, 0, 100], ['ram.used', 'RAM Used', 'GB', 1, 0, 64],
+];
+const SENSOR = Object.fromEntries(SENSORS.map(s => [s[0], { key: s[0], name: s[1], unit: s[2], decimals: s[3], min: s[4], max: s[5] }]));
+const FONTS = ['Segoe UI', 'Segoe UI Semibold', 'Bahnschrift', 'Bahnschrift Condensed', 'Consolas', 'Arial', 'Arial Black', 'Georgia', 'Impact', 'Trebuchet MS', 'Verdana'];
+const NAMES = { sensor: 'Reading', gauge: 'Gauge', text: 'Text', clock: 'Clock', image: 'Picture' };
+
+// Every setting of an element: its kind, limits and default. The editor's fields come from here too.
+const COMMON = [
+  { k: 'x', t: 'num', min: -0.5, max: 1.5, def: 0.5, step: 0.005, name: 'Across' },
+  { k: 'y', t: 'num', min: -0.5, max: 1.5, def: 0.5, step: 0.005, name: 'Down' },
+  { k: 'size', t: 'num', min: 0.02, max: 2, def: 0.15, step: 0.005, name: 'Size' },
+  { k: 'rot', t: 'num', min: -180, max: 180, def: 0, step: 1, name: 'Rotation' },
+  { k: 'opacity', t: 'num', min: 0.05, max: 1, def: 1, step: 0.05, name: 'Opacity' },
+];
+const FIELDS = {
+  sensor: [
+    { k: 'sensor', t: 'sensor', def: 'cpu.temp', name: 'Reading' },
+    { k: 'label', t: 'text', def: 'CPU', max: 40, name: 'Label' },
+    { k: 'unit', t: 'bool', def: true, name: 'Show Unit' },
+    { k: 'decimals', t: 'int', min: 0, max: 2, def: 0, name: 'Decimals' },
+    { k: 'color', t: 'color', def: '#ffffff', name: 'Colour' },
+    { k: 'labelColor', t: 'color', def: '#8c959f', name: 'Label Colour' },
+    { k: 'font', t: 'font', def: 'Bahnschrift', name: 'Font' },
+    { k: 'bold', t: 'bool', def: true, name: 'Bold' },
+  ],
+  gauge: [
+    { k: 'sensor', t: 'sensor', def: 'cpu.temp', name: 'Reading' },
+    { k: 'style', t: 'pick', opts: [['arc', 'Arc'], ['ring', 'Ring'], ['bar', 'Bar']], def: 'arc', name: 'Style' },
+    { k: 'min', t: 'num', min: -1000, max: 100000, def: 0, step: 1, name: 'Lowest' },
+    { k: 'max', t: 'num', min: -1000, max: 100000, def: 100, step: 1, name: 'Highest' },
+    { k: 'color', t: 'color', def: '#4fd1e8', name: 'Colour' },
+    { k: 'color2', t: 'color', def: '#f0a35e', name: 'Hot Colour' },
+    { k: 'track', t: 'color', def: '#23282f', name: 'Track' },
+    { k: 'thickness', t: 'num', min: 0.02, max: 0.5, def: 0.09, step: 0.01, name: 'Thickness' },
+    { k: 'value', t: 'bool', def: true, name: 'Show Value' },
+    { k: 'label', t: 'text', def: 'CPU', max: 40, name: 'Label' },
+    { k: 'textColor', t: 'color', def: '#ffffff', name: 'Text Colour' },
+    { k: 'font', t: 'font', def: 'Bahnschrift', name: 'Font' },
+  ],
+  text: [
+    { k: 'text', t: 'text', def: 'Text', max: 200, name: 'Text', area: true },
+    { k: 'color', t: 'color', def: '#ffffff', name: 'Colour' },
+    { k: 'font', t: 'font', def: 'Segoe UI', name: 'Font' },
+    { k: 'bold', t: 'bool', def: false, name: 'Bold' },
+  ],
+  clock: [
+    { k: 'format', t: 'text', def: 'HH:mm', max: 60, name: 'Format' },
+    { k: 'color', t: 'color', def: '#ffffff', name: 'Colour' },
+    { k: 'font', t: 'font', def: 'Bahnschrift', name: 'Font' },
+    { k: 'bold', t: 'bool', def: false, name: 'Bold' },
+  ],
+  image: [
+    { k: 'src', t: 'media', def: '', name: 'Picture' },
+  ],
+};
+const SIZES = { sensor: 0.14, gauge: 0.42, text: 0.08, clock: 0.2, image: 0.4 };
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const isMedia = s => typeof s === 'string' && /^media\/[A-Za-z0-9._ -]{1,120}$/.test(s) && !s.includes('..');
+const isVideo = s => /\.(mp4|m4v|webm|mov|mkv|wmv|avi)$/i.test(s);
+
+/** Coerces one value to what its field allows. */
+function coerce(f, v) {
+  switch (f.t) {
+    case 'num': { const n = Number(v); return Number.isFinite(n) ? clamp(n, f.min, f.max) : f.def; }
+    case 'int': { const n = Math.round(Number(v)); return Number.isFinite(n) ? clamp(n, f.min, f.max) : f.def; }
+    case 'bool': return typeof v === 'boolean' ? v : f.def;
+    case 'color': return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : f.def;
+    case 'text': return typeof v === 'string' ? v.slice(0, f.max) : f.def;
+    case 'font': return FONTS.includes(v) ? v : f.def;
+    case 'sensor': return SENSOR[v] ? v : f.def;
+    case 'pick': return f.opts.some(o => o[0] === v) ? v : f.def;
+    case 'media': return isMedia(v) ? v : '';
+  }
+  return f.def;
+}
+
+/** A layout as the program keeps it, from anything: unknown parts are left out, numbers kept in range. */
+function normalize(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const b = r.background && typeof r.background === 'object' ? r.background : {};
+  const color = { t: 'color', def: '#000000' };
+  const L = {
+    format: FORMAT, version: 1,
+    name: typeof r.name === 'string' && r.name.trim() ? r.name.trim().slice(0, 60) : 'My Layout',
+    background: {
+      color: coerce(color, b.color), media: isMedia(b.media) ? b.media : '',
+      fit: ['cover', 'contain', 'stretch'].includes(b.fit) ? b.fit : 'cover',
+      dim: coerce({ t: 'num', min: 0, max: 0.9, def: 0 }, b.dim),
+    },
+    elements: [],
+  };
+  for (const e of Array.isArray(r.elements) ? r.elements.slice(0, 64) : []) {
+    if (!e || !FIELDS[e.type]) continue;
+    const o = { type: e.type };
+    for (const f of COMMON) o[f.k] = coerce(f.k === 'size' ? { ...f, def: SIZES[e.type] } : f, e[f.k]);
+    for (const f of FIELDS[e.type]) o[f.k] = coerce(f, e[f.k]);
+    L.elements.push(o);
+  }
+  return L;
+}
+
+function element(type, over) { return normalize({ elements: [{ type, ...over }] }).elements[0]; }
+
+// ---- starter layouts, laid out for the screen's shape ----
+const STARTERS = [['cpu-gpu', 'CPU and GPU'], ['big-ring', 'Single Big Ring'], ['clock', 'Clock and Readings'], ['minimal', 'Minimal'], ['empty', 'Empty']];
+function starter(id, W, H) {
+  const wide = W / H > 1.25, tall = H / W > 1.25;
+  const L = { name: (STARTERS.find(s => s[0] === id) || STARTERS[0])[1], background: { color: '#000000' }, elements: [] };
+  const add = (type, o) => L.elements.push({ type, ...o });
+  if (id === 'cpu-gpu') {
+    const s = wide || tall ? 0.74 : 0.4;
+    const p = wide ? [[0.27, 0.5], [0.73, 0.5]] : tall ? [[0.5, 0.27], [0.5, 0.73]] : [[0.29, 0.5], [0.71, 0.5]];
+    add('gauge', { x: p[0][0], y: p[0][1], size: s, sensor: 'cpu.temp', label: 'CPU', color: '#4fd1e8' });
+    add('gauge', { x: p[1][0], y: p[1][1], size: s, sensor: 'gpu.temp', label: 'GPU', color: '#9a7cf0' });
+    if (!wide && !tall) {
+      add('sensor', { x: 0.5, y: 0.2, size: 0.07, sensor: 'liquid', label: 'Liquid', bold: false });
+      add('sensor', { x: 0.5, y: 0.8, size: 0.07, sensor: 'cpu.load', label: 'Load', bold: false });
+    }
+  } else if (id === 'big-ring') {
+    L.background.color = '#05080b';
+    add('gauge', { x: 0.5, y: 0.5, size: 0.86, style: 'ring', sensor: 'cpu.temp', label: 'CPU', thickness: 0.07 });
+    add('sensor', { x: 0.5, y: 0.7, size: 0.055, sensor: 'cpu.load', label: '', bold: false, color: '#b4bbc3' });
+  } else if (id === 'clock') {
+    if (wide) {
+      add('clock', { x: 0.34, y: 0.44, size: 0.4, format: 'HH:mm', bold: true });
+      add('clock', { x: 0.34, y: 0.72, size: 0.075, format: 'dddd d MMMM', color: '#8c959f' });
+      add('sensor', { x: 0.8, y: 0.24, size: 0.1, sensor: 'cpu.temp', label: 'CPU' });
+      add('sensor', { x: 0.8, y: 0.5, size: 0.1, sensor: 'gpu.temp', label: 'GPU' });
+      add('sensor', { x: 0.8, y: 0.76, size: 0.1, sensor: 'liquid', label: 'Liquid' });
+    } else {
+      add('clock', { x: 0.5, y: 0.38, size: 0.27, format: 'HH:mm', bold: true });
+      add('clock', { x: 0.5, y: 0.555, size: 0.06, format: 'dddd d MMMM', color: '#8c959f' });
+      add('sensor', { x: 0.3, y: 0.74, size: 0.08, sensor: 'cpu.temp', label: 'CPU' });
+      add('sensor', { x: 0.5, y: 0.74, size: 0.08, sensor: 'gpu.temp', label: 'GPU' });
+      add('sensor', { x: 0.7, y: 0.74, size: 0.08, sensor: 'liquid', label: 'Liquid' });
+    }
+  } else if (id === 'minimal') {
+    L.background.color = '#0b1a24';
+    add('text', { x: 0.5, y: 0.3, size: 0.07, text: 'CPU', color: '#8c959f', bold: true });
+    add('sensor', { x: 0.5, y: 0.5, size: 0.3, sensor: 'cpu.temp', label: '', font: 'Bahnschrift', bold: false });
+    add('gauge', { x: 0.5, y: 0.7, size: wide ? 0.9 : 0.5, style: 'bar', sensor: 'cpu.load', thickness: 0.06, value: false });
+  }
+  return normalize(L);
+}
+
+// ======================================================================================
+// Drawing a layout. The same code draws the editor's preview and the cooler's screen.
+// ======================================================================================
+const SVG = 'http://www.w3.org/2000/svg';
+const make = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; if (parent) parent.appendChild(e); return e; };
+const svg = (tag, attrs, parent) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+
+function read(data, key) {
+  if (!data) return null;
+  let v = data;
+  for (const p of key.split('.')) { v = v == null ? null : v[p]; }
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+/** The gauge colour: its own up to 60%, turning to the hot colour towards the top. */
+function heat(e, k) { return k <= 0.6 ? e.color : mix(e.color, e.color2, (k - 0.6) / 0.4); }
+function shown(v, decimals) { return v == null ? '--' : v.toFixed(decimals); }
+
+function mix(a, b, t) {
+  const p = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+
+const DAYS = i => new Date(2024, 0, 7 + i).toLocaleDateString(undefined, { weekday: 'long' });
+const MONTHS = i => new Date(2024, i, 1).toLocaleDateString(undefined, { month: 'long' });
+/** Formats a time: HH H hh h mm ss a dddd ddd dd d MMMM MMM MM M yyyy yy, 'quoted text'. */
+function clockText(fmt, t) {
+  const pad = n => String(n).padStart(2, '0');
+  const h12 = t.getHours() % 12 || 12;
+  return fmt.replace(/'[^']*'|dddd|ddd|dd|d|MMMM|MMM|MM|M|yyyy|yy|HH|H|hh|h|mm|ss|a/g, k => {
+    switch (k) {
+      case 'HH': return pad(t.getHours()); case 'H': return String(t.getHours());
+      case 'hh': return pad(h12); case 'h': return String(h12);
+      case 'mm': return pad(t.getMinutes()); case 'ss': return pad(t.getSeconds());
+      case 'a': return t.getHours() < 12 ? 'AM' : 'PM';
+      case 'dddd': return DAYS(t.getDay()); case 'ddd': return DAYS(t.getDay()).slice(0, 3);
+      case 'dd': return pad(t.getDate()); case 'd': return String(t.getDate());
+      case 'MMMM': return MONTHS(t.getMonth()); case 'MMM': return MONTHS(t.getMonth()).slice(0, 3);
+      case 'MM': return pad(t.getMonth() + 1); case 'M': return String(t.getMonth() + 1);
+      case 'yyyy': return String(t.getFullYear()); case 'yy': return String(t.getFullYear()).slice(2);
+    }
+    return k.slice(1, -1);
+  });
+}
+
+/** Draws a layout into `stage` at W x H. Returns what updates it with readings. */
+function draw(stage, L, W, H, mediaBase) {
+  stage.textContent = '';
+  stage.style.width = W + 'px';
+  stage.style.height = H + 'px';
+  stage.style.background = L.background.color;
+  const m = Math.min(W, H);
+  if (L.background.media) {
+    const v = isVideo(L.background.media);
+    const bg = make(v ? 'video' : 'img', 'bg', stage);
+    if (v) { bg.muted = true; bg.loop = true; bg.autoplay = true; bg.playsInline = true; }
+    bg.src = mediaBase + L.background.media;
+    bg.style.objectFit = L.background.fit === 'stretch' ? 'fill' : L.background.fit;
+    if (v) bg.play().catch(() => {});
+  }
+  if (L.background.dim > 0) make('div', 'dim', stage).style.opacity = L.background.dim;
+  const updates = [];
+  L.elements.forEach((e, i) => {
+    const d = make('div', 'el', stage);
+    d.dataset.i = i;
+    d.style.opacity = e.opacity;
+    const px = e.size * m;
+    const place = () => { d.style.transform = `translate(${e.x * W}px, ${e.y * H}px) translate(-50%, -50%) rotate(${e.rot}deg)`; };
+    place();
+    const font = (el, size, bold) => { el.style.fontFamily = `"${e.font}", "Segoe UI", sans-serif`; el.style.fontSize = size + 'px'; el.style.fontWeight = bold ? 700 : 400; };
+    if (e.type === 'sensor') {
+      const s = SENSOR[e.sensor];
+      if (e.label) { const l = make('span', 'lbl', d); l.textContent = e.label; l.style.color = e.labelColor; font(l, px * 0.38, true); l.style.marginBottom = px * 0.06 + 'px'; }
+      const v = make('span', '', d); v.style.color = e.color; font(v, px, e.bold);
+      updates.push(data => { v.textContent = shown(read(data, e.sensor), e.decimals) + (e.unit ? s.unit === '°C' ? '°' : ' ' + s.unit : ''); });
+    } else if (e.type === 'gauge') {
+      const s = SENSOR[e.sensor];
+      const lo = e.min, hi = e.max > e.min ? e.max : e.min + 1;
+      const frac = v => v == null ? 0 : clamp((v - lo) / (hi - lo), 0, 1);
+      if (e.style === 'bar') {
+        const t = Math.max(2, px * e.thickness);
+        const tr = make('div', 'track', d); tr.style.width = px + 'px'; tr.style.height = t + 'px'; tr.style.borderRadius = t / 2 + 'px'; tr.style.background = e.track;
+        const f = make('div', 'fill', tr); f.style.borderRadius = t / 2 + 'px';
+        updates.push(data => { const k = frac(read(data, e.sensor)); f.style.width = k * 100 + '%'; f.style.background = heat(e, k); });
+      } else {
+        const sw = Math.max(1, px * e.thickness), r = (px - sw) / 2, C = 2 * Math.PI * r;
+        const part = e.style === 'arc' ? 0.75 : 1, turn = e.style === 'arc' ? 135 : -90;
+        const g = svg('svg', { width: px, height: px, viewBox: `0 0 ${px} ${px}` }, d);
+        const common = { cx: px / 2, cy: px / 2, r, fill: 'none', 'stroke-width': sw, 'stroke-linecap': 'round', transform: `rotate(${turn} ${px / 2} ${px / 2})` };
+        svg('circle', { ...common, stroke: e.track, 'stroke-dasharray': `${C * part} ${C}` }, g);
+        const arc = svg('circle', { ...common, stroke: e.color, 'stroke-dasharray': `0 ${C}` }, g);
+        let num = null;
+        if (e.value || e.label) {
+          const inside = make('div', 'in', d);
+          if (e.value) { num = make('span', '', inside); num.style.color = e.textColor; font(num, px * 0.27, true); }
+          if (e.label) { const l = make('span', 'lbl', inside); l.textContent = e.label; l.style.color = e.textColor; l.style.opacity = 0.7; font(l, px * 0.09, true); }
+        }
+        updates.push(data => {
+          const v = read(data, e.sensor), k = frac(v);
+          arc.setAttribute('stroke-dasharray', `${C * part * k} ${C}`);
+          arc.setAttribute('stroke-opacity', k > 0 ? 1 : 0);
+          arc.setAttribute('stroke', heat(e, k));
+          if (num) num.textContent = shown(v, s.decimals) + (s.unit === '°C' ? '°' : s.unit === '%' ? '%' : '');
+        });
+      }
+    } else if (e.type === 'text') {
+      d.textContent = e.text; d.style.color = e.color; font(d, px, e.bold);
+    } else if (e.type === 'clock') {
+      d.style.color = e.color; font(d, px, e.bold);
+      const tick = () => { d.textContent = clockText(e.format, new Date()); };
+      tick();
+      updates.push(tick);
+    } else if (e.type === 'image') {
+      if (e.src) {
+        const v = isVideo(e.src);
+        const im = make(v ? 'video' : 'img', '', d);
+        if (v) { im.muted = true; im.loop = true; im.autoplay = true; im.play().catch(() => {}); }
+        im.src = mediaBase + e.src; im.style.width = px + 'px';
+      } else { d.style.width = px + 'px'; d.style.height = px * 0.6 + 'px'; d.style.border = '2px dashed #8c959f'; d.style.color = '#8c959f'; d.style.fontSize = px * 0.1 + 'px'; d.style.display = 'flex'; d.style.alignItems = 'center'; d.style.justifyContent = 'center'; d.textContent = 'Picture'; }
+    }
+  });
+  return data => updates.forEach(u => u(data));
+}
+
+// ======================================================================================
+// Readings. Kraken Control passes them about once a second; any page may use them too:
+// window.krakenControl.data, and the "krakencontrol-data" event on window.
+// ======================================================================================
+const host = window.chrome && window.chrome.webview ? window.chrome.webview : null;
+const params = new URLSearchParams(location.search);
+let data = window.krakenControl && window.krakenControl.data || null;
+const listeners = [];
+window.addEventListener('krakencontrol-data', e => { data = e.detail; listeners.forEach(f => f(data)); });
+
+/** Made-up readings, for when the page is opened outside Kraken Control. */
+function demoData() {
+  const t = Date.now() / 1000, w = (a, b, p) => a + (b - a) * (0.5 + 0.5 * Math.sin(t / p));
+  return { cpu: { temp: w(44, 71, 7), load: w(8, 64, 5), clock: w(3600, 5200, 4), power: w(35, 110, 6) },
+    gpu: { temp: w(41, 66, 9), load: w(3, 92, 6), clock: w(900, 2800, 5), power: w(25, 280, 7), fan: w(0, 1600, 11) },
+    liquid: w(29.5, 33.5, 13), pump: w(1900, 2400, 10), fan: w(700, 1300, 12), ram: { load: w(38, 52, 15), used: w(12, 17, 15), total: 32 } };
+}
+function startDemoIfAlone(feed) {
+  if (host && !params.has('demo')) return;
+  const go = () => { data = demoData(); feed(data); };
+  setTimeout(go, params.has('demo') ? 0 : 1500);
+  setInterval(go, 1000);
+}
+
+function send(cmd, payload) { if (host) host.postMessage(cmd + '\n' + (payload || '')); }
+const fromHost = {};
+if (host) host.addEventListener('message', e => {
+  const s = String(e.data), i = s.indexOf('\n');
+  const f = fromHost[i < 0 ? s : s.slice(0, i)];
+  if (f) f(i < 0 ? '' : s.slice(i + 1));
+});
+
+async function loadSaved() {
+  try {
+    const r = await fetch('layout.json', { cache: 'no-store' });
+    if (r.ok) return normalize(await r.json());
+  } catch (e) { /* none saved yet, or opened as a file */ }
+  try { const s = localStorage.getItem('layout'); if (s) return normalize(JSON.parse(s)); } catch (e) { }
+  return null;
+}
+
+function canvasNow() {
+  const k = window.krakenControl || {}, n = window.nzxt && window.nzxt.v1 || {};
+  const W = +params.get('w') || k.width || n.width || window.innerWidth || 640;
+  const H = +params.get('h') || k.height || n.height || window.innerHeight || 640;
+  const shape = params.get('shape') || k.shape || (n.shape === 'circle' ? 'round' : null) || (W === H ? 'round' : 'rect');
+  return { W, H, shape };
+}
+
+// ======================================================================================
+// The cooler's screen.
+// ======================================================================================
+async function runScreen() {
+  document.body.className = 'render';
+  const box = document.getElementById('screen');
+  box.hidden = false;
+  const stage = make('div', '', box); stage.id = 'stage';
+  let L = null, update = () => {};
+  const redraw = () => {
+    const W = window.innerWidth || canvasNow().W, H = window.innerHeight || canvasNow().H;
+    update = draw(stage, L, W, H, '');
+    update(data);
+  };
+  const reload = async () => {
+    const id = params.get('layout');
+    const c = canvasNow();
+    L = (id ? null : await loadSaved()) || starter(id || 'cpu-gpu', c.W, c.H);
+    redraw();
+  };
+  window.kcReload = reload;
+  window.addEventListener('resize', () => { if (L) redraw(); });
+  listeners.push(d => update(d));
+  setInterval(() => update(data), 1000);
+  startDemoIfAlone(d => update(d));
+  await reload();
+}
+
+// ======================================================================================
+// The editor.
+// ======================================================================================
+const $ = id => document.getElementById(id);
+const ed = { L: null, W: 640, H: 640, shape: 'round', sel: -1, update: () => {}, saved: '', k: 1 };
+
+function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('show'), 2200); }
+
+function changed() {
+  const now = JSON.stringify(ed.L);
+  const dirty = now !== ed.saved;
+  $('state').textContent = dirty ? 'Unsaved Changes' : 'Saved';
+  $('state').classList.toggle('unsaved', dirty);
+}
+
+function render() {
+  ed.update = draw($('stage'), ed.L, ed.W, ed.H, '');
+  ed.update(data);
+  $('stage').querySelectorAll('.el').forEach(el => el.classList.add('pick'));
+  const h = $('holder');
+  h.className = ed.shape === 'round' ? 'round' : 'rect';
+  h.style.width = ed.W + 'px'; h.style.height = ed.H + 'px';
+  $('mask').style.width = ed.W + 'px'; $('mask').style.height = ed.H + 'px';
+  fit();
+  list();
+  outline();
+  changed();
+}
+
+function fit() {
+  const v = $('view'), pad = 48;
+  const k = Math.min((v.clientWidth - pad * 2) / ed.W, (v.clientHeight - pad * 2) / ed.H, 2);
+  ed.k = k > 0 ? k : 1;
+  const h = $('holder');
+  h.style.transform = `scale(${ed.k})`;
+  h.style.left = (v.clientWidth - ed.W * ed.k) / 2 + 'px';
+  h.style.top = (v.clientHeight - ed.H * ed.k) / 2 + 'px';
+  $('size').textContent = `${ed.W} × ${ed.H} ${ed.shape === 'round' ? 'round' : 'rectangle'} · ${Math.round(ed.k * 100)}%`;
+  outline();
+}
+
+function outline() {
+  const s = $('sel'), el = $('stage').querySelector(`.el[data-i="${ed.sel}"]`);
+  if (!el) { s.style.display = 'none'; return; }
+  const e = ed.L.elements[ed.sel];
+  // The element's own box, before it is turned, in stage pixels.
+  const w = el.offsetWidth, h = el.offsetHeight;
+  s.style.display = 'block';
+  s.style.width = w + 8 + 'px'; s.style.height = h + 8 + 'px';
+  s.style.left = '0'; s.style.top = '0';
+  s.style.transform = `translate(${e.x * ed.W}px, ${e.y * ed.H}px) translate(-50%, -50%) rotate(${e.rot}deg)`;
+  const z = 1 / ed.k;
+  s.style.borderWidth = 2 * z + 'px';
+  s.querySelectorAll('div').forEach(g => { g.style.transform = `scale(${z})`; g.style.transformOrigin = g.classList.contains('grip') ? '100% 100%' : '50% 100%'; });
+}
+
+function select(i) { ed.sel = i; list(); props(); outline(); }
+
+function label(e) {
+  if (e.type === 'sensor' || e.type === 'gauge') return `${NAMES[e.type]}: ${SENSOR[e.sensor].name}`;
+  if (e.type === 'text') return `Text: ${e.text.split('\n')[0] || '(empty)'}`;
+  if (e.type === 'clock') return `Clock: ${e.format}`;
+  return `Picture${e.src ? ': ' + e.src.slice(6) : ''}`;
+}
+
+function list() {
+  const ul = $('list');
+  ul.textContent = '';
+  ed.L.elements.forEach((e, i) => {
+    const li = make('li', i === ed.sel ? 'on' : '', ul);
+    make('span', '', li).textContent = label(e);
+    const btn = (t, title, f) => { const b = make('button', '', li); b.textContent = t; b.title = title; b.onclick = ev => { ev.stopPropagation(); f(); }; };
+    btn('▲', 'Move to the back', () => move(i, -1));
+    btn('▼', 'Move to the front', () => move(i, 1));
+    btn('✕', 'Remove', () => remove(i));
+    li.onclick = () => select(i);
+  });
+  if (!ed.L.elements.length) make('li', '', ul).innerHTML = '<span class="note">Nothing yet. Add a reading, gauge, text, clock or picture.</span>';
+}
+
+function move(i, by) {
+  const j = i + by, a = ed.L.elements;
+  if (j < 0 || j >= a.length) return;
+  [a[i], a[j]] = [a[j], a[i]];
+  ed.sel = j;
+  render(); props();
+}
+function remove(i) { ed.L.elements.splice(i, 1); ed.sel = -1; render(); props(); }
+
+function field(parent, f, value, set) {
+  const row = make('div', 'row', parent);
+  const l = make('label', '', row); l.textContent = f.name;
+  let input;
+  const opts = (list) => { input = make('select', '', row); for (const [v, t] of list) { const o = make('option', '', input); o.value = v; o.textContent = t; } input.value = value; input.onchange = () => set(input.value); };
+  switch (f.t) {
+    case 'num': case 'int': {
+      const pair = make('div', 'pair', row);
+      const r = make('input', '', pair); r.type = 'range';
+      const n = make('input', '', pair); n.type = 'number'; n.style.maxWidth = '72px';
+      const lo = f.k === 'min' || f.k === 'max' ? -50 : f.min, hi = f.k === 'min' || f.k === 'max' ? 6000 : f.max;
+      for (const e of [r, n]) { e.min = lo; e.max = hi; e.step = f.t === 'int' ? 1 : f.step; e.value = value; }
+      n.min = f.min; n.max = f.max;
+      r.oninput = () => { n.value = r.value; set(coerce(f, r.value)); };
+      n.onchange = () => { r.value = n.value; set(coerce(f, n.value)); };
+      return;
+    }
+    case 'bool': input = make('input', '', row); input.type = 'checkbox'; input.checked = value; input.style.justifySelf = 'start'; input.onchange = () => set(input.checked); return;
+    case 'color': input = make('input', '', row); input.type = 'color'; input.value = value; input.oninput = () => set(input.value); return;
+    case 'text': if (f.area) { input = make('textarea', '', row); input.rows = 2; input.style.cssText = 'background:var(--raised);border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;resize:vertical'; } else { input = make('input', '', row); input.type = 'text'; }
+      input.maxLength = f.max; input.value = value; input.oninput = () => set(input.value); return;
+    case 'font': return opts(FONTS.map(x => [x, x]));
+    case 'sensor': return opts(SENSORS.map(s => [s[0], s[1]]));
+    case 'pick': return opts(f.opts);
+    case 'media': {
+      const pair = make('div', 'pair', row);
+      const b = make('button', '', pair); b.textContent = value ? 'Change…' : 'Choose…';
+      b.onclick = () => pickMedia(path => set(path, true));
+      if (value) { const n = make('div', 'note', parent); n.textContent = value.slice(6); }
+      return;
+    }
+  }
+}
+
+function props() {
+  const box = $('props');
+  box.textContent = '';
+  const e = ed.L.elements[ed.sel];
+  if (!e) {
+    make('h3', '', box).textContent = 'Selected';
+    make('p', 'note', box).textContent = 'Click something on the screen, or in the list, to change it.';
+    make('h3', '', box).textContent = 'Clock Formats';
+    make('p', 'note', box).textContent = 'HH:mm is 14:05, h:mm a is 2:05 PM, ss adds seconds. dddd d MMMM is Monday 16 December, ddd and MMM are short names, yyyy the year. Text in single quotes stays as it is.';
+    make('h3', '', box).textContent = 'Your Own Pages';
+    make('p', 'note', box).textContent = 'Pages shown with Web Integration get the same readings offline: window.krakenControl.data, and a "krakencontrol-data" event on window about once a second.';
+    return;
+  }
+  make('h3', '', box).textContent = NAMES[e.type];
+  const set = (k, redrawProps) => (v, again) => { e[k] = v; render(); if (redrawProps || again) props(); };
+  for (const f of FIELDS[e.type]) field(box, f, e[f.k], set(f.k, f.k === 'style' || f.k === 'sensor'));
+  if (e.type === 'gauge') {
+    const b = make('button', '', box); b.textContent = 'Use the Reading’s Usual Range';
+    b.onclick = () => { const s = SENSOR[e.sensor]; e.min = s.min; e.max = s.max; render(); props(); };
+  }
+  make('h3', '', box).textContent = 'Place';
+  for (const f of COMMON) field(box, f, e[f.k], set(f.k));
+  const row = make('div', 'pair', box); row.style.cssText = 'display:flex;gap:6px;margin-top:10px';
+  const dup = make('button', '', row); dup.textContent = 'Duplicate'; dup.onclick = duplicate;
+  const del = make('button', 'danger', row); del.textContent = 'Remove'; del.onclick = () => remove(ed.sel);
+  const mid = make('button', '', row); mid.textContent = 'Centre'; mid.onclick = () => { e.x = 0.5; e.y = 0.5; render(); props(); };
+}
+
+function duplicate() {
+  const e = ed.L.elements[ed.sel];
+  if (!e || ed.L.elements.length >= 64) return;
+  ed.L.elements.push({ ...e, x: clamp(e.x + 0.04, 0, 1), y: clamp(e.y + 0.04, 0, 1) });
+  ed.sel = ed.L.elements.length - 1;
+  render(); props();
+}
+
+function add(type) {
+  if (ed.L.elements.length >= 64) { toast('A layout can have up to 64 elements.'); return; }
+  const o = { x: 0.5, y: 0.5 };
+  if (type === 'sensor') o.label = 'CPU';
+  if (type === 'image') { pickMedia(src => { ed.L.elements.push(element('image', { ...o, src })); ed.sel = ed.L.elements.length - 1; render(); props(); }); return; }
+  ed.L.elements.push(element(type, o));
+  ed.sel = ed.L.elements.length - 1;
+  render(); props();
+}
+
+// ---- pictures and files go through Kraken Control, which copies them next to the layout ----
+let picking = null;
+function pickMedia(then) {
+  if (!host) { toast('Open the designer from Kraken Control to add pictures.'); return; }
+  picking = then;
+  send('pick-media');
+}
+fromHost['picked'] = path => { if (picking && isMedia(path)) picking(path); picking = null; };
+fromHost['imported'] = text => {
+  try { const L = normalize(JSON.parse(text)); ed.L = L; ed.sel = -1; render(); props(); toast(`Imported "${L.name}". Save to keep it.`); }
+  catch (e) { toast('That file is not a layout.'); }
+};
+fromHost['saved'] = () => { toast('Saved.'); };
+fromHost['shown'] = () => { toast('On the screen.'); };
+fromHost['exported'] = name => toast(`Exported to ${name}.`);
+fromHost['error'] = text => toast(text);
+fromHost['canvas'] = text => {
+  const [w, h, shape] = text.split(' ');
+  presetConnected = { W: +w || 640, H: +h || 640, shape: shape === 'rect' ? 'rect' : 'round' };
+  fillPresets();
+  if ($('preset').value === 'connected') usePreset();
+};
+
+function save(then) {
+  const text = JSON.stringify(ed.L, null, 1);
+  ed.saved = JSON.stringify(ed.L);
+  changed();
+  if (host) send(then || 'save', text);
+  else { try { localStorage.setItem('layout', text); toast('Saved in this browser.'); } catch (e) { } }
+}
+
+function exportLayout() {
+  const text = JSON.stringify(ed.L, null, 2);
+  if (host) { send('export', text); return; }
+  const a = make('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = (ed.L.name || 'layout') + '.json'; a.click();
+}
+function importLayout() {
+  if (host) { send('import'); return; }
+  const i = make('input'); i.type = 'file'; i.accept = '.json,application/json';
+  i.onchange = () => i.files[0] && i.files[0].text().then(fromHost['imported']);
+  i.click();
+}
+
+// ---- screens to design for ----
+let presetConnected = null;
+const PRESETS = [
+  ['kraken', 'NZXT Kraken Elite (640 round)', 640, 640, 'round'],
+  ['kraken-small', 'NZXT Kraken 2023 (240 round)', 240, 240, 'round'],
+  ['lt360', 'DeepCool LT360 Vision (854 × 480)', 854, 480, 'rect'],
+  ['lt360-tall', 'DeepCool LT360 Vision upright (480 × 854)', 480, 854, 'rect'],
+  ['custom', 'Custom Size', 0, 0, ''],
+];
+function fillPresets() {
+  const p = $('preset'), was = p.value;
+  p.textContent = '';
+  if (presetConnected) { const o = make('option', '', p); o.value = 'connected'; o.textContent = `Connected: ${presetConnected.W} × ${presetConnected.H}${presetConnected.shape === "round" ? " round" : ""}`; }
+  for (const [v, t] of PRESETS) { const o = make('option', '', p); o.value = v; o.textContent = t; }
+  p.value = was && [...p.options].some(o => o.value === was) ? was : p.options[0].value;
+}
+function usePreset() {
+  const v = $('preset').value;
+  $('customRow').hidden = v !== 'custom';
+  if (v === 'connected') ({ W: ed.W, H: ed.H, shape: ed.shape } = presetConnected);
+  else if (v === 'custom') { ed.W = clamp(+$('cw').value || 640, 64, 2048); ed.H = clamp(+$('ch').value || 640, 64, 2048); ed.shape = $('cshape').value; }
+  else { const p = PRESETS.find(x => x[0] === v); [ed.W, ed.H, ed.shape] = [p[2], p[3], p[4]]; }
+  $('cw').value = ed.W; $('ch').value = ed.H; $('cshape').value = ed.shape;
+  render();
+}
+
+function background() {
+  const b = ed.L.background;
+  $('bgcolor').value = b.color; $('bgfit').value = b.fit; $('bgdim').value = b.dim;
+  $('bgname').textContent = b.media ? 'Picture: ' + b.media.slice(6) : 'No picture: the colour fills the screen.';
+}
+
+// ---- dragging, resizing and turning on the screen ----
+function stagePoint(ev) {
+  const r = $('holder').getBoundingClientRect();
+  return { x: (ev.clientX - r.left) / ed.k, y: (ev.clientY - r.top) / ed.k };
+}
+function drag(ev, how) {
+  const e = ed.L.elements[ed.sel];
+  if (!e) return;
+  ev.preventDefault();
+  const start = stagePoint(ev), from = { ...e };
+  const c = { x: e.x * ed.W, y: e.y * ed.H };
+  const d0 = Math.hypot(start.x - c.x, start.y - c.y) || 1;
+  const a0 = Math.atan2(start.y - c.y, start.x - c.x);
+  const target = ev.target;
+  target.setPointerCapture(ev.pointerId);
+  const moveTo = mv => {
+    const p = stagePoint(mv);
+    if (how === 'move') {
+      let x = from.x + (p.x - start.x) / ed.W, y = from.y + (p.y - start.y) / ed.H;
+      // Snaps to the middle.
+      if (Math.abs(x - 0.5) * ed.W < 6) x = 0.5;
+      if (Math.abs(y - 0.5) * ed.H < 6) y = 0.5;
+      e.x = clamp(x, -0.5, 1.5); e.y = clamp(y, -0.5, 1.5);
+    } else if (how === 'size') {
+      e.size = clamp(from.size * Math.hypot(p.x - c.x, p.y - c.y) / d0, 0.02, 2);
+    } else {
+      let r = from.rot + (Math.atan2(p.y - c.y, p.x - c.x) - a0) * 180 / Math.PI;
+      r = ((r + 540) % 360) - 180;
+      if (Math.abs(r % 45) < 4 || Math.abs(r % 45) > 41) r = Math.round(r / 45) * 45;
+      e.rot = Math.round(r);
+    }
+    render();
+  };
+  const up = () => { target.removeEventListener('pointermove', moveTo); target.removeEventListener('pointerup', up); props(); };
+  target.addEventListener('pointermove', moveTo);
+  target.addEventListener('pointerup', up);
+}
+
+async function runEditor() {
+  $('editor').hidden = false;
+  const c = canvasNow();
+  if (params.has('w')) presetConnected = { W: c.W, H: c.H, shape: c.shape };
+  fillPresets();
+  for (const [v, t] of STARTERS) { const o = make('option', '', $('starter')); o.value = v; o.textContent = t; }
+  $('starter').insertBefore(new Option('Choose a Starter…', ''), $('starter').firstChild);
+  $('starter').value = '';
+  const pv = params.get('preset');
+  if (pv && [...$('preset').options].some(o => o.value === pv)) $('preset').value = pv;
+  const p = PRESETS.find(x => x[0] === $('preset').value);
+  if ($('preset').value === 'connected') ({ W: ed.W, H: ed.H, shape: ed.shape } = presetConnected);
+  else if (p) [ed.W, ed.H, ed.shape] = [p[2], p[3], p[4]];
+
+  const id = params.get('layout');
+  const saved = id ? null : await loadSaved();
+  ed.L = saved || starter(id || 'cpu-gpu', ed.W, ed.H);
+  ed.saved = saved ? JSON.stringify(ed.L) : '';
+  if (params.has('select')) ed.sel = +params.get('select');
+  $('name').value = ed.L.name;
+  background();
+  render(); props();
+
+  $('name').oninput = () => { ed.L.name = $('name').value.slice(0, 60) || 'My Layout'; changed(); };
+  $('starter').onchange = () => {
+    const v = $('starter').value; if (!v) return;
+    ed.L = starter(v, ed.W, ed.H); ed.sel = -1; $('name').value = ed.L.name; background(); render(); props();
+    $('starter').value = '';
+  };
+  $('preset').onchange = usePreset;
+  for (const id of ['cw', 'ch', 'cshape']) $(id).onchange = usePreset;
+  $('bgcolor').oninput = () => { ed.L.background.color = $('bgcolor').value; render(); };
+  $('bgfit').onchange = () => { ed.L.background.fit = $('bgfit').value; render(); };
+  $('bgdim').oninput = () => { ed.L.background.dim = +$('bgdim').value; render(); };
+  $('bgpick').onclick = () => pickMedia(path => { ed.L.background.media = path; background(); render(); });
+  $('bgclear').onclick = () => { ed.L.background.media = ''; background(); render(); };
+  document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => add(b.dataset.add));
+  $('save').onclick = () => save();
+  $('show').onclick = () => save('show');
+  $('export').onclick = exportLayout;
+  $('import').onclick = importLayout;
+
+  $('stage').addEventListener('pointerdown', ev => {
+    const el = ev.target.closest('.el');
+    if (!el) { select(-1); return; }
+    select(+el.dataset.i);
+    drag(ev, 'move');
+  });
+  $('view').addEventListener('pointerdown', ev => { if (ev.target === $('view')) select(-1); });
+  document.querySelector('#sel .grip').addEventListener('pointerdown', ev => drag(ev, 'size'));
+  document.querySelector('#sel .turn').addEventListener('pointerdown', ev => drag(ev, 'turn'));
+  $('view').addEventListener('wheel', ev => {
+    const e = ed.L.elements[ed.sel]; if (!e) return;
+    ev.preventDefault();
+    e.size = clamp(e.size * (ev.deltaY < 0 ? 1.05 : 1 / 1.05), 0.02, 2);
+    render(); props();
+  }, { passive: false });
+  window.addEventListener('resize', fit);
+  document.addEventListener('keydown', ev => {
+    if (ev.ctrlKey && ev.key.toLowerCase() === 's') { ev.preventDefault(); save(); return; }
+    const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement && document.activeElement.tagName);
+    if (typing) return;
+    const e = ed.L.elements[ed.sel]; if (!e) return;
+    const step = ev.shiftKey ? 10 : 1;
+    const by = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
+    if (by) { ev.preventDefault(); e.x = clamp(e.x + by[0] / ed.W, -0.5, 1.5); e.y = clamp(e.y + by[1] / ed.H, -0.5, 1.5); render(); props(); }
+    else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); remove(ed.sel); }
+    else if (ev.ctrlKey && ev.key.toLowerCase() === 'd') { ev.preventDefault(); duplicate(); }
+    else if (ev.key === 'Escape') select(-1);
+  });
+  listeners.push(d => ed.update(d));
+  setInterval(() => ed.update(data), 1000);
+  startDemoIfAlone(d => ed.update(d));
+  window.addEventListener('beforeunload', () => { });
+}
+
+// ---- a check of the layout format, for the tests: ?selftest=1 ----
+function selftest() {
+  const out = [];
+  let fails = 0;
+  const check = (name, ok) => { out.push((ok ? 'ok   ' : 'FAIL ') + name); if (!ok) fails++; };
+  for (const [W, H] of [[640, 640], [854, 480], [480, 854], [240, 240]]) {
+    for (const [id] of STARTERS) {
+      const L = starter(id, W, H);
+      const once = JSON.stringify(L);
+      const twice = JSON.stringify(normalize(JSON.parse(once)));
+      check(`${id} ${W}x${H} round trip`, once === twice);
+      check(`${id} ${W}x${H} fits`, L.elements.every(e => e.x >= 0 && e.x <= 1 && e.y >= 0 && e.y <= 1));
+    }
+  }
+  const bad = normalize({ name: 5, background: { color: 'red', media: 'https://example.com/x.gif', fit: 'zoom' }, elements: [{ type: 'script' }, { type: 'text', text: 7, x: 99, size: -1, color: '#12345' }, null] });
+  check('bad input is cleaned', bad.name === 'My Layout' && bad.background.color === '#000000' && bad.background.media === '' && bad.background.fit === 'cover' && bad.elements.length === 1 && bad.elements[0].x === 1.5 && bad.elements[0].size === 0.02 && bad.elements[0].text === 'Text' && bad.elements[0].color === '#ffffff');
+  check('only local pictures', !isMedia('../secret.png') && !isMedia('C:/x.png') && !isMedia('media/../x.png') && isMedia('media/cat.gif'));
+  check('nothing at all', normalize(null).elements.length === 0 && normalize('x').format === FORMAT);
+  check('clock format', clockText("HH:mm:ss 'at' yyyy", new Date(2026, 11, 16, 9, 5, 7)) === '09:05:07 at 2026' && clockText('h:mm a', new Date(2026, 0, 1, 15, 4)) === '3:04 PM');
+  const many = normalize({ elements: Array.from({ length: 100 }, () => ({ type: 'text' })) });
+  check('at most 64 elements', many.elements.length === 64);
+  const st = make('div', '', document.body); st.id = 'stage';
+  const up = draw(st, starter('clock', 640, 640), 640, 640, '');
+  up(demoData());
+  check('draws', st.querySelectorAll('.el').length === 5 && st.textContent.includes('°'));
+  st.remove();
+  const pre = make('pre', '', document.body); pre.id = 'result';
+  pre.textContent = `SELFTEST ${fails ? 'FAILED' : 'PASSED'} ${out.length - fails}/${out.length}\n` + out.join('\n');
+}
+
+if (params.has('selftest')) selftest();
+else if (params.get('kraken') === '1') runScreen();
+else runEditor();
+</script>
+</body>
+</html>

@@ -8,6 +8,7 @@ pub mod deepcool;
 pub mod device;
 pub mod diag;
 pub mod install;
+pub mod layout;
 pub mod light;
 pub mod media;
 pub mod paint;
