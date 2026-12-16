@@ -17,6 +17,7 @@ pub mod sim;
 pub mod ui;
 pub mod usb;
 pub mod util;
+pub mod video;
 pub mod win;
 pub mod worker;
 

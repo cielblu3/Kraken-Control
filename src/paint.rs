@@ -84,6 +84,11 @@ impl Canvas {
         self.set_clip(None);
     }
 
+    /// A copy of the pixels, as 0x00RRGGBB.
+    pub fn pixels(&self) -> Vec<u32> {
+        unsafe { GdiFlush(); std::slice::from_raw_parts(self.px, (self.w * self.h) as usize).iter().map(|p| p & 0xFFFFFF).collect() }
+    }
+
     pub fn to_px(&self, r: Rc) -> RECT {
         let s = self.scale;
         RECT { l: (r.x * s).floor() as i32, t: (r.y * s).floor() as i32, r: (r.right() * s).ceil() as i32, b: (r.bottom() * s).ceil() as i32 }
@@ -240,6 +245,30 @@ impl Canvas {
     /// Puts pixels (0x00RRGGBB, `size` display pixels square) at a place.
     pub fn picture(&mut self, x: f32, y: f32, size: i32, px: &[u32]) {
         unsafe { SetDIBitsToDevice(self.dc, (x * self.scale).round() as i32, (y * self.scale).round() as i32, size as u32, size as u32, 0, 0, 0, size as u32, px.as_ptr() as *const _, &header(size, size), 0) };
+    }
+
+    /// Puts pixels (0x00RRGGBB, w x h display pixels) at a place.
+    pub fn picture_wh(&mut self, x: f32, y: f32, w: i32, h: i32, px: &[u32]) {
+        unsafe { SetDIBitsToDevice(self.dc, (x * self.scale).round() as i32, (y * self.scale).round() as i32, w as u32, h as u32, 0, 0, 0, h as u32, px.as_ptr() as *const _, &header(w, h), 0) };
+    }
+
+    /// Puts a picture from `small_colors`, w x h display pixels, at a place, with round corners.
+    pub fn rect_picture(&mut self, x: f32, y: f32, w: usize, h: usize, px: &[u16]) {
+        unsafe { GdiFlush() };
+        let (x0, y0) = ((x * self.scale).round() as i32, (y * self.scale).round() as i32);
+        let color = |v: u16| { let v = v as u32; (v & 0xF800) << 8 | (v & 0xE000) << 3 | (v & 0x7E0) << 5 | (v & 0x600) >> 1 | (v & 0x1F) << 3 | (v & 0x1C) >> 2 };
+        let r = 8.0 * self.scale;
+        let (wi, hi) = (w as i32, h as i32);
+        for row in (self.clip.t - y0).max(0)..(self.clip.b - y0).min(hi) {
+            let fy = row as f32 + 0.5;
+            let ry = (r - fy).max(fy - (h as f32 - r));
+            let inset = if ry > 0.0 { (r - (r * r - ry * ry).max(0.0).sqrt()).ceil() as i32 } else { 0 };
+            let (l, rr) = ((self.clip.l - x0).max(inset), (self.clip.r - x0).min(wi - inset));
+            if l >= rr { continue; }
+            let from = &px[row as usize * w..][..w];
+            let to = unsafe { std::slice::from_raw_parts_mut(self.px.add(((y0 + row) * self.w + x0 + l) as usize), (rr - l) as usize) };
+            for (t, &f) in to.iter_mut().zip(&from[l as usize..rr as usize]) { *t = color(f); }
+        }
     }
 
     /// Puts a picture from `small_colors` at a place, cut to a circle on a plain background.

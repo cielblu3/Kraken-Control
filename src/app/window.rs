@@ -14,6 +14,7 @@ use kraken::worker::Link;
 const CHOOSE: u32 = 1;
 const AREA: u32 = 2;
 const MENU: u32 = 3;
+const SAVED: u32 = 5;
 const RATE: u32 = 90;
 const WEB: u32 = 4;
 const FILL: u32 = 10;
@@ -276,7 +277,8 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let ih = if info.is_empty() { 18.0 } else { w.ui.c.measure(&info, Font::Normal, Some(iw)).1.max(18.0) };
     let show = a.showing();
     let applied = matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static);
-    let buttons = match show { Show::Picture if applied => 2.0, Show::Picture | Show::Web => 1.0, Show::Temperature => 0.0 };
+    let saved = !a.settings.saved.is_empty();
+    let buttons = match show { Show::Picture => 1.0 + applied as u8 as f32 + saved as u8 as f32, Show::Web => 1.0, Show::Temperature => 0.0 };
     let rows = if (show == Show::Picture && applied) || show == Show::Web { 3.0 } else { 2.0 };
     let card = rc(at.x, at.y, at.w, 18.0 + 270.0 + 12.0 + 18.0 + 3.0 + ih + 12.0 + 38.0 + buttons * 43.0 + 8.0 + rows * 38.0 + 14.0);
     let disc = rc(at.x + 30.0, at.y + 18.0, 270.0, 270.0);
@@ -322,8 +324,20 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     y += 35.0 + 8.0;
     match show {
         Show::Picture => {
-            if u.button(CHOOSE, rc(x, y, iw, 35.0), "Choose GIF or Image", Some(PRIMARY)) && !a.picking { *act = Act::ChooseFile; }
-            if applied && u.button(AREA, rc(x, y + 43.0, iw, 35.0), "Choose Visible Area", Some(RAISED)) && !a.picking { *act = Act::ChooseArea; }
+            if u.button(CHOOSE, rc(x, y, iw, 35.0), "Choose GIF, Image or Video", Some(PRIMARY)) && !a.picking { *act = Act::ChooseFile; }
+            let mut by = y + 43.0;
+            if applied {
+                if u.button(AREA, rc(x, by, iw, 35.0), "Position and Size", Some(RAISED)) && !a.picking { *act = Act::ChooseArea; }
+                by += 43.0;
+            }
+            if saved {
+                label(u, by + 2.0, "Saved");
+                let r = rc(x + 84.0, by, iw - 84.0, 35.0);
+                if u.button(SAVED, r, "", Some(RAISED)) && !a.picking { *act = Act::SavedMenu(u.c.to_px(r)); }
+                let n = a.settings.saved.len();
+                u.label(rc(r.x + 14.0, r.y, r.w - 40.0, r.h), &format!("{n} {}", if n == 1 { "Picture" } else { "Pictures" }), Font::Normal, TEXT, Align::Left);
+                u.label(rc(r.right() - 30.0, r.y, 20.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
+            }
         }
         Show::Web => { if u.button(WEB, rc(x, y, iw, 35.0), "Set Up Web Page", Some(PRIMARY)) { *act = Act::WebPage; } }
         Show::Temperature => {}
@@ -409,6 +423,36 @@ pub fn show_menu(owner: H, at: RECT, now: Show) -> Option<Show> {
         [Show::Picture, Show::Web, Show::Temperature].get((choice as usize).wrapping_sub(1)).copied()
     }
 }
+/// What was picked in the menu of saved pictures.
+pub enum SavedChoice { Show(usize), Forget(usize) }
+
+/// Opens the menu of saved pictures under its button and returns the choice.
+pub fn saved_menu(owner: H, at: RECT, saved: &[kraken::settings::Saved], now: &str) -> Option<SavedChoice> {
+    const CHECKED: u32 = 8;
+    const GREYED: u32 = 1;
+    const SEPARATOR: u32 = 0x800;
+    const POPUP: u32 = 0x10;
+    unsafe {
+        let m = CreatePopupMenu();
+        let forget = CreatePopupMenu();
+        for (i, s) in saved.iter().enumerate() {
+            let name = s.path.rsplit(['\\', '/']).next().unwrap_or(&s.path).replace('&', "&&");
+            let gone = !std::path::Path::new(&s.path).is_file();
+            let flags = if s.path.eq_ignore_ascii_case(now) { CHECKED } else { 0 } | if gone { GREYED } else { 0 };
+            AppendMenuW(m, flags, i + 1, wide(&if gone { format!("{name} (missing)") } else { name.clone() }).as_ptr());
+            AppendMenuW(forget, 0, 100 + i, wide(&name).as_ptr());
+        }
+        AppendMenuW(m, SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(m, POPUP, forget as usize, wide("Remove From Saved").as_ptr());
+        let mut p = POINT { x: at.l, y: at.b };
+        ClientToScreen(owner, &mut p);
+        const RETURN_CHOICE: u32 = 0x100;
+        let choice = TrackPopupMenu(m, RETURN_CHOICE, p.x, p.y, 0, owner, std::ptr::null()) as usize;
+        DestroyMenu(m); // and the submenu with it
+        match choice { 0 => None, 1..100 => Some(SavedChoice::Show(choice - 1)), _ => Some(SavedChoice::Forget(choice - 100)) }
+    }
+}
+
 fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channel, s: &mut Speed, now: &str, temp: Option<f64>) -> (f32, bool) {
     const MODES: [SpeedMode; 5] = [SpeedMode::Quiet, SpeedMode::Balanced, SpeedMode::Performance, SpeedMode::Custom, SpeedMode::Fixed];
     let base = if ch == Channel::Pump { PUMP } else { FAN };

@@ -58,13 +58,15 @@ pub struct Ui {
     /// The part to draw.
     dirty: Rc,
     pub used: bool,
+    /// Controls drawn now cannot be used: they are greyed out.
+    pub disabled: bool,
 }
 
 impl Ui {
     pub fn new(scale: f32) -> Ui {
         Ui {
             c: Canvas::new(scale), ev: Ev::Draw, mouse: (-1.0, -1.0), hot: 0, next_hot: 0, active: 0, focus: 0, keys: false, cursor: Cursor::Arrow,
-            stops: vec![], view: Rc::default(), dirty: Rc::default(), used: false,
+            stops: vec![], view: Rc::default(), dirty: Rc::default(), used: false, disabled: false,
         }
     }
 
@@ -76,6 +78,7 @@ impl Ui {
         self.cursor = Cursor::Arrow;
         self.stops.clear();
         self.used = false;
+        self.disabled = false;
         self.dirty = dirty;
         let (w, h) = self.size();
         self.set_view(rc(0.0, 0.0, w, h));
@@ -118,13 +121,13 @@ impl Ui {
 
     /// Mouse and focus handling all controls share. True when the mouse is on it.
     pub fn touch(&mut self, id: u32, r: Rc, cursor: Cursor) -> bool {
-        self.stops.push((id, r));
+        if !self.disabled { self.stops.push((id, r)); }
         self.grab(id, r, cursor)
     }
 
     /// The same for something only the mouse can use.
     pub fn grab(&mut self, id: u32, r: Rc, cursor: Cursor) -> bool {
-        let over = self.over(r) && (self.active == 0 || self.active == id);
+        let over = !self.disabled && self.over(r) && (self.active == 0 || self.active == id);
         if over { self.next_hot = id; self.cursor = cursor; }
         if over && matches!(self.ev, Ev::Down | Ev::Double) { self.active = id; self.focus = id; }
         over
@@ -133,7 +136,7 @@ impl Ui {
     /// A control that can be pressed by mouse or keyboard.
     pub fn press(&mut self, id: u32, r: Rc) -> bool {
         let over = self.touch(id, r, Cursor::Hand);
-        let hit = (self.ev == Ev::Up && self.active == id && over) || (self.focus == id && matches!(self.ev, Ev::Key(VK_SPACE | VK_RETURN)));
+        let hit = !self.disabled && ((self.ev == Ev::Up && self.active == id && over) || (self.focus == id && matches!(self.ev, Ev::Key(VK_SPACE | VK_RETURN))));
         self.used |= hit;
         hit
     }
@@ -226,7 +229,7 @@ impl Ui {
             let t = ((self.mouse.0 - r.x - THUMB) / span).clamp(0.0, 1.0);
             *value = lo + (t * (hi - lo) as f32).round() as i32;
         }
-        if self.focus == id {
+        if self.focus == id && !self.disabled {
             let step = match self.key() {
                 Some(VK_LEFT | VK_DOWN) => -1, Some(VK_RIGHT | VK_UP) => 1, Some(VK_PRIOR) => big, Some(VK_NEXT) => -big,
                 Some(VK_HOME) => lo - hi, Some(VK_END) => hi - lo, _ => 0,

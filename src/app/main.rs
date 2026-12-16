@@ -34,6 +34,8 @@ pub enum Msg {
     Converted { job: u32, kind: LcdKind, path: String, area: Option<Area>, note: String },
     Failed(u32, String),
     Picked(Option<String>),
+    /// The picture is read, so the "Position and Size" window can open.
+    AreaReady(MediaFile, Area),
     AreaChosen(Option<Area>),
     /// From the web page window: show this page on the screen.
     WebChosen(String),
@@ -58,6 +60,10 @@ pub enum Act {
     Close,
     ChooseFile,
     ChooseArea,
+    /// Opens the "Position and Size" window for a picture read on another thread.
+    OpenPicker(MediaFile, Area),
+    /// The menu of saved pictures, at this place in the window.
+    SavedMenu(RECT),
     WebPage,
     /// The drop-down for what the screen shows, at this place in the window.
     ShowMenu(RECT),
@@ -271,22 +277,43 @@ pub fn perform(act: Act) {
             });
             Act::None
         }),
-        Act::ChooseArea => {
-            let mut open = None;
+        Act::ChooseArea => with_app(|a| {
+            let s = &a.settings;
+            if !Path::new(&s.media).is_file() { a.set_info("Choose a GIF or image first.", false); return Act::None; }
+            // A video takes a moment to read, so it is read on another thread.
+            let (path, area, fill, tell) = (s.media.clone(), s.area, s.fill, a.tell.clone());
+            a.picking = true;
+            std::thread::spawn(move || match MediaFile::open(Path::new(&path)) {
+                Ok(m) => {
+                    let (w, h) = (m.width as f64, m.height as f64);
+                    let start = area.unwrap_or(if fill { Area::filled_for(w, h, 1.0) } else { Area::whole(w, h) });
+                    tell.send(Msg::AreaReady(m, start));
+                }
+                Err(e) => { tell.send(Msg::AreaChosen(None)); tell.send(Msg::Failed(0, e)); }
+            });
+            Act::None
+        }),
+        Act::OpenPicker(m, start) => {
+            let Some((owner, tell)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, a.tell.clone())))) else {
+                with_app(|a| { a.picking = false; Act::None });
+                return;
+            };
+            picker::open(owner, m, start, None, tell);
+        }
+        Act::SavedMenu(r) => {
+            let Some((owner, saved, now)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, a.settings.saved.clone(), a.settings.media.clone())))) else { return };
+            let Some(choice) = window::saved_menu(owner, r, &saved, &now) else { return };
             with_app(|a| {
-                let s = &a.settings;
-                if !Path::new(&s.media).is_file() { a.set_info("Choose a GIF or image first.", false); return Act::None; }
-                match MediaFile::open(Path::new(&s.media)) {
-                    Ok(m) => {
-                        let start = s.area.unwrap_or(if s.fill { Area::FILLED } else { m.whole() });
-                        open = a.win.as_ref().map(|w| (w.hwnd, m, start, a.tell.clone()));
-                        a.picking = true;
-                    }
-                    Err(e) => a.set_info(&e, true),
+                match choice {
+                    window::SavedChoice::Show(i) => if let Some(s) = a.settings.saved.get(i).cloned() {
+                        if !Path::new(&s.path).is_file() { a.set_info("That file is gone. It was moved or deleted.", true); return Act::None; }
+                        a.settings.fill = s.fill;
+                        a.open_media(&s.path, true, s.area);
+                    },
+                    window::SavedChoice::Forget(i) => if i < a.settings.saved.len() { a.settings.saved.remove(i); a.save_soon(); a.redraw(); },
                 }
                 Act::None
             });
-            if let Some((owner, m, start, tell)) = open { picker::open(owner, m, start, tell); }
         }
         Act::WebPage => {
             let Some((url, tell)) = APP.with(|a| a.borrow().as_ref().map(|a| (a.settings.web.clone(), a.tell.clone()))) else { return };
@@ -484,13 +511,15 @@ impl App {
                 if percent != shown { shown = percent; tell.send(Msg::Progress(convert, p)); }
                 current()
             });
+            let cut = m.cut_short();
             drop(m);
             let saved = r.and_then(|r| {
                 if !current() { return Err(String::new()); }
                 let _file = MEDIA_FILE.lock().unwrap_or_else(|e| e.into_inner());
                 let _ = std::fs::create_dir_all(folder());
                 std::fs::write(media_cache(), &r.data).map_err(|e| format!("The converted image could not be saved: {e}"))?;
-                let note = if r.used < r.total { format!(" Uses {} of {} frames to fit the screen's memory.", r.used, r.total) } else { String::new() };
+                let mut note = if r.used < r.total { format!(" Uses {} of {} frames to fit the screen's memory.", r.used, r.total) } else { String::new() };
+                if cut { note.push_str(" Only the start of the video is used."); }
                 Ok(Msg::Converted { job: convert, kind: r.kind, path, area: chosen, note })
             });
             match saved { Ok(m) => tell.send(m), Err(e) => { if current() { log(&e); tell.send(Msg::Failed(convert, e)); } } }
@@ -508,13 +537,16 @@ impl App {
                 Msg::Converted { job, kind, path, area, note } => if current(job) {
                     self.leave_web();
                     self.choice = None;
-                    (self.settings.screen, self.settings.media, self.settings.area) = (kind, path, area);
+                    (self.settings.screen, self.settings.media, self.settings.area) = (kind, path.clone(), area);
+                    let fill = self.settings.fill;
+                    self.settings.remember(kraken::settings::Saved { path, fill, area });
                     self.settings.save();
                     self.worker.show(kind);
                     self.sent_note = note;
                     self.set_progress(if self.link == Link::Connected { "Sending to the screen" } else { "Will be sent when the cooler connects" }, 0.0);
                 },
                 Msg::Picked(p) => { self.picking = false; if let Some(p) = p { self.open_media(&p, true, None); } else { self.choice = None; self.redraw(); } }
+                Msg::AreaReady(m, start) => return Act::OpenPicker(m, start),
                 Msg::AreaChosen(a) => { self.picking = false; if a.is_some() { let p = self.settings.media.clone(); self.open_media(&p, true, a); } }
                 Msg::WebChosen(url) => self.show_web(url),
                 // Not once another choice is on its way: its preview would be painted over.
@@ -620,8 +652,8 @@ fn pick_file(args: &[String]) {
     use std::io::Write;
     const EXPLORER_EXISTING_KEEP_DIR: u32 = 0x80000 | 0x1000 | 0x800 | 0x8 | 4;
     let mut file = vec![0u16; 32768];
-    let filter = wide("GIFs and images\0*.gif;*.png;*.jpg;*.jpeg;*.bmp\0All files\0*.*\0");
-    let (title, dir) = (wide("Choose a GIF or image"), wide(args.get(2).map_or("", |s| s)));
+    let filter = wide("GIFs, images and videos\0*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.mp4;*.m4v;*.mov;*.mkv;*.wmv;*.avi\0All files\0*.*\0");
+    let (title, dir) = (wide("Choose a GIF, image or video"), wide(args.get(2).map_or("", |s| s)));
     unsafe {
         CoInitializeEx(std::ptr::null_mut(), 2);
         let mut o: OPENFILENAMEW = std::mem::zeroed();

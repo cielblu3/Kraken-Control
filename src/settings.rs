@@ -31,14 +31,22 @@ pub struct Settings {
     pub keep_running: bool,
     pub show_tray: bool,
     pub tray_hint_shown: bool,
+    /// GIFs, images and videos shown before, newest first, to switch between.
+    pub saved: Vec<Saved>,
 }
+
+/// A picture shown before, and how it was shown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saved { pub path: String, pub fill: bool, pub area: Option<Area> }
+
+pub const MAX_SAVED: usize = 12;
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             pump: Speed::default(), fan: Speed::default(), ring_light: Light::default(), fan_light: Light::default(), lights_together: true,
             screen: LcdKind::None, media: String::new(), web: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
-            keep_running: true, show_tray: true, tray_hint_shown: false,
+            keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
         }
     }
 }
@@ -59,6 +67,13 @@ impl Settings {
         if let Err(e) = r { log(&format!("Settings could not be saved: {e}")); }
     }
 
+    /// Puts the picture first in the saved ones, with how it is shown.
+    pub fn remember(&mut self, s: Saved) {
+        self.saved.retain(|o| !o.path.eq_ignore_ascii_case(&s.path));
+        self.saved.insert(0, s);
+        self.saved.truncate(MAX_SAVED);
+    }
+
     /// The fans' own lighting, or the ring's when they go together.
     pub fn fan_lighting(&self) -> &Light { if self.lights_together { &self.ring_light } else { &self.fan_light } }
 
@@ -77,6 +92,14 @@ impl Settings {
         if !self.web.is_empty() { let _ = write!(s, "  <WebPage show=\"{}\">{}</WebPage>\r\n", self.screen == LcdKind::Web, escape(&self.web)); }
         let _ = write!(s, "  <WebFrameRate>{}</WebFrameRate>\r\n", self.web_fps);
         if let Some(a) = self.area { let _ = write!(s, "  <Area>\r\n    <X>{}</X>\r\n    <Y>{}</Y>\r\n    <Size>{}</Size>\r\n  </Area>\r\n", a.x, a.y, a.size); }
+        if !self.saved.is_empty() {
+            s.push_str("  <Saved>\r\n");
+            for p in &self.saved {
+                let area = p.area.map_or(String::new(), |a| format!(" X=\"{}\" Y=\"{}\" Size=\"{}\"", a.x, a.y, a.size));
+                let _ = write!(s, "    <Picture Fill=\"{}\"{area}>{}</Picture>\r\n", p.fill, escape(&p.path));
+            }
+            s.push_str("  </Saved>\r\n");
+        }
         let _ = write!(s, "  <Brightness>{}</Brightness>\r\n  <Orientation>{}</Orientation>\r\n  <KeepInTray>{}</KeepInTray>\r\n  <ShowTray>{}</ShowTray>\r\n  <TrayHintShown>{}</TrayHintShown>\r\n</AppSettings>\r\n",
             self.brightness, self.orientation, self.keep_running, self.show_tray, self.tray_hint_shown);
         s
@@ -104,6 +127,10 @@ impl Settings {
                 "KeepInTray" => s.keep_running = n.text == "true",
                 "ShowTray" => s.show_tray = n.text == "true",
                 "TrayHintShown" => s.tray_hint_shown = n.text == "true",
+                "Saved" => s.saved = n.children.iter().filter(|p| p.name == "Picture" && !p.text.is_empty()).take(MAX_SAVED).map(|p| {
+                    let get = |k: &str| p.attribute(k).and_then(|v| v.parse().ok()).filter(|v: &f64| v.is_finite());
+                    Saved { path: p.text.clone(), fill: p.attribute("Fill") != Some("false"), area: (|| Some(Area { x: get("X")?, y: get("Y")?, size: get("Size")? }))() }
+                }).collect(),
                 _ => {}
             }
         }
