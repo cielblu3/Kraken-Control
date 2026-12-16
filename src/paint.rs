@@ -84,6 +84,12 @@ impl Canvas {
         self.set_clip(None);
     }
 
+    /// Replaces all pixels with these (0x00RRGGBB, as many as the canvas has).
+    pub fn put_all(&mut self, px: &[u32]) {
+        let n = (self.w * self.h) as usize;
+        unsafe { GdiFlush(); std::slice::from_raw_parts_mut(self.px, n).copy_from_slice(&px[..n]); }
+    }
+
     /// A copy of the pixels, as 0x00RRGGBB.
     pub fn pixels(&self) -> Vec<u32> {
         unsafe { GdiFlush(); std::slice::from_raw_parts(self.px, (self.w * self.h) as usize).iter().map(|p| p & 0xFFFFFF).collect() }

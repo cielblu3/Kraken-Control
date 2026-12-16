@@ -5,6 +5,7 @@ use kraken::curve::{self, Channel, Editor, Speed, SpeedMode, TempSource};
 use kraken::device::LcdKind;
 use kraken::light::{self, Light, Mode, Pace};
 use kraken::paint::{rc, Align, Font, Rc};
+use kraken::settings::NightMode;
 use kraken::ui::*;
 use kraken::util::{autostart, narrow, wide};
 use kraken::win::*;
@@ -31,6 +32,16 @@ const KEEP: u32 = 602;
 const TRAY: u32 = 603;
 const REPORT: u32 = 604;
 const QUIT: u32 = 605;
+const PROFILE: u32 = 606;
+const RULES: u32 = 607;
+const NIGHT: u32 = 610;
+const FROM: u32 = 615;
+const TO: u32 = 616;
+const IDLE: u32 = 620;
+const UPDATES: u32 = 625;
+const OVERLAY: u32 = 630;
+const GET_UPDATE: u32 = 910;
+const SKIP_UPDATE: u32 = 911;
 const FIXED: u32 = 900; // from here on outside the scrolling part
 const BAR: u32 = 900;
 
@@ -65,6 +76,10 @@ pub struct Win {
     report_label: &'static str,
     test_note: &'static str,
     pub autostart: bool,
+    /// Readings are drawn over the preview, as over the screen.
+    pub overlay: bool,
+    /// Where the button of the apps menu is, for the menu that follows it.
+    rules_at: RECT,
     icons: [H; 3],
     tracking: bool,
 }
@@ -90,7 +105,7 @@ impl Win {
         Win {
             hwnd, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, content: 0.0, view: Rc::default(), bar_grab: 0.0,
             editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false,
-            report_label: "Copy Diagnostic Report", test_note: "", autostart: false, icons, tracking: false,
+            report_label: "Copy Diagnostic Report", test_note: "", autostart: false, overlay: false, rules_at: RECT::default(), icons, tracking: false,
         }
     }
 
@@ -109,6 +124,8 @@ impl Win {
     }
 
     pub fn has_no_picture(&self) -> bool { self.preview.frames.is_empty() }
+
+    pub fn rules_button(&self) -> RECT { self.rules_at }
 
     /// Draws only the next picture of a GIF.
     fn next_frame(&mut self) {
@@ -138,7 +155,11 @@ impl Win {
         let f = &p.frames[self.frame];
         // A preview made for the other screen, until the new one is ready.
         if (p.height != 0) != self.wide || p.size != w || f.len() != w * h { return; }
-        if self.wide { self.ui.c.rect_picture(at.0, at.1, w, h, f) } else { self.ui.c.round_picture(at.0, at.1, p.size, f, RING_BACK) }
+        if self.wide { self.ui.c.rect_picture(at.0, at.1, w, h, f) } else {
+            self.ui.c.round_picture(at.0, at.1, p.size, f, RING_BACK);
+            // The overlay goes to the Kraken's round screen only.
+            if self.overlay { crate::overlay::draw(&mut self.ui.c, at.0, at.1, PICTURE); }
+        }
     }
 
     pub fn say_copied(&mut self, ok: bool) {
@@ -211,6 +232,16 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         if u.draws(r) { u.c.round(r, 8.0, 0x3A2A17, 1.0); u.c.text(rc(38.0, top + 10.0, width - 76.0, h), &banner, Font::Normal, WARN, Align::Left, true); }
         top += h + 14.0;
     }
+    if let Some(tag) = a.update.clone() {
+        let r = rc(24.0, top, width - 48.0, 46.0);
+        if u.draws(r) {
+            u.c.round(r, 8.0, 0x12313A, 1.0);
+            u.c.text(rc(38.0, top, width - 300.0, 46.0), &format!("Kraken Control {} is out.", tag.trim_start_matches('v')), Font::Normal, TEXT, Align::Left, false);
+        }
+        if u.button(GET_UPDATE, rc(r.right() - 214.0, top + 6.0, 110.0, 34.0), "Download", Some(PRIMARY)) { act = Act::GetUpdate; }
+        if u.button(SKIP_UPDATE, rc(r.right() - 96.0, top + 6.0, 86.0, 34.0), "Not Now", Some(RAISED)) { act = Act::SkipUpdate; }
+        top += 46.0 + 14.0;
+    }
 
     let y = height;
 
@@ -234,7 +265,9 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     let origin = top - w.scroll;
     w.ui.set_view(view);
     w.live.clear();
+    w.overlay = a.overlay_wanted();
     let left = screen_card(a, &mut w, &mut act, rc(24.0, origin, 330.0, 0.0));
+    let left = profiles_card(a, &mut w, &mut act, rc(24.0, left + 16.0, 330.0, 0.0));
     let left = settings_card(a, &mut w, &mut act, rc(24.0, left + 16.0, 330.0, 0.0)) + 12.0;
 
     let (x, cw) = (370.0, width - 24.0 - 370.0);
@@ -310,7 +343,8 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let area = applied;
     let saved = !a.settings.saved.is_empty();
     let buttons = match show { Show::Picture => 1.0 + area as u8 as f32 + saved as u8 as f32, Show::Web => 1.0, Show::Temperature => 0.0 };
-    let rows = if (show == Show::Picture && applied) || show == Show::Web { 3.0 } else { 2.0 };
+    let overlay_row = show == Show::Picture && applied && !w.wide;
+    let rows = if (show == Show::Picture && applied) || show == Show::Web { 3.0 } else { 2.0 } + overlay_row as u8 as f32;
     let top = 0.0;
     let pic_h = if w.wide { WIDE.1 + 12.0 } else { 270.0 };
     let card = rc(at.x, at.y, at.w, 18.0 + top + pic_h + 12.0 + 18.0 + 3.0 + ih + 12.0 + 38.0 + buttons * 43.0 + 8.0 + rows * 38.0 + 14.0);
@@ -344,7 +378,9 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         }
     }
     if !picture && !w.wide { w.live.push(rc(disc.x + 60.0, disc.y + 78.0, 150.0, 80.0)); }
+    if picture && w.overlay && !w.wide { w.live.push(rc(w.picture_at.0 + 20.0, w.picture_at.1 + 150.0, PICTURE - 40.0, 70.0)); }
 
+    let wide = w.wide;
     let u = &mut w.ui;
     let mut y = disc.bottom() + 12.0;
     let web_name = crate::web::address_shown(&a.settings.web);
@@ -407,6 +443,11 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         let chosen = if a.settings.area.is_some() { None } else { Some(!a.settings.fill as usize) };
         fill = u.segments(FILL, x + 84.0, y, &["Fill", "Fit Whole"], chosen).0;
         y += 38.0;
+        if !wide {
+            label(u, y, "Overlay");
+            if let Some(i) = u.segments(OVERLAY, x + 84.0, y, &["Off", "CPU and GPU °C"], Some(a.settings.overlay as usize)).0 { *act = Act::Overlay(i == 1); }
+            y += 38.0;
+        }
     }
     label(u, y, "Rotation");
     let turn = u.segments(TURN, x + 84.0, y, &["0°", "90°", "180°", "270°"], Some(a.turns() as usize & 3)).0;
@@ -417,8 +458,7 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
 
     if dimmed {
         a.settings.brightness = b;
-        a.worker.set_panel(b, a.settings.orientation);
-        a.deep.set_brightness(b);
+        a.send_panel();
         a.save_soon();
     }
     if let Some(i) = fill { *act = Act::Fill(i == 0); }
@@ -431,7 +471,9 @@ fn settings_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let (x, iw) = (at.x + 18.0, at.w - 36.0);
     let hidden = "The tray icon is hidden. To open this window again, start Kraken Control once more. It will not start twice.";
     let note = if a.settings.show_tray { 0.0 } else { w.ui.c.measure(hidden, Font::Normal, Some(iw)).1 + 10.0 };
-    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + 3.0 * 36.0 + note + 10.0 + 35.0 + 12.0 + 18.0 + 16.0);
+    let night = a.settings.night;
+    let schedule = 38.0 * if night.mode == NightMode::Never { 2.0 } else { 3.0 } + 4.0;
+    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + 4.0 * 36.0 + note + schedule + 10.0 + 35.0 + 12.0 + 18.0 + 16.0);
     let u = &mut w.ui;
     u.card(card);
     let mut y = at.y + 18.0;
@@ -448,6 +490,36 @@ fn settings_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     if u.checkbox(TRAY, x, y, "Show Tray Icon", &mut a.settings.show_tray).0 { a.save_soon(); *act = Act::Tray; }
     y += 36.0;
     if note > 0.0 { u.note(x, y, iw, hidden, WARN, Align::Left); y += note; }
+    if u.checkbox(UPDATES, x, y, "Check for Updates", &mut a.settings.check_updates).0 { a.save_soon(); if !a.settings.check_updates { a.update = None; } }
+    y += 36.0 + 4.0;
+
+    // The screen at night and while nobody uses the PC.
+    let label = |u: &mut Ui, y: f32, t: &str| u.label(rc(x, y, 84.0, 32.0), t, Font::Normal, MUTED, Align::Left);
+    label(u, y, "At Night");
+    let modes = [NightMode::Never, NightMode::Dim, NightMode::Off];
+    if let Some(i) = u.segments(NIGHT, x + 84.0, y, &["Never", "Dim", "Screen Off"], modes.iter().position(|m| *m == night.mode)).0 {
+        a.settings.night.mode = modes[i];
+        a.schedule_changed();
+    }
+    y += 38.0;
+    if night.mode != NightMode::Never {
+        label(u, y, "From");
+        for (i, (id, hour)) in [(FROM, night.from), (TO, night.to)].into_iter().enumerate() {
+            let r = rc(x + 84.0 + i as f32 * 120.0, y, 92.0, 32.0);
+            if u.button(id, r, "", Some(RAISED)) { *act = Act::HourMenu(i == 0, u.c.to_px(r)); }
+            u.label(rc(r.x + 12.0, r.y, r.w - 30.0, r.h), &format!("{hour:02}:00"), Font::Normal, TEXT, Align::Left);
+            u.label(rc(r.right() - 26.0, r.y, 18.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
+        }
+        u.label(rc(x + 84.0 + 92.0, y, 28.0, 32.0), "to", Font::Normal, MUTED, Align::Center);
+        y += 38.0;
+    }
+    label(u, y, "Off if Idle");
+    const IDLE_MINUTES: [u32; 3] = [0, 10, 30];
+    if let Some(i) = u.segments(IDLE, x + 84.0, y, &["Never", "10 Min", "30 Min"], IDLE_MINUTES.iter().position(|m| *m == a.settings.idle_off)).0 {
+        a.settings.idle_off = IDLE_MINUTES[i];
+        a.schedule_changed();
+    }
+    y += 38.0;
     y += 10.0;
     let qw = 80.0;
     if u.button(REPORT, rc(x, y, iw - qw - 10.0, 35.0), w.report_label, Some(RAISED)) { *act = Act::CopyReport; }
@@ -455,6 +527,120 @@ fn settings_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     y += 35.0 + 12.0;
     u.label(rc(x, y, iw, 18.0), &format!("Version {}", kraken::VERSION), Font::Small, MUTED, Align::Left);
     card.bottom()
+}
+
+/// Saved profiles, and the apps that switch to them. Returns its lower end.
+fn profiles_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
+    let (x, iw) = (at.x + 18.0, at.w - 36.0);
+    let s = &a.settings;
+    let note = match &a.auto {
+        Some(au) => format!("{} is running. Switches back when it closes.", au.app),
+        None if s.rules.is_empty() => "Switch from here or from the tray icon. Apps can switch a profile or picture while they run.".to_string(),
+        None => "Switches while one of these apps runs, and back when it closes.".to_string(),
+    };
+    let nh = w.ui.c.measure(&note, Font::Normal, Some(iw)).1;
+    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + 2.0 * 43.0 + nh + 4.0 + 16.0);
+    let u = &mut w.ui;
+    u.card(card);
+    let mut y = at.y + 18.0;
+    u.label(rc(x, y, iw, 22.0), "Profiles", Font::Heading, TEXT, Align::Left);
+    y += 36.0;
+    let label = |u: &mut Ui, y: f32, t: &str| u.label(rc(x, y + 2.0, 84.0, 32.0), t, Font::Normal, MUTED, Align::Left);
+    let rules = match s.rules.len() { 0 => "None".to_string(), 1 => s.rules[0].app.clone(), n => format!("{n} Apps") };
+    let profile = if s.profiles.is_empty() { "Save Current…".to_string() } else if s.profile.is_empty() { "Choose…".to_string() } else { s.profile.clone() };
+    for (id, name, text) in [(PROFILE, "Profile", profile), (RULES, "Apps", rules)] {
+        label(u, y, name);
+        let r = rc(x + 84.0, y, iw - 84.0, 35.0);
+        if u.button(id, r, "", Some(RAISED)) && !a.picking { *act = if id == PROFILE { Act::ProfileMenu(u.c.to_px(r)) } else { Act::RulesMenu(u.c.to_px(r)) }; }
+        if id == RULES { w.rules_at = u.c.to_px(r); }
+        u.label(rc(r.x + 14.0, r.y, r.w - 40.0, r.h), &text, Font::Normal, TEXT, Align::Left);
+        u.label(rc(r.right() - 30.0, r.y, 20.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
+        y += 43.0;
+    }
+    u.note(x, y + 2.0, iw, &note, MUTED, Align::Left);
+    card.bottom()
+}
+
+const CHECKED: u32 = 8;
+const GREYED: u32 = 1;
+const SEPARATOR: u32 = 0x800;
+const POPUP: u32 = 0x10;
+
+/// Shows a menu under a place in the window and returns the number of the item picked, or 0.
+fn menu_at(owner: H, m: H, at: RECT) -> usize {
+    unsafe {
+        let mut p = POINT { x: at.l, y: at.b };
+        ClientToScreen(owner, &mut p);
+        const RETURN_CHOICE: u32 = 0x100;
+        let choice = TrackPopupMenu(m, RETURN_CHOICE, p.x, p.y, 0, owner, std::ptr::null()) as usize;
+        DestroyMenu(m); // and its submenus with it
+        choice
+    }
+}
+
+fn item(m: H, flags: u32, id: usize, text: &str) { unsafe { AppendMenuW(m, flags, id, wide(&text.replace('&', "&&")).as_ptr()) }; }
+
+pub enum ProfileChoice { Use(usize), New, Update, Rename, Delete }
+
+pub fn profile_menu(owner: H, at: RECT, names: &[String], active: &str) -> Option<ProfileChoice> {
+    let m = unsafe { CreatePopupMenu() };
+    for (i, n) in names.iter().enumerate() { item(m, if n == active { CHECKED } else { 0 }, 100 + i, n); }
+    if !names.is_empty() { item(m, SEPARATOR, 0, ""); }
+    item(m, 0, 1, "Save Current as New Profile…");
+    if !active.is_empty() {
+        item(m, 0, 2, &format!("Update \"{active}\" to Current"));
+        item(m, 0, 3, &format!("Rename \"{active}\"…"));
+        item(m, 0, 4, &format!("Delete \"{active}\""));
+    }
+    match menu_at(owner, m, at) { 0 => None, 1 => Some(ProfileChoice::New), 2 => Some(ProfileChoice::Update), 3 => Some(ProfileChoice::Rename), 4 => Some(ProfileChoice::Delete), n => Some(ProfileChoice::Use(n - 100)) }
+}
+
+pub enum RuleChoice { Remove(usize), Add(String), Browse }
+
+/// The apps that switch, each with a way to remove it, and the running apps to add.
+pub fn rules_menu(owner: H, at: RECT, rules: &[kraken::settings::Rule], running: &[String]) -> Option<RuleChoice> {
+    use kraken::settings::Target;
+    let m = unsafe { CreatePopupMenu() };
+    for (i, r) in rules.iter().enumerate() {
+        let to = match &r.target { Target::Profile(p) => p.clone(), Target::Picture(p) => p.rsplit(['\\', '/']).next().unwrap_or(p).to_string() };
+        let sub = unsafe { CreatePopupMenu() };
+        item(sub, 0, 100 + i, "Remove");
+        unsafe { AppendMenuW(m, POPUP, sub as usize, wide(&format!("{}  →  {}", r.app, to).replace('&', "&&")).as_ptr()) };
+    }
+    if !rules.is_empty() { item(m, SEPARATOR, 0, ""); }
+    let add = unsafe { CreatePopupMenu() };
+    for (i, n) in running.iter().take(40).enumerate() { item(add, 0, 1000 + i, n); }
+    if !running.is_empty() { item(add, SEPARATOR, 0, ""); }
+    item(add, 0, 1, "Browse…");
+    unsafe { AppendMenuW(m, POPUP, add as usize, wide("Add App").as_ptr()) };
+    match menu_at(owner, m, at) {
+        0 => None,
+        1 => Some(RuleChoice::Browse),
+        n if n >= 1000 => running.get(n - 1000).map(|a| RuleChoice::Add(a.clone())),
+        n => Some(RuleChoice::Remove(n - 100)),
+    }
+}
+
+/// What an app switches to: a profile or a saved picture.
+pub fn target_menu(owner: H, at: RECT, app: &str, profiles: &[String], saved: &[kraken::settings::Saved]) -> Option<kraken::settings::Target> {
+    use kraken::settings::Target;
+    let m = unsafe { CreatePopupMenu() };
+    item(m, GREYED, 0, &format!("While {app} runs, switch to:"));
+    for (i, p) in profiles.iter().enumerate() { item(m, 0, 100 + i, &format!("Profile: {p}")); }
+    if !profiles.is_empty() && !saved.is_empty() { item(m, SEPARATOR, 0, ""); }
+    for (i, s) in saved.iter().enumerate() { item(m, 0, 1000 + i, &format!("Picture: {}", s.path.rsplit(['\\', '/']).next().unwrap_or(&s.path))); }
+    match menu_at(owner, m, at) {
+        0 => None,
+        n if n >= 1000 => saved.get(n - 1000).map(|s| Target::Picture(s.path.clone())),
+        n => profiles.get(n - 100).map(|p| Target::Profile(p.clone())),
+    }
+}
+
+/// An hour of the day, for the night.
+pub fn hour_menu(owner: H, at: RECT, now: u32) -> Option<u32> {
+    let m = unsafe { CreatePopupMenu() };
+    for h in 0..24u32 { item(m, if h == now { CHECKED } else { 0 } | if h == 12 { 0x20 } else { 0 }, 100 + h as usize, &format!("{h:02}:00")); } // two columns
+    match menu_at(owner, m, at) { 0 => None, n => Some((n - 100) as u32) }
 }
 
 /// Opens the drop-down's menu under it and returns the choice.

@@ -157,6 +157,7 @@ extern "system" {
     pub fn GetCurrentThread() -> H;
     pub fn GetSystemTimes(idle: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     pub fn GlobalMemoryStatusEx(m: *mut MEMORYSTATUSEX) -> i32;
+    pub fn GetTickCount() -> u32;
 }
 
 #[link(name = "user32")]
@@ -218,6 +219,14 @@ extern "system" {
     pub fn GetWindowTextLengthW(h: H) -> i32;
     pub fn SetFocus(h: H) -> H;
     pub fn IsWindow(h: H) -> i32;
+    pub fn GetLastInputInfo(i: *mut [u32; 2]) -> i32;
+    pub fn EnumWindows(f: unsafe extern "system" fn(H, isize) -> i32, l: isize) -> i32;
+    pub fn IsWindowVisible(h: H) -> i32;
+    pub fn GetWindowThreadProcessId(h: H, pid: *mut u32) -> u32;
+    pub fn GetWindowLongPtrW(h: H, i: i32) -> isize;
+    pub fn DialogBoxIndirectParamW(inst: H, t: *const u8, owner: H, f: unsafe extern "system" fn(H, u32, usize, isize) -> isize, l: isize) -> isize;
+    pub fn EndDialog(h: H, r: isize) -> i32;
+    pub fn GetDlgItem(h: H, id: i32) -> H;
 }
 
 #[link(name = "gdi32")]
@@ -299,6 +308,19 @@ macro_rules! on_demand {
             f($($a),*)
         }
     )* };
+}
+
+on_demand! { "winhttp.dll";
+    fn WinHttpOpen(agent: *const u16, access: u32, proxy: *const u16, bypass: *const u16, flags: u32) -> H;
+    fn WinHttpConnect(s: H, server: *const u16, port: u16, r: u32) -> H;
+    fn WinHttpOpenRequest(c: H, verb: *const u16, path: *const u16, version: *const u16, referrer: *const u16, types: *const *const u16, flags: u32) -> H;
+    fn WinHttpAddRequestHeaders(r: H, headers: *const u16, len: u32, how: u32) -> i32;
+    fn WinHttpSetTimeouts(h: H, resolve: i32, connect: i32, send: i32, receive: i32) -> i32;
+    fn WinHttpSendRequest(r: H, headers: *const u16, len: u32, data: Ptr, data_len: u32, total: u32, ctx: usize) -> i32;
+    fn WinHttpReceiveResponse(r: H, reserved: Ptr) -> i32;
+    fn WinHttpQueryHeaders(r: H, level: u32, name: *const u16, buf: Ptr, len: *mut u32, index: *mut u32) -> i32;
+    fn WinHttpReadData(r: H, buf: *mut u8, len: u32, read: *mut u32) -> i32;
+    fn WinHttpCloseHandle(h: H) -> i32;
 }
 
 #[repr(C)]

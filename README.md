@@ -15,14 +15,19 @@ Alpha releases also run the screen of the **DeepCool LT360 Vision**, see below.
 - **Position and Size:** drag the picture to where you want it on the screen and make it larger or smaller, down to a quarter of its whole size.
 - **Saved pictures:** the GIFs, images and videos you showed before stay in the **Saved** menu, with their position, so you can switch back in two clicks.
 - **Videos:** H.264 MP4 files (and MOV, MKV, WMV and AVI that Windows can play) are read with Windows' own Media Foundation, loaded only when a video is opened. The first 45 seconds are used, at up to 20 frames a second.
+- **Overlay:** draw the CPU and GPU temperatures over a GIF or image, updated live.
+- **Profiles:** save the pump, fans, lighting and screen under a name, and switch between them from the window or the tray menu.
+- **Switch with apps:** switch to a profile or a picture while a game or app runs, and back when it closes.
 - **Web pages:** show a page made for NZXT CAM's web integration, such as a design from [NZXT-ESC](https://nzxt-esc.com), with live CPU, RAM and liquid readings. Experimental, see below.
 - **Pump and fans:** Quiet, Balanced and Performance presets, a fixed speed, or a curve you shape yourself.
 - **Max Speed:** set a top speed for the pump and for the fans; the curves never go above it (both still run at 100% once the liquid reaches 59 °C, for safety).
 - **CPU or liquid temperature:** chosen separately for the pump and the fans. CPU curves go up to 100 °C.
 - **RGB lighting:** solid, breathing, fade and rainbow for the pump ring and the fans connected to the pump.
 - **Runs in the background:** starts with Windows if you like, with or without a tray icon.
+- **Screen schedule:** dim the screen or turn it off at night, or turn it off when the PC is idle.
+- **Update check:** once a day, the app asks GitHub whether a newer version is out and offers to open its download page. It can be turned off in Settings.
 - **Light:** 3 to 5 MB of memory in the background, measured in demo mode.
-- **No account:** the app makes no network connections of its own. Only a web page you choose loads from the internet.
+- **No account:** the only connection the app makes of its own is the update check, which sends nothing but its version. A web page you choose loads from the internet.
 
 | Choosing the visible area | Lighting |
 |---|---|
@@ -57,11 +62,13 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
 - CPU curves and moving light effects need the app running. When it closes, the cooler follows its liquid temperature by itself.
 - From 59 °C liquid the pump and fans run at 100 %, whatever the curve says. The pump never goes below 20 %.
 - The screen has 24 MB of memory. Long GIFs are reduced in colours or frames to fit.
+- **The overlay** sends live pictures to the screen, the same way web pages do (see below), but draws them itself without a browser. It takes about 1 % of one CPU core and 9 MB of memory. When there is no graphics card reading, it shows the liquid temperature in its place.
+- **Profiles** keep the pump and fan settings, the lighting, and what the screen shows with its brightness and overlay. Up to 10 profiles and 20 apps. An app's switch lasts while it runs; quitting Kraken Control while it runs keeps the settings from before.
 - **Web pages** use Microsoft Edge WebView2, which is part of Windows 11. It starts only while a web page is chosen and closes completely when you pick something else. While it runs it takes about 100 to 200 MB of memory and well under 1 % of the CPU on an 8-core PC. Pictures go to the screen up to 10 times a second, each one confirmed by the cooler.
   Pick **Web Integration** in the **Show** menu, then **Set Up Web Page** opens a window where you type the address. Pages with a designer, like NZXT-ESC, are set up in that window; then press **Show on the Screen**. The page gets CPU temperature, load, clock and power, graphics card load, temperature, clock and fan speed, RAM use and liquid temperature. Graphics card power in watts is available on NVIDIA cards. **Frame Rate** (15, 30 or 60 pictures a second) sets how smoothly the page moves; lower uses less CPU and GPU.
   This way of sending pictures was tried on the real cooler by other projects, but not yet with this app. Others found that sending pictures without waiting for the cooler could put it into a recovery mode that only cutting power at the wall undoes; the app always waits and stops after three refused pictures.
 - Screen readers cannot read the window.
-- **Settings**, under the screen, has Start with Windows, Keep Running When Closed, Show Tray Icon and Quit. If something does not work, press **Copy Diagnostic Report** there. Settings and the log are in `%APPDATA%\KrakenControl`.
+- **Settings**, under the screen, has Start with Windows, Keep Running When Closed, Show Tray Icon, Check for Updates, the night and idle schedule, and Quit. If something does not work, press **Copy Diagnostic Report** there. Settings and the log are in `%APPDATA%\KrakenControl`.
 - `KrakenControl.exe --demo` runs the app with a simulated cooler. Add `--lt360` for a simulated LT360 Vision too, and `--no-kraken` to leave the Kraken out.
 
 ## DeepCool LT360 Vision (alpha)
@@ -72,6 +79,7 @@ It has been reported working on one real LT360 Vision. Expect problems all the s
 - The preview in the window takes the LT360 Vision's wide shape when it is the cooler connected. With a Kraken, or with nothing connected, it stays round.
 - The screen shows whatever the **Show** menu says, the same as a Kraken would: a GIF or image, a web page, or the temperature. Without a Kraken there is no liquid temperature, so it shows the CPU temperature.
 - **Rotation** and **Brightness** work. **Fill**, **Fit Whole** and **Position and Size** work on the wide screen too. Web pages made for the Kraken's round screen are shown whole in the middle.
+- Profiles, switching with apps and the night and idle schedule work for it too. The **Overlay** is drawn on the Kraken's screen only.
 - The pump, fans and lighting of the LT360 Vision are connected to the motherboard, not to USB, so this app cannot control them, and greys out those controls when only an LT360 Vision is connected. Set them in the BIOS or the motherboard's own app.
 - The screen keeps no pictures of its own, so the app sends them all the time, up to 30 a second. It has to stay running for the screen to show anything.
 - Quit DeepCool's own app first. The screen uses a WinUSB driver; if Windows has none for it, the window says so, and installing DeepCool's app once adds it.

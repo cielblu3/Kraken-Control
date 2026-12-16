@@ -2,8 +2,12 @@
 //! and one that waits for the tray icon. The window and everything it needs exist only while it is open.
 #![windows_subsystem = "windows"]
 
+mod apps;
 mod picker;
 mod gpu;
+mod overlay;
+mod prompt;
+mod update;
 mod web;
 mod window;
 
@@ -13,7 +17,7 @@ use kraken::curve::Channel;
 use kraken::device::{Device, LcdKind, Status};
 use kraken::media::{self, MediaFile};
 use kraken::paint;
-use kraken::settings::{media_cache, Settings};
+use kraken::settings::{media_cache, Look, NightMode, Settings, Target};
 use kraken::util::*;
 use kraken::win::*;
 use kraken::worker::{Event, Link, Worker, MEDIA_FILE};
@@ -45,6 +49,10 @@ pub enum Msg {
     WebLoaded,
     /// From the DeepCool LT360 Vision's screen.
     Deep(deepcool::Event),
+    /// A newer version is out, by its tag.
+    Update(String),
+    /// A program was chosen to switch profiles for.
+    PickedApp(Option<String>),
 }
 
 #[derive(Default)]
@@ -79,7 +87,21 @@ pub enum Act {
     CopyReport,
     Color { fans: bool, index: Option<usize>, color: u32 },
     Tray,
+    /// The menus of profiles and of apps that switch them, at this place in the window.
+    ProfileMenu(RECT),
+    RulesMenu(RECT),
+    /// What to switch to while this program runs.
+    RuleTarget(String),
+    UseProfile(usize),
+    Overlay(bool),
+    /// The menu of hours for the start (true) or end of the night.
+    HourMenu(bool, RECT),
+    GetUpdate,
+    SkipUpdate,
 }
+
+/// A program from the list is running: what to go back to when it closes.
+pub struct Auto { app: String, before: Look, profile: String }
 
 pub struct App {
     pub host: H,
@@ -102,6 +124,8 @@ pub struct App {
     pub lights: Option<(usize, usize)>,
     /// The cooler's own brightness and rotation.
     panel: (i32, i32),
+    /// Whether the cooler has told its brightness yet.
+    panel_seen: bool,
     /// The line under the picture, and whether it is a problem.
     pub info: (String, bool),
     pub progress: Option<f64>,
@@ -114,6 +138,12 @@ pub struct App {
     place: Option<RECT>,
     /// What the drop-down shows while a choice is not applied yet.
     choice: Option<window::Show>,
+    pub auto: Option<Auto>,
+    /// The brightness the night or idle schedule holds the screen at.
+    pub dark: Option<i32>,
+    /// A newer version, by its tag, and whether the tray said so.
+    pub update: Option<String>,
+    update_told: bool,
 }
 
 const NEWS: u32 = WM_APP;
@@ -121,6 +151,9 @@ const TRAY: u32 = WM_APP + 1;
 pub const SAVE_TIMER: usize = 1;
 pub const PUMP_TIMER: usize = 2;
 pub const FAN_TIMER: usize = 3;
+const APPS_TIMER: usize = 4;
+const SCHEDULE_TIMER: usize = 5;
+const UPDATE_TIMER: usize = 6;
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
@@ -155,6 +188,7 @@ fn main() {
         let quit = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("{}{suffix}", kraken::install::QUIT_EVENT)).as_ptr());
         log(&format!("Started, version {}, Windows {}{}", kraken::VERSION, diag::windows_version(), if demo { ", demo" } else { "" }));
         start(demo, demo && has("--lt360"), demo && has("--no-kraken"));
+        if demo && has("--update-test") { with_app(|a| { a.tell.send(Msg::Update("v9.9.9".into())); Act::None }); }
         if !has("--minimized") { open_window(); }
         if let Some(f) = args.iter().find(|a| !a.starts_with("--") && Path::new(a).is_file()) { with_app(|a| { a.open_media(f, true, None); Act::None }); }
 
@@ -201,17 +235,19 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
         Worker::start(|| Ok(None), sim::cpu, tell_worker)
     } else if demo {
         let pipe = sim::SimPipe::default();
+        pipe.sim.lock().unwrap().save_live = Some(folder().join("live.jpg"));
         Worker::start(move || Device::new(Box::new(pipe.clone())).map(Some), sim::cpu, tell_worker)
     } else {
         let mut sensor = cpu::Reader::new(cpu::SHARED_NAME);
         Worker::start(|| usb::Usb::open()?.map(|u| Device::new(Box::new(u))).transpose(), move || sensor.read(), tell_worker)
     };
     let settings = Settings::load();
-    let app = App {
+    let mut app = App {
         host, worker, deep, deep_link: Link::Searching, deep_detail: String::new(), demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
-        cpu: None, cpu_now: Reading::default(), lights: None, panel: (50, 0), info: (String::new(), false), progress: None, sent_note: String::new(),
+        cpu: None, cpu_now: Reading::default(), lights: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
         convert_job: Default::default(), preview_job: Default::default(), picking: false, win: None, place: None, choice: None, settings,
+        auto: None, dark: None, update: None, update_told: false,
     };
     app.send_speed(Channel::Pump);
     app.send_speed(Channel::Fan);
@@ -219,11 +255,21 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     let s = &app.settings;
     if s.brightness >= 0 || s.orientation >= 0 { app.worker.set_panel(s.brightness, s.orientation); }
     web::set_frame_rate(s.web_fps);
+    let mut convert = false;
     app.deep_sync();
     if s.screen == LcdKind::Web { app.worker.show(LcdKind::Web); web::show(&s.web, app.frames(), app.tell.clone()); }
-    else if s.screen == LcdKind::Temperature || (s.screen != LcdKind::None && media_cache().is_file()) { app.worker.show(s.screen); }
-    if s.show_tray { app.tray(0, false); }
+    else if s.screen == LcdKind::Temperature { app.worker.show(s.screen); }
+    else if s.screen != LcdKind::None {
+        // Without the converted picture, which an app's picture replaced at the last quit, make it again.
+        convert = !media_cache().is_file() && Path::new(&s.media).is_file();
+        if !convert { app.show_stored(); }
+    }
+    if app.settings.show_tray { app.tray(0, None); }
+    app.check_schedule();
+    app.arm_timers();
+    unsafe { SetTimer(app.host, UPDATE_TIMER, 20_000, 0) };
     APP.with(|a| *a.borrow_mut() = Some(app));
+    if convert { with_app(|a| { a.reconvert(); Act::None }); }
 }
 
 fn open_window() {
@@ -261,8 +307,13 @@ pub fn perform(act: Act) {
             let mut quit = matches!(act, Act::Quit);
             let mut h = 0;
             with_app(|a| {
-                a.settings.save();
                 quit |= !a.settings.keep_running;
+                if quit {
+                    a.leave_auto();
+                    // The cooler keeps what it was last told: do not leave it dark with nothing to light it again.
+                    if a.dark.take().is_some() { a.send_panel(); }
+                }
+                a.settings.save();
                 if let Some(w) = a.win.take() {
                     h = w.hwnd;
                     let mut r = RECT::default();
@@ -270,17 +321,18 @@ pub fn perform(act: Act) {
                     a.preview_job.fetch_add(1, Ordering::Relaxed);
                     a.worker.watch(false);
                 }
-                if quit { a.convert_job.fetch_add(1, Ordering::Relaxed); a.tray(2, false); }
+                if quit { a.convert_job.fetch_add(1, Ordering::Relaxed); a.tray(2, None); }
                 else if a.settings.show_tray && !a.settings.tray_hint_shown {
                     a.settings.tray_hint_shown = true;
                     a.settings.save();
-                    a.tray(1, true);
+                    a.tray(1, Some(("Kraken Control is still running", "Right-click the tray icon to quit.")));
                 }
                 Act::None
             });
             unsafe { if h != 0 { DestroyWindow(h); } }
             if quit {
                 web::stop();
+                overlay::stop();
                 APP.with(|a| a.borrow_mut().take()); // ends the worker, which hands the speeds over to the cooler
                 unsafe { PostQuitMessage(0) };
             }
@@ -383,7 +435,94 @@ pub fn perform(act: Act) {
                 Act::None
             });
         }
-        Act::Tray => with_app(|a| { a.tray(if a.settings.show_tray { 0 } else { 2 }, false); Act::None }),
+        Act::Tray => with_app(|a| { a.tray(if a.settings.show_tray { 0 } else { 2 }, None); Act::None }),
+        Act::UseProfile(i) => with_app(|a| { a.use_profile(i); Act::None }),
+        Act::Overlay(on) => with_app(|a| { a.settings.overlay = on; a.save_soon(); a.show_stored(); a.redraw(); Act::None }),
+        Act::GetUpdate => with_app(|a| { if let Some(t) = &a.update { update::open_page(&update::page(t)); } Act::None }),
+        Act::SkipUpdate => with_app(|a| { if let Some(t) = a.update.take() { a.settings.update_skipped = t; a.save_soon(); } a.redraw(); Act::None }),
+        Act::HourMenu(start, r) => {
+            let Some((owner, now)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, if start { a.settings.night.from } else { a.settings.night.to })))) else { return };
+            let Some(h) = window::hour_menu(owner, r, now) else { return };
+            with_app(|a| { if start { a.settings.night.from = h } else { a.settings.night.to = h } a.schedule_changed(); Act::None });
+        }
+        Act::ProfileMenu(r) => {
+            let Some((owner, names, active)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, a.settings.profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), a.settings.profile.clone())))) else { return };
+            let Some(choice) = window::profile_menu(owner, r, &names, &active) else { return };
+            let unused = (1..).map(|n| format!("Profile {n}")).find(|n| !names.contains(n)).unwrap_or_default();
+            match choice {
+                window::ProfileChoice::Use(i) => with_app(|a| { a.use_profile(i); Act::None }),
+                window::ProfileChoice::New => {
+                    if names.len() >= kraken::settings::MAX_PROFILES { message(owner, "There can be up to 10 profiles. Delete one to make room.", "Kraken Control", 0x40); return; }
+                    let Some(name) = prompt::ask(owner, "Save Profile", "Name for the fans, pump, lighting and screen as they are now:", &unused) else { return };
+                    with_app(|a| { a.save_profile(&name); Act::None });
+                }
+                window::ProfileChoice::Update => with_app(|a| { a.save_profile(&active); Act::None }),
+                window::ProfileChoice::Rename => {
+                    let Some(name) = prompt::ask(owner, "Rename Profile", "New name:", &active) else { return };
+                    if name != active && names.contains(&name) { message(owner, "A profile already has that name.", "Kraken Control", 0x30); return; }
+                    with_app(|a| {
+                        let s = &mut a.settings;
+                        if let Some(i) = s.profile_index(&active) { s.profiles[i].name = name.clone(); }
+                        for r in &mut s.rules { if r.target == Target::Profile(active.clone()) { r.target = Target::Profile(name.clone()); } }
+                        s.profile = name;
+                        a.save_soon();
+                        a.redraw();
+                        Act::None
+                    });
+                }
+                window::ProfileChoice::Delete => {
+                    const YES_NO: u32 = 4 | 0x30;
+                    const YES: i32 = 6;
+                    let used = APP.with(|a| a.borrow().as_ref().map(|a| a.settings.rules.iter().filter(|r| r.target == Target::Profile(active.clone())).count())).unwrap_or(0);
+                    let also = if used > 0 { format!("\n\nThe {used} app {} that switch to it will be removed too.", if used == 1 { "rule" } else { "rules" }) } else { String::new() };
+                    if message(owner, &format!("Delete the profile \"{active}\"?{also}"), "Kraken Control", YES_NO) != YES { return; }
+                    with_app(|a| {
+                        let s = &mut a.settings;
+                        s.profiles.retain(|p| p.name != active);
+                        s.rules.retain(|r| r.target != Target::Profile(active.clone()));
+                        s.profile.clear();
+                        a.save_soon();
+                        a.arm_timers();
+                        a.redraw();
+                        Act::None
+                    });
+                }
+            }
+        }
+        Act::RulesMenu(r) => {
+            let Some((owner, rules)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, a.settings.rules.clone())))) else { return };
+            let Some(choice) = window::rules_menu(owner, r, &rules, &apps::with_windows()) else { return };
+            match choice {
+                window::RuleChoice::Remove(i) => with_app(|a| { if i < a.settings.rules.len() { a.settings.rules.remove(i); } a.save_soon(); a.arm_timers(); a.redraw(); Act::None }),
+                window::RuleChoice::Add(app) => perform(Act::RuleTarget(app)),
+                window::RuleChoice::Browse => with_app(|a| {
+                    let Some(w) = a.win.as_ref().filter(|_| !a.picking) else { return Act::None };
+                    let (exe, tell, owner) = (a.exe.clone(), a.tell.clone(), w.hwnd.to_string());
+                    unsafe { AllowSetForegroundWindow(u32::MAX) };
+                    a.picking = true;
+                    std::thread::spawn(move || {
+                        let out = std::process::Command::new(exe).arg("--pick").arg(owner).arg("").arg("--apps").output();
+                        tell.send(Msg::PickedApp(out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).filter(|s| !s.is_empty())));
+                    });
+                    Act::None
+                }),
+            }
+        }
+        Act::RuleTarget(app) => {
+            let Some((owner, at, profiles, saved)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, w.rules_button(), a.settings.profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), a.settings.saved.clone())))) else { return };
+            if profiles.is_empty() && saved.is_empty() { message(owner, "Save a profile, or show a GIF, image or video, to have something to switch to.", "Kraken Control", 0x40); return; }
+            let Some(target) = window::target_menu(owner, at, &app, &profiles, &saved) else { return };
+            with_app(|a| {
+                let s = &mut a.settings;
+                s.rules.retain(|r| !r.app.eq_ignore_ascii_case(&app));
+                if s.rules.len() < kraken::settings::MAX_RULES { s.rules.push(kraken::settings::Rule { app, target }); }
+                a.save_soon();
+                a.arm_timers();
+                a.check_apps();
+                a.redraw();
+                Act::None
+            });
+        }
     }
 }
 
@@ -409,7 +548,7 @@ impl App {
             _ => deepcool::Source::Off,
         };
         self.deep.show(source, self.turns());
-        self.deep.set_brightness(self.brightness());
+        self.deep.set_brightness(self.dark.unwrap_or(self.brightness()));
     }
 
     /// The preview takes the LT360 Vision's wide shape when that is the cooler connected.
@@ -456,6 +595,169 @@ impl App {
     fn send_lights(&self) { self.worker.set_lights(self.settings.ring_light.clone(), self.settings.fan_lighting().clone()); }
     pub fn lights_changed(&self) { self.send_lights(); self.save_soon(); }
 
+    /// The brightness and rotation to the cooler, with the night or idle schedule taken in.
+    pub fn send_panel(&self) { self.worker.set_panel(self.dark.unwrap_or(self.settings.brightness), self.settings.orientation); self.deep.set_brightness(self.dark.unwrap_or(self.brightness())); }
+
+    // ---- profiles and apps that switch them ----
+
+    pub fn use_profile(&mut self, i: usize) {
+        let Some(p) = self.settings.profiles.get(i).cloned() else { return };
+        log(&format!("Profile: {}", p.name));
+        self.settings.profile = p.name;
+        self.apply_look(&p.look);
+    }
+
+    /// Keeps the speeds, lights and screen as they are now under a name, replacing a profile of that name.
+    fn save_profile(&mut self, name: &str) {
+        let look = self.settings.look();
+        let s = &mut self.settings;
+        match s.profile_index(name) {
+            Some(i) => s.profiles[i].look = look,
+            None if s.profiles.len() < kraken::settings::MAX_PROFILES => s.profiles.push(kraken::settings::Profile { name: name.to_string(), look }),
+            None => return,
+        }
+        s.profile = name.to_string();
+        self.save_soon();
+        self.redraw();
+    }
+
+    /// Switches the speeds, the lights and the screen to a profile's.
+    fn apply_look(&mut self, l: &Look) {
+        let before = self.settings.look();
+        let s = &mut self.settings;
+        (s.pump, s.fan, s.ring_light, s.fan_light, s.lights_together) = (l.pump.clone(), l.fan.clone(), l.ring_light.clone(), l.fan_light.clone(), l.lights_together);
+        (s.brightness, s.overlay) = (l.brightness, l.overlay);
+        self.send_speed(Channel::Pump);
+        self.send_speed(Channel::Fan);
+        self.send_lights();
+        if l.brightness >= 0 { self.send_panel(); }
+        let same_screen = before.screen == l.screen && before.media == l.media && before.fill == l.fill && before.area == l.area && before.web == l.web;
+        if !same_screen {
+            match l.screen {
+                LcdKind::Web if !l.web.is_empty() => self.show_web(l.web.clone()),
+                LcdKind::Temperature => self.show_temperature(),
+                LcdKind::Gif | LcdKind::Static if Path::new(&l.media).is_file() => { self.settings.fill = l.fill; self.open_media(&l.media, true, l.area); }
+                LcdKind::Gif | LcdKind::Static => self.set_info("The profile's picture is gone. It was moved or deleted.", true),
+                _ => {}
+            }
+        } else if before.overlay != l.overlay { self.show_stored(); }
+        self.save_soon();
+        self.redraw();
+    }
+
+    /// Shows a GIF, image or video, the way it was shown last if it is among the saved ones.
+    fn show_picture(&mut self, path: &str) {
+        if !Path::new(path).is_file() { log(&format!("Switching: {path:?} is gone")); return; }
+        let saved = self.settings.saved.iter().find(|s| s.path.eq_ignore_ascii_case(path)).cloned();
+        if let Some(s) = &saved { self.settings.fill = s.fill; }
+        self.open_media(path, true, saved.and_then(|s| s.area));
+    }
+
+    /// Switches when a program from the list starts, and back when none of them runs.
+    pub fn check_apps(&mut self) {
+        let hit = apps::first_running(&self.settings.rules).map(|i| self.settings.rules[i].clone());
+        let now = hit.as_ref().map(|r| r.app.to_lowercase());
+        if now == self.auto.as_ref().map(|a| a.app.to_lowercase()) { return; }
+        let before = self.auto.take().map(|a| (a.before, a.profile)).unwrap_or_else(|| (self.settings.look(), self.settings.profile.clone()));
+        match hit {
+            Some(rule) => {
+                log(&format!("{} is running: switching", rule.app));
+                match &rule.target {
+                    Target::Profile(p) => if let Some(i) = self.settings.profile_index(p) { self.use_profile(i) },
+                    Target::Picture(p) => self.show_picture(p),
+                }
+                self.auto = Some(Auto { app: rule.app, before: before.0, profile: before.1 });
+            }
+            None => {
+                log("Switching back");
+                self.settings.profile = before.1;
+                self.apply_look(&before.0);
+            }
+        }
+    }
+
+    /// On quitting while an app's profile is on: keep what was there before it.
+    fn leave_auto(&mut self) {
+        let Some(a) = self.auto.take() else { return };
+        let now = self.settings.look();
+        if (now.media.as_str(), now.area, now.fill) != (a.before.media.as_str(), a.before.area, a.before.fill) {
+            // The cooler holds the app's picture: make the old one again at the next start.
+            let _file = MEDIA_FILE.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = std::fs::remove_file(media_cache());
+        }
+        self.settings.set_look(&a.before);
+        self.settings.profile = a.profile;
+    }
+
+    // ---- what is sent to the screen ----
+
+    pub fn overlay_wanted(&self) -> bool {
+        let s = &self.settings;
+        s.overlay && matches!(s.screen, LcdKind::Gif | LcdKind::Static) && Path::new(&s.media).is_file()
+    }
+
+    /// Shows the converted picture, or the readings drawn over it, sent live.
+    fn show_stored(&mut self) {
+        if self.overlay_wanted() {
+            let s = &self.settings;
+            overlay::start(&s.media, s.area, s.fill, self.turns(), self.worker.frames(), self.demo);
+            overlay::pause(self.dark == Some(0));
+            self.worker.show(LcdKind::Web);
+        } else {
+            overlay::stop();
+            if matches!(self.settings.screen, LcdKind::Gif | LcdKind::Static) && media_cache().is_file() { self.worker.show(self.settings.screen); }
+        }
+    }
+
+    // ---- the screen at night and when nobody is there ----
+
+    /// The brightness the schedule wants now, if any.
+    fn scheduled(&self) -> Option<i32> {
+        let s = &self.settings;
+        if s.idle_off > 0 && self.auto.is_none() {
+            let mut info = [8u32, 0];
+            let idle = unsafe { if GetLastInputInfo(&mut info) != 0 { GetTickCount().wrapping_sub(info[1]) } else { 0 } };
+            if idle >= s.idle_off * 60_000 { return Some(0); }
+        }
+        let mut t = [0u16; 8];
+        unsafe { GetLocalTime(&mut t) };
+        if !s.night.covers(t[4] as u32) { return None; }
+        Some(if s.night.mode == NightMode::Dim { kraken::settings::DIM.min(self.brightness()) } else { 0 })
+    }
+
+    pub fn check_schedule(&mut self) {
+        let want = self.scheduled();
+        if want == self.dark { return; }
+        // The cooler's own brightness, to go back to afterwards.
+        if self.settings.brightness < 0 {
+            // Wait for the Kraken to say. Without one, the LT360 Vision goes by the same default.
+            if !self.panel_seen && self.link == Link::Searching { return; }
+            self.settings.brightness = self.panel.0;
+            self.save_soon();
+        }
+        log(&format!("Screen: {}", match want { Some(0) => "off by schedule".into(), Some(b) => format!("dimmed to {b}%"), None => "back to normal".into() }));
+        self.dark = want;
+        overlay::pause(want == Some(0));
+        self.send_panel();
+        self.redraw();
+    }
+
+    pub fn schedule_changed(&mut self) {
+        self.save_soon();
+        self.check_schedule();
+        self.arm_timers();
+        self.redraw();
+    }
+
+    /// Timers run only for what is in use.
+    pub fn arm_timers(&self) {
+        let s = &self.settings;
+        unsafe {
+            if !s.rules.is_empty() || self.auto.is_some() { SetTimer(self.host, APPS_TIMER, 3000, 0); } else { KillTimer(self.host, APPS_TIMER); }
+            if s.night.mode != NightMode::Never || s.idle_off > 0 || self.dark.is_some() { SetTimer(self.host, SCHEDULE_TIMER, 10_000, 0); } else { KillTimer(self.host, SCHEDULE_TIMER); }
+        }
+    }
+
     pub fn set_info(&mut self, text: &str, problem: bool) {
         self.info = (text.into(), problem);
         self.progress = None;
@@ -469,20 +771,20 @@ impl App {
         self.progress = Some(p);
     }
 
-    /// Adds (0), changes (1) or removes (2) the tray icon.
-    fn tray(&self, op: u32, hint: bool) {
+    /// Adds (0), changes (1) or removes (2) the tray icon, with a note to show.
+    fn tray(&self, op: u32, hint: Option<(&str, &str)>) {
         let mut d: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         d.size = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
         d.hwnd = self.host;
         d.id = 1;
-        d.flags = 1 | 2 | 4 | if hint { 0x10 } else { 0 }; // callback, icon, name, hint
+        d.flags = 1 | 2 | 4 | if hint.is_some() { 0x10 } else { 0 }; // callback, icon, name, hint
         d.callback = TRAY;
         d.icon = self.tray_icon;
         let put = |to: &mut [u16], s: &str| for (a, b) in to.iter_mut().zip(wide(s)) { *a = b; };
         put(&mut d.tip, "Kraken Control");
-        if hint {
-            put(&mut d.title, "Kraken Control is still running");
-            put(&mut d.info, "Right-click the tray icon to quit.");
+        if let Some((title, text)) = hint {
+            put(&mut d.title, title);
+            put(&mut d.info, text);
         }
         unsafe { Shell_NotifyIconW(op, &d) };
     }
@@ -498,6 +800,7 @@ impl App {
     }
 
     fn show_web(&mut self, url: String) {
+        overlay::stop();
         self.convert_job.fetch_add(1, Ordering::Relaxed);
         self.preview_job.fetch_add(1, Ordering::Relaxed);
         self.choice = None;
@@ -513,6 +816,7 @@ impl App {
     }
 
     fn show_temperature(&mut self) {
+        overlay::stop();
         self.choice = None;
         self.leave_web();
         self.convert_job.fetch_add(1, Ordering::Relaxed);
@@ -534,7 +838,7 @@ impl App {
 
     fn set_turns(&mut self, t: i32) {
         self.settings.orientation = t;
-        self.worker.set_panel(self.settings.brightness, t);
+        self.send_panel();
         self.deep_sync();
         self.save_soon();
         self.reconvert();
@@ -618,7 +922,7 @@ impl App {
                     let fill = self.settings.fill;
                     self.settings.remember(kraken::settings::Saved { path, fill, area });
                     self.settings.save();
-                    self.worker.show(kind);
+                    self.show_stored();
                     self.deep_sync();
                     self.sent_note = note;
                     if self.deep_only() { let t = format!("On the screen.{}", self.sent_note); self.set_info(&t, false); }
@@ -642,9 +946,23 @@ impl App {
                 Msg::Deep(deepcool::Event::Cpu(r)) => if self.link != Link::Connected {
                     web::readings(None, r.temp);
                     web::cpu_power(r.power);
+                    overlay::cpu(r.temp);
                     self.cpu_now = r;
                     self.redraw_live();
                 },
+                Msg::Update(tag) => if tag != self.settings.update_skipped && self.settings.check_updates {
+                    if self.win.is_none() && self.settings.show_tray && !self.update_told {
+                        self.update_told = true;
+                        self.tray(1, Some((&format!("Kraken Control {} is out", tag.trim_start_matches('v')), "Open Kraken Control to get it.")));
+                    }
+                    self.update = Some(tag);
+                    self.redraw();
+                },
+                Msg::PickedApp(p) => {
+                    self.picking = false;
+                    let name = p.as_deref().and_then(|p| Path::new(p.trim()).file_name()).map(|n| n.to_string_lossy().into_owned());
+                    if let Some(n) = name { return Act::RuleTarget(n); }
+                }
             }
         }
         Act::None
@@ -667,9 +985,10 @@ impl App {
                 self.sync_preview();
                 self.redraw();
             }
-            Event::Status(s) => { web::readings(Some(s.liquid), self.cpu); self.deep.set_liquid(Some(s.liquid)); self.status = Some(s); self.redraw_live(); }
+            Event::Status(s) => { web::readings(Some(s.liquid), self.cpu); self.deep.set_liquid(Some(s.liquid)); overlay::liquid(s.liquid); self.status = Some(s); self.redraw_live(); }
             Event::Cpu(t, r) => {
                 web::readings(None, t);
+                overlay::cpu(t);
                 web::cpu_power(r.power);
                 let was = self.cpu_note();
                 (self.cpu, self.cpu_now) = (t, r);
@@ -678,7 +997,13 @@ impl App {
             Event::Upload(p) => self.set_progress("Sending to the screen", p),
             Event::ScreenDone(Some(problem)) => self.set_info(&problem, true),
             Event::ScreenDone(None) => { let t = if self.settings.screen == LcdKind::Temperature { String::new() } else { format!("On the screen.{}", self.sent_note) }; self.set_info(&t, false); }
-            Event::Panel(b, o) => { self.panel = (b, o); self.deep_sync(); self.redraw(); }
+            Event::Panel(b, o) => {
+                self.panel = (b, o);
+                if !self.panel_seen { self.panel_seen = true; self.check_schedule(); }
+                if self.dark.is_some() { self.send_panel(); }
+                self.deep_sync();
+                self.redraw();
+            }
             Event::Lights(r, f) => { self.lights = Some((r, f)); self.redraw(); }
         }
     }
@@ -719,15 +1044,26 @@ unsafe extern "system" fn host_proc(h: H, msg: u32, w: usize, l: isize) -> isize
         WM_TIMER => {
             KillTimer(h, w);
             with_app(|a| {
-                match w { SAVE_TIMER => a.settings.save(), PUMP_TIMER => a.send_speed(Channel::Pump), FAN_TIMER => a.send_speed(Channel::Fan), _ => {} }
+                match w {
+                    SAVE_TIMER => a.settings.save(),
+                    PUMP_TIMER => a.send_speed(Channel::Pump),
+                    FAN_TIMER => a.send_speed(Channel::Fan),
+                    APPS_TIMER => { a.check_apps(); a.arm_timers(); }
+                    SCHEDULE_TIMER => { a.check_schedule(); a.arm_timers(); }
+                    UPDATE_TIMER => {
+                        if a.settings.check_updates { update::check(a.tell.clone()); }
+                        unsafe { SetTimer(a.host, UPDATE_TIMER, 24 * 3600 * 1000, 0) };
+                    }
+                    _ => {}
+                }
                 Act::None
             });
         }
-        WM_POWERBROADCAST if w == RESUMED => with_app(|a| { a.worker.reconnect(); a.deep.reconnect(); Act::None }),
+        WM_POWERBROADCAST if w == RESUMED => with_app(|a| { a.worker.reconnect(); a.deep.reconnect(); a.check_schedule(); Act::None }),
         WM_ENDSESSION if w != 0 => perform(Act::Quit),
         _ => {
             thread_local! { static TASKBAR: u32 = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) }; }
-            if msg == TASKBAR.with(|t| *t) { with_app(|a| { if a.settings.show_tray { a.tray(0, false); } Act::None }); }
+            if msg == TASKBAR.with(|t| *t) { with_app(|a| { if a.settings.show_tray { a.tray(0, None); } Act::None }); }
             return DefWindowProcW(h, msg, w, l);
         }
     }
@@ -735,8 +1071,16 @@ unsafe extern "system" fn host_proc(h: H, msg: u32, w: usize, l: isize) -> isize
 }
 
 unsafe fn tray_menu(h: H) {
+    const CHECKED: u32 = 8;
+    const SEPARATOR: u32 = 0x800;
+    let (names, active) = APP.with(|a| a.borrow().as_ref().map(|a| (a.settings.profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), a.settings.profile.clone()))).unwrap_or_default();
     let m = CreatePopupMenu();
     AppendMenuW(m, 0, 1, wide("Open").as_ptr());
+    if !names.is_empty() {
+        AppendMenuW(m, SEPARATOR, 0, std::ptr::null());
+        for (i, n) in names.iter().enumerate() { AppendMenuW(m, if *n == active { CHECKED } else { 0 }, 100 + i, wide(&n.replace('&', "&&")).as_ptr()); }
+        AppendMenuW(m, SEPARATOR, 0, std::ptr::null());
+    }
     AppendMenuW(m, 0, 2, wide("Quit").as_ptr());
     let mut p = POINT::default();
     GetCursorPos(&mut p);
@@ -744,7 +1088,7 @@ unsafe fn tray_menu(h: H) {
     const RETURN_CHOICE: u32 = 0x100;
     let choice = TrackPopupMenu(m, RETURN_CHOICE, p.x, p.y, 0, h, std::ptr::null());
     DestroyMenu(m);
-    match choice { 1 => open_window(), 2 => perform(Act::Quit), _ => {} }
+    match choice { 1 => open_window(), 2 => perform(Act::Quit), n if n >= 100 => perform(Act::UseProfile(n as usize - 100)), _ => {} }
 }
 
 /// `--pick <window> <folder>`: shows the file window and prints the chosen path.
@@ -752,8 +1096,10 @@ fn pick_file(args: &[String]) {
     use std::io::Write;
     const EXPLORER_EXISTING_KEEP_DIR: u32 = 0x80000 | 0x1000 | 0x800 | 0x8 | 4;
     let mut file = vec![0u16; 32768];
-    let filter = wide("GIFs, images and videos\0*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.mp4;*.m4v;*.mov;*.mkv;*.wmv;*.avi\0All files\0*.*\0");
-    let (title, dir) = (wide("Choose a GIF, image or video"), wide(args.get(2).map_or("", |s| s)));
+    let apps = args.iter().any(|a| a == "--apps");
+    let filter = wide(if apps { "Programs\0*.exe\0" } else { "GIFs, images and videos\0*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.mp4;*.m4v;*.mov;*.mkv;*.wmv;*.avi\0All files\0*.*\0" });
+    let title = wide(if apps { "Choose a game or app" } else { "Choose a GIF, image or video" });
+    let dir = wide(args.get(2).map_or("", |s| s));
     unsafe {
         CoInitializeEx(std::ptr::null_mut(), 2);
         let mut o: OPENFILENAMEW = std::mem::zeroed();
