@@ -7,7 +7,7 @@
 //! The screen keeps nothing. The PC sends every picture as a JPEG of 480 x 854, about 30 a second
 //! at most, so GIFs, the temperature screen and web pages are all drawn here and streamed.
 
-use crate::cpu::Reading;
+use crate::cpu::{Reading, Smoother};
 use crate::media::{self, MediaFile};
 use crate::paint::{rc, Align, Canvas, Font};
 use crate::util::log;
@@ -257,7 +257,7 @@ impl Screen {
         let shared: Shared = Arc::new((Mutex::new(w), Condvar::new()));
         let s = shared.clone();
         let thread = std::thread::Builder::new().name("LT360".into()).stack_size(256 * 1024).spawn(move || {
-            Run { shared: s, open: Box::new(open), read_cpu: Box::new(read_cpu), tell: Box::new(tell), readings: Readings::default(), next_cpu: Instant::now(), content: Content::None, sent: None, canvas: None }.run()
+            Run { shared: s, open: Box::new(open), read_cpu: Box::new(read_cpu), tell: Box::new(tell), readings: Readings::default(), cpu: Smoother::default(), next_cpu: Instant::now(), content: Content::None, sent: None, canvas: None }.run()
         }).expect("no thread");
         Screen { shared, thread: Some(thread) }
     }
@@ -347,6 +347,8 @@ struct Run {
     read_cpu: Box<dyn FnMut() -> Reading>,
     tell: Box<dyn Fn(Event)>,
     readings: Readings,
+    /// Rides out a missed reading for a few seconds, as the fan curves do, so the screen doesn't flash "--".
+    cpu: Smoother,
     next_cpu: Instant,
     content: Content,
     /// When the last picture went out, and whether one has since the content changed.
@@ -428,7 +430,8 @@ impl Run {
         let now = Instant::now();
         if now >= self.next_cpu {
             self.next_cpu = now + SECOND;
-            let r = (self.read_cpu)();
+            let mut r = (self.read_cpu)();
+            r.temp = self.cpu.next(r.temp);
             (self.readings.cpu, self.readings.power) = (r.temp, r.power);
             (self.tell)(Event::Cpu(r));
         }

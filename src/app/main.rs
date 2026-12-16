@@ -599,7 +599,12 @@ impl App {
                 Msg::WebPicture(png) => if self.settings.screen == LcdKind::Web && self.showing() == window::Show::Web { self.web_picture(&png) },
                 Msg::WebProblem(e) => self.set_info(&e, true),
                 Msg::WebLoaded => if self.settings.screen == LcdKind::Web && (self.info.1 || self.deep_only()) { self.set_info("", false) },
-                Msg::Deep(deepcool::Event::Link(l, d)) => { (self.deep_link, self.deep_detail) = (l, d); self.sync_preview(); self.redraw(); }
+                Msg::Deep(deepcool::Event::Link(l, d)) => {
+                    (self.deep_link, self.deep_detail) = (l, d);
+                    if l != Link::Connected && self.link != Link::Connected { self.cpu_now = Reading::default(); }
+                    self.sync_preview();
+                    self.redraw();
+                }
                 // Without a Kraken, the readings come from here.
                 Msg::Deep(deepcool::Event::Cpu(r)) => if self.link != Link::Connected {
                     web::readings(None, r.temp);
@@ -617,7 +622,14 @@ impl App {
             Event::Link(l, d) => {
                 self.link = l;
                 self.link_detail = d;
-                if l != Link::Connected { self.status = None; self.cpu = None; self.cpu_now = Reading::default(); self.deep.set_liquid(None); }
+                if l != Link::Connected {
+                    self.status = None;
+                    self.cpu = None;
+                    self.deep.set_liquid(None);
+                    // Without a Kraken the DeepCool screen gives the reading. The search for a Kraken says
+                    // "not found" every few seconds, which used to clear it and made the CPU show "--".
+                    if self.deep_link != Link::Connected { self.cpu_now = Reading::default(); }
+                }
                 if let Some(w) = &mut self.win { w.products = if l == Link::NotFound { diag::nzxt_products() } else { vec![] }; }
                 self.sync_preview();
                 self.redraw();
