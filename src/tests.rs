@@ -5,6 +5,7 @@ use crate::cpu::{self, Reading, Smoother};
 use crate::curve::*;
 use crate::device::*;
 use crate::light::{self, Light, Mode, Pace, Zone};
+use crate::lianli::{Hub, SimHub};
 use crate::media::*;
 use crate::settings::Settings;
 use crate::sim::{Sim, SimPipe};
@@ -444,7 +445,7 @@ fn smoothing_and_shared_memory() {
 fn worker(p: &SimPipe, cpu: Arc<Mutex<Option<f64>>>, tell: impl Fn(Event) + Send + 'static) -> Worker {
     let q = p.clone();
     dir();
-    Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(d) }), move || Reading { temp: *cpu.lock().unwrap(), detail: "test".into(), power: None }, tell)
+    Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(d) }), || Ok(None), move || Reading { temp: *cpu.lock().unwrap(), detail: "test".into(), power: None }, tell)
 }
 
 #[test]
@@ -651,4 +652,87 @@ fn versions() {
     assert!(util::newer("2.5.0-alpha.4", "2.5.0-alpha.3"));
     assert!(!util::newer("2.5.0-alpha.3", "2.5.0"));
     assert!(!util::newer("junk", "2.4.3"));
+}
+
+#[test]
+fn lian_li_commands() {
+    let h = SimHub::default();
+    let mut hub = Hub::new(Box::new(h.clone()), 0xA102).unwrap();
+    {
+        let s = h.state.lock().unwrap();
+        assert_eq!(s.sent[..4], [vec![0xE0, 0x10, 0x62, 0x10], vec![0xE0, 0x10, 0x62, 0x20], vec![0xE0, 0x10, 0x62, 0x40], vec![0xE0, 0x10, 0x62, 0x80]], "all four groups taken from the motherboard");
+        assert_eq!(s.motherboard, [false; 4]);
+    }
+    hub.set_duty(55).unwrap();
+    assert_eq!(h.state.lock().unwrap().sent.last().unwrap(), &vec![0xE0, 0x23, 0, 55]);
+    hub.set_duty(0).unwrap();
+    assert_eq!(h.state.lock().unwrap().speed, [10; 4], "never below the speed SL-INF fans keep turning at");
+    hub.set_duty(100).unwrap();
+    let r = hub.rpm().unwrap();
+    assert!(r.iter().all(|&v| (2094..=2106).contains(&v)), "{r:?}");
+    assert!((2094..=2106).contains(&Hub::mean_rpm(&r)));
+    assert_eq!(Hub::mean_rpm(&[0, 1000, 0, 2000]), 1500);
+    hub.motherboard(true).unwrap();
+    assert_eq!(h.state.lock().unwrap().motherboard, [true; 4]);
+    h.state.lock().unwrap().gone = true;
+    assert!(hub.set_duty(50).is_err());
+}
+
+#[test]
+fn worker_drives_lian_li_hub() {
+    let p = pipe();
+    sim(&p).fixed_temp = Some(30.0);
+    let h = SimHub::default();
+    let cpu = Arc::new(Mutex::new(Some(40.0)));
+    let (last, hub_news) = (Arc::new(Mutex::new(Status::default())), Arc::new(Mutex::new(None)));
+    let (l, n) = (last.clone(), hub_news.clone());
+    let q = p.clone();
+    let hh = h.clone();
+    let c2 = cpu.clone();
+    dir();
+    let mut w = Worker::start(move || Device::new(Box::new(q.clone())).map(Some), move || Hub::new(Box::new(hh.clone()), 0xA102).map(Some),
+        move || Reading { temp: *c2.lock().unwrap(), detail: "test".into(), power: None },
+        move |e| match e { Event::Status(s) => *l.lock().unwrap() = s, Event::Hub(x) => *n.lock().unwrap() = Some(x), _ => {} });
+    w.watch(true);
+    w.use_hub(true);
+    w.set_speed(Channel::Fan, Plan { cpu: Some(vec![c(20, 20), c(100, 100)]), liquid: vec![c(20, 33)] });
+    w.set_speed(Channel::Pump, Plan { cpu: None, liquid: vec![c(20, 70)] });
+    sleep(2500);
+    let speed = || h.state.lock().unwrap().speed;
+    assert_eq!(speed(), [40; 4], "the hub follows the CPU");
+    assert_eq!(*hub_news.lock().unwrap(), Some(Some(Ok("UNI HUB SL-INF".to_string()))));
+    { let s = *last.lock().unwrap(); assert!(s.fan_duty == 40 && (830..=850).contains(&s.fan_rpm) && s.pump_duty == 70, "{s:?}"); }
+    let kraken_fan = sim(&p).sent.iter().filter(|m| m[0] == 0x72 && m[1] == 2).count();
+    assert_eq!(kraken_fan, 0, "the Kraken's fan header is left alone");
+    *cpu.lock().unwrap() = Some(90.0);
+    sleep(9000);
+    assert!(speed().iter().all(|&v| v >= 85), "speeds up under load: {:?}", speed());
+    *cpu.lock().unwrap() = None;
+    sleep(8000);
+    assert_eq!(speed(), [33; 4], "without a reading it follows the liquid");
+    h.state.lock().unwrap().gone = true;
+    sleep(3000);
+    assert!(matches!(*hub_news.lock().unwrap(), Some(Some(Err(_)))), "an unplugged hub is reported");
+    h.state.lock().unwrap().gone = false;
+    sleep(6000);
+    assert!(matches!(*hub_news.lock().unwrap(), Some(Some(Ok(_)))), "and found again");
+    w.use_hub(false);
+    sleep(1500);
+    assert_eq!(h.state.lock().unwrap().motherboard, [true; 4], "handed back to the motherboard");
+    assert!(sim(&p).sent.iter().any(|m| m[0] == 0x72 && m[1] == 2), "the Kraken drives the fans again");
+    assert_eq!(*hub_news.lock().unwrap(), Some(None));
+    w.use_hub(true);
+    *cpu.lock().unwrap() = Some(60.0);
+    sleep(2500);
+    assert_eq!(speed(), [60; 4]);
+    w.stop();
+    assert_eq!(speed(), [33; 4], "closing leaves the hub at the liquid curve's speed");
+}
+
+#[test]
+fn lian_li_setting() {
+    let mut s = Settings::default();
+    assert!(!Settings::parse(&s.text()).unwrap().lian_li);
+    s.lian_li = true;
+    assert!(Settings::parse(&s.text()).unwrap().lian_li);
 }

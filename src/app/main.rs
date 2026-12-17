@@ -112,6 +112,8 @@ pub struct App {
     pub link: Link,
     pub link_detail: String,
     pub status: Option<Status>,
+    /// The Lian Li hub's name, or why it does not drive the fans; None while the fans are on the Kraken.
+    pub hub: Option<Result<String, String>>,
     pub cpu: Option<f64>,
     pub cpu_now: Reading,
     pub lights: Option<(usize, usize)>,
@@ -216,19 +218,21 @@ fn start(demo: bool) {
     let worker = if demo {
         let pipe = sim::SimPipe::default();
         pipe.sim.lock().unwrap().save_live = Some(folder().join("live.jpg"));
-        Worker::start(move || Device::new(Box::new(pipe.clone())).map(Some), sim::cpu, tell_worker)
+        let hub = kraken::lianli::SimHub::default();
+        Worker::start(move || Device::new(Box::new(pipe.clone())).map(Some), move || kraken::lianli::Hub::new(Box::new(hub.clone()), 0xA102).map(Some), sim::cpu, tell_worker)
     } else {
         let mut sensor = cpu::Reader::new(cpu::SHARED_NAME);
-        Worker::start(|| usb::Usb::open()?.map(|u| Device::new(Box::new(u))).transpose(), move || sensor.read(), tell_worker)
+        Worker::start(|| usb::Usb::open()?.map(|u| Device::new(Box::new(u))).transpose(), kraken::lianli::UsbHub::open, move || sensor.read(), tell_worker)
     };
     let settings = Settings::load();
     let mut app = App {
-        host, worker, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None,
+        host, worker, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
         convert_job: Default::default(), preview_job: Default::default(), picking: false, win: None, place: None, choice: None, settings,
         auto: None, dark: None, update: None, update_told: false,
     };
+    app.worker.use_hub(app.settings.lian_li);
     app.send_speed(Channel::Pump);
     app.send_speed(Channel::Fan);
     app.send_lights();
@@ -520,6 +524,14 @@ impl App {
     pub fn save_soon(&self) { unsafe { SetTimer(self.host, SAVE_TIMER, 400, 0) }; }
     pub fn speed_soon(&self, ch: Channel) { unsafe { SetTimer(self.host, PUMP_TIMER + ch as usize, 250, 0) }; self.save_soon(); }
     fn send_speed(&self, ch: Channel) { self.worker.set_speed(ch, if ch == Channel::Pump { &self.settings.pump } else { &self.settings.fan }.plan(ch)); }
+    /// Moves the fans between the Kraken's fan header and a Lian Li hub.
+    pub fn fan_controller_changed(&mut self) {
+        log(&format!("Fans: {}", if self.settings.lian_li { "Lian Li hub" } else { "Kraken" }));
+        if !self.settings.lian_li { self.hub = None; }
+        self.worker.use_hub(self.settings.lian_li);
+        self.save_soon();
+        self.redraw();
+    }
     fn send_lights(&self) { self.worker.set_lights(self.settings.ring_light.clone(), self.settings.fan_lighting().clone()); }
     pub fn lights_changed(&self) { self.send_lights(); self.save_soon(); }
 
@@ -898,6 +910,7 @@ impl App {
                 self.redraw();
             }
             Event::Lights(r, f) => { self.lights = Some((r, f)); self.redraw(); }
+            Event::Hub(h) => { self.hub = h; self.redraw_live(); }
         }
     }
 

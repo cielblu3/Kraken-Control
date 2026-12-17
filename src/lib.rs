@@ -7,6 +7,7 @@ pub mod curve;
 pub mod device;
 pub mod diag;
 pub mod install;
+pub mod lianli;
 pub mod light;
 pub mod media;
 pub mod paint;

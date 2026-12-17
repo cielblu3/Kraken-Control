@@ -1,0 +1,256 @@
+//! Lian Li UNI FAN hubs (UNI HUB SL, AL, SL-INF and their V2 models, USB 0cf2), as another place
+//! to drive the fans from, for people who do not use the fans that came with the Kraken.
+//! The protocol facts come from the uni-sync, liquidctl and lian-li-linux projects; see README.
+//! Every hub has four fan groups. All four get the same speed, the one the fan curve asks for.
+
+use crate::util::*;
+use crate::win::*;
+use std::ptr::null_mut;
+use std::time::Duration;
+
+pub const VENDOR: u32 = 0x0CF2;
+const REPORT: u8 = 0xE0;
+const GROUPS: u8 = 4;
+/// A pause after each command: others saw commands sent closer together get lost.
+const PAUSE: Duration = Duration::from_millis(20);
+
+/// The hubs known to speak this protocol, by product id.
+pub fn name(product: u32) -> Option<&'static str> {
+    Some(match product {
+        0x7750 | 0xA100 => "UNI HUB SL",
+        0xA101 => "UNI HUB AL",
+        0xA102 => "UNI HUB SL-INF",
+        0xA103 | 0xA105 => "UNI HUB SL V2",
+        0xA104 => "UNI HUB AL V2",
+        _ => return None,
+    })
+}
+
+fn v2(product: u32) -> bool { matches!(product, 0xA103..=0xA105) }
+
+/// The lowest speed the hub's fans keep turning at, in percent of their top speed:
+/// SL and AL fans run from 800 of 1900 rpm, SL-INF from 200 of 2100, the V2 fans from 250 of 2000.
+pub fn min_duty(product: u32) -> i32 {
+    match product {
+        0x7750 | 0xA100 | 0xA101 => 42,
+        0xA102 => 10,
+        _ => 13,
+    }
+}
+
+/// The command that hands a group to the motherboard's fan header, or takes it back.
+fn sync_command(product: u32) -> u8 {
+    match product {
+        0x7750 | 0xA100 => 0x31,
+        0xA101 => 0x42,
+        _ => 0x62,
+    }
+}
+
+/// The connection to a hub, real or simulated. Reports start with their id, 0xE0.
+pub trait HubPipe: Send {
+    fn send(&mut self, report: &[u8]) -> Result<(), String>;
+    /// The hub's input report, id included.
+    fn input(&mut self) -> Result<Vec<u8>, String>;
+}
+
+pub struct Hub {
+    pipe: Box<dyn HubPipe>,
+    pub product: u32,
+    /// The speed last sent, in percent.
+    pub duty: Option<i32>,
+}
+
+impl Hub {
+    /// Takes all four groups away from the motherboard, so this program sets their speed.
+    pub fn new(pipe: Box<dyn HubPipe>, product: u32) -> Result<Hub, String> {
+        let mut h = Hub { pipe, product, duty: None };
+        h.motherboard(false)?;
+        log(&format!("Lian Li hub ready: {} (0cf2:{product:04x})", h.name()));
+        Ok(h)
+    }
+
+    pub fn name(&self) -> &'static str { name(self.product).unwrap_or("Lian Li hub") }
+
+    fn send(&mut self, r: &[u8]) -> Result<(), String> {
+        let done = self.pipe.send(r);
+        std::thread::sleep(PAUSE);
+        done
+    }
+
+    /// Lets the motherboard's fan header drive the fans (on), or this program (off).
+    pub fn motherboard(&mut self, on: bool) -> Result<(), String> {
+        let sub = sync_command(self.product);
+        for g in 0..GROUPS { self.send(&[REPORT, 0x10, sub, (0x10 << g) | ((on as u8) << g)])?; }
+        if on { self.duty = None; }
+        Ok(())
+    }
+
+    /// Sets every group to a speed in percent. The hub keeps it until told otherwise.
+    pub fn set_duty(&mut self, duty: i32) -> Result<(), String> {
+        let b = duty.clamp(min_duty(self.product), 100) as u8;
+        for g in 0..GROUPS { self.send(&[REPORT, 0x20 | g, 0, b])?; }
+        self.duty = Some(duty);
+        Ok(())
+    }
+
+    /// The speed of each group in rpm.
+    pub fn rpm(&mut self) -> Result<[i32; 4], String> {
+        self.send(&[REPORT, 0x50, 0x00])?;
+        let r = self.pipe.input()?;
+        let at = if v2(self.product) { 2 } else { 1 };
+        if r.len() < at + 8 { return Err("The Lian Li hub sent a short report.".into()); }
+        Ok(std::array::from_fn(|i| u16::from_be_bytes([r[at + 2 * i], r[at + 2 * i + 1]]) as i32))
+    }
+
+    /// One number for the window: the mean of the groups that turn.
+    pub fn mean_rpm(rpm: &[i32; 4]) -> i32 {
+        let on: Vec<i32> = rpm.iter().copied().filter(|&r| r > 0).collect();
+        if on.is_empty() { 0 } else { on.iter().sum::<i32>() / on.len() as i32 }
+    }
+}
+
+// ---- the real hub ----------------------------------------------------------
+
+/// HID interface paths of all Lian Li hubs Windows sees.
+pub fn find() -> Vec<String> {
+    let mut hid = GUID::default();
+    unsafe { HidD_GetHidGuid(&mut hid) };
+    let mut v = crate::usb::interface_paths(&hid);
+    v.retain(|p| p.to_lowercase().contains("vid_0cf2"));
+    v
+}
+
+fn product_of(path: &str) -> Option<u32> { u32::from_str_radix(path.to_lowercase().split("pid_").nth(1)?.get(..4)?, 16).ok() }
+
+/// Product ids of the Lian Li devices Windows sees, such as "a102".
+pub fn products() -> Vec<String> {
+    let mut ids: Vec<String> = find().iter().filter_map(|p| product_of(p)).map(|p| format!("{p:04x}")).collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+pub struct UsbHub { file: H, event: H, feature: usize, output: usize, input: usize, use_output: bool }
+
+impl Drop for UsbHub { fn drop(&mut self) { unsafe { CloseHandle(self.file); CloseHandle(self.event); } } }
+
+impl UsbHub {
+    /// Opens the first known hub. None when there is none.
+    pub fn open() -> Result<Option<Hub>, String> {
+        let mut problem = None;
+        for path in find() {
+            let Some(product) = product_of(&path).filter(|&p| name(p).is_some()) else { continue };
+            match Self::open_path(&path) {
+                Ok(u) => return Hub::new(Box::new(u), product).map(Some),
+                Err(e) => { log(&format!("Lian Li interface not opened: {e}")); problem = Some(e); }
+            }
+        }
+        match problem {
+            Some(e) => Err(format!("The Lian Li hub was found but could not be opened: {e}")),
+            None => Ok(None),
+        }
+    }
+
+    fn open_path(path: &str) -> Result<UsbHub, String> {
+        let file = crate::usb::open_path(path).map_err(error_text)?;
+        let mut u = UsbHub { file, event: unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) }, feature: 0, output: 0, input: 0, use_output: false };
+        let mut caps: HIDP_CAPS = [0; 32];
+        unsafe {
+            let mut data = null_mut();
+            if HidD_GetPreparsedData(file, &mut data) == 0 { return Err("The hub did not describe its reports.".into()); }
+            HidP_GetCaps(data, &mut caps);
+            HidD_FreePreparsedData(data);
+        }
+        (u.input, u.output, u.feature) = (caps[2] as usize, caps[3] as usize, caps[4] as usize);
+        log(&format!("Lian Li HID opened: input {}, output {}, feature {} bytes, usage page 0x{:X}", u.input, u.output, u.feature, caps[1]));
+        if u.feature < 7 && u.output < 7 { return Err("Not the hub's control interface.".into()); }
+        u.use_output = u.feature < 7;
+        Ok(u)
+    }
+
+    fn write_output(&mut self, report: &[u8]) -> Result<(), String> {
+        const IO_PENDING: u32 = 997;
+        let mut buf = vec![0u8; self.output];
+        buf[..report.len().min(self.output)].copy_from_slice(&report[..report.len().min(self.output)]);
+        let mut ov = OVERLAPPED { internal: 0, internal_high: 0, offset: 0, offset_high: 0, event: self.event };
+        unsafe {
+            if WriteFile(self.file, buf.as_ptr(), buf.len() as u32, null_mut(), &mut ov) == 0 && last_error() != IO_PENDING { return Err(error_text(last_error())); }
+            if WaitForSingleObject(self.event, 1000) != 0 { CancelIoEx(self.file, &mut ov); }
+            let mut moved = 0;
+            if GetOverlappedResult(self.file, &mut ov, &mut moved, 1) == 0 { return Err(error_text(last_error())); }
+        }
+        Ok(())
+    }
+}
+
+impl HubPipe for UsbHub {
+    /// L-Connect sends feature reports; uni-sync sends the same bytes as output reports. Feature
+    /// reports are tried first, and output reports from the first refusal on, if the hub has them.
+    fn send(&mut self, report: &[u8]) -> Result<(), String> {
+        if !self.use_output {
+            let mut buf = vec![0u8; self.feature];
+            let n = report.len().min(self.feature);
+            buf[..n].copy_from_slice(&report[..n]);
+            if unsafe { HidD_SetFeature(self.file, buf.as_mut_ptr(), buf.len() as u32) } != 0 { return Ok(()); }
+            let e = error_text(last_error());
+            if self.output < 7 { return Err(format!("The Lian Li hub refused a command: {e}")); }
+            log(&format!("Lian Li hub: feature report refused ({e}), using output reports"));
+            self.use_output = true;
+        }
+        self.write_output(report).map_err(|e| format!("The Lian Li hub refused a command: {e}"))
+    }
+
+    fn input(&mut self) -> Result<Vec<u8>, String> {
+        let mut buf = vec![0u8; self.input.max(65)];
+        buf[0] = REPORT;
+        if unsafe { HidD_GetInputReport(self.file, buf.as_mut_ptr(), self.input.max(9) as u32) } == 0 { return Err(format!("Reading the Lian Li hub failed: {}", error_text(last_error()))); }
+        Ok(buf)
+    }
+}
+
+// ---- the simulated hub, for tests and demo mode -----------------------------
+
+#[derive(Clone, Default)]
+pub struct SimHub {
+    pub state: std::sync::Arc<std::sync::Mutex<SimHubState>>,
+}
+
+#[derive(Default)]
+pub struct SimHubState {
+    /// Groups the motherboard drives.
+    pub motherboard: [bool; 4],
+    pub speed: [u8; 4],
+    pub sent: Vec<Vec<u8>>,
+    /// Fail every command, as an unplugged hub does.
+    pub gone: bool,
+}
+
+impl HubPipe for SimHub {
+    fn send(&mut self, r: &[u8]) -> Result<(), String> {
+        let mut s = self.state.lock().unwrap();
+        if s.gone { return Err("The device is not connected. (1167)".into()); }
+        if r[0] != REPORT { return Err("The parameter is incorrect. (87)".into()); }
+        s.sent.push(r.to_vec());
+        match r[1] {
+            0x10 if r[2] == 0x62 => for g in 0..4 { if r[3] & (0x10 << g) != 0 { s.motherboard[g] = r[3] & (1 << g) != 0; } },
+            0x20..=0x23 => s.speed[(r[1] & 3) as usize] = r[3],
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// SL-INF fans: 2100 rpm at 100 %, with a little wobble; the motherboard's groups at 900 rpm.
+    fn input(&mut self) -> Result<Vec<u8>, String> {
+        let s = self.state.lock().unwrap();
+        if s.gone { return Err("The device is not connected. (1167)".into()); }
+        let wobble = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() % 13) as i32;
+        let mut r = vec![0u8; 65];
+        r[0] = REPORT;
+        for g in 0..4 {
+            let rpm = if s.motherboard[g] { 900 } else if s.speed[g] == 0 { 0 } else { s.speed[g] as i32 * 21 + wobble - 6 };
+            r[1 + 2 * g..3 + 2 * g].copy_from_slice(&(rpm.max(0) as u16).to_be_bytes());
+        }
+        Ok(r)
+    }
+}

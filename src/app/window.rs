@@ -23,6 +23,7 @@ const TURN: u32 = 15;
 const BRIGHT: u32 = 20;
 const PUMP: u32 = 100;
 const FAN: u32 = 200;
+const FAN_ON: u32 = 250;
 const TOGETHER: u32 = 300;
 const TEST: u32 = 301;
 const RING_LIGHT: u32 = 400;
@@ -271,15 +272,32 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     if let Some(t) = a.cpu_note() { y += w.ui.note(x + 4.0, y, cw - 8.0, &t, WARN, Align::Left) + 12.0; }
 
     for (i, ch) in [Channel::Pump, Channel::Fan].into_iter().enumerate() {
-        let now = a.status.map(|s| if i == 0 { format!("{} rpm, {}%", s.pump_rpm, s.pump_duty) } else { format!("{} rpm, {}%", s.fan_rpm, s.fan_duty) }).unwrap_or_default();
+        let mut now = a.status.map(|s| if i == 0 { format!("{} rpm, {}%", s.pump_rpm, s.pump_duty) } else { format!("{} rpm, {}%", s.fan_rpm, s.fan_duty) }).unwrap_or_default();
+        let lian_li = i == 1 && a.settings.lian_li;
+        match &a.hub {
+            Some(Err(_)) if lian_li => now = "Lian Li hub not found".into(),
+            None if lian_li && connected => now = "Looking for the hub".into(),
+            _ => {}
+        }
         let s = if i == 0 { &mut a.settings.pump } else { &mut a.settings.fan };
         let temp = if s.source == TempSource::Cpu { a.cpu } else { a.status.map(|s| s.liquid) };
         let (h, changed) = speed_card(&mut w.ui, &mut w.live, &mut w.editors[i], rc(x, y, cw, 0.0), ch, s, &now, temp);
         if changed { a.speed_soon(ch); }
+        if i == 1 {
+            // Where the fans are plugged in: the Kraken's fan header or a Lian Li UNI FAN hub.
+            let fx = x + 18.0 + w.ui.c.measure("Fans", Font::Heading, None).0 + 16.0;
+            if let Some(k) = w.ui.segments(FAN_ON, fx, y + 13.0, &["NZXT", "Lian Li"], Some(a.settings.lian_li as usize)).0 {
+                a.settings.lian_li = k == 1;
+                a.fan_controller_changed();
+            }
+        }
         y += h + 16.0;
     }
     y += lighting_card(a, &mut w, &mut act, rc(x, y, cw, 0.0)) + 12.0;
     y += w.ui.note(x + 4.0, y, cw - 8.0, "Drag the points of a curve to shape it. Double-click adds a point, right-click removes one.\n\nCPU curves need this app running. When it is closed, or the CPU temperature is missing, the cooler follows its liquid with the same preset or your custom liquid curve. Both always run at 100% once the liquid reaches 59°, whatever the Max Speed, to keep the cooler safe.", MUTED, Align::Left) + 12.0;
+    if a.settings.lian_li {
+        y += w.ui.note(x + 4.0, y, cw - 8.0, "Lian Li: the fans on a UNI FAN hub (SL, AL, SL-INF or V2) follow the fan curve while this app runs. Close L-Connect first. When this app closes, the hub keeps the speed the liquid asks for at that moment.", MUTED, Align::Left) + 12.0;
+    }
     w.content = y.max(left) - origin;
 
     let redraw = w.ui.end();

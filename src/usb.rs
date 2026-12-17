@@ -9,7 +9,7 @@ pub const VENDOR: u32 = 0x1E71;
 pub const PRODUCT: u32 = 0x3012;
 
 /// Paths of every present device interface of the given class.
-fn interface_paths(class: &GUID) -> Vec<String> {
+pub(crate) fn interface_paths(class: &GUID) -> Vec<String> {
     let mut out = vec![];
     unsafe {
         const PRESENT_INTERFACES: u32 = 2 | 0x10;
@@ -43,7 +43,7 @@ pub fn find_nzxt() -> Vec<String> {
     v
 }
 
-fn open_path(path: &str) -> Result<H, u32> {
+pub(crate) fn open_path(path: &str) -> Result<H, u32> {
     let h = unsafe { CreateFileW(wide(path).as_ptr(), GENERIC_RW, SHARE_RW, std::ptr::null(), OPEN_EXISTING, OVERLAPPED_FLAG, 0) };
     if h == INVALID { Err(last_error()) } else { Ok(h) }
 }
