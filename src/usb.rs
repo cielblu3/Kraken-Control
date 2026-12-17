@@ -169,10 +169,23 @@ impl Pipe for Usb {
 impl Bulk {
     /// Opens the LCD data interface, or says why it could not.
     fn open() -> Result<Bulk, String> {
-        let tag = format!("vid_{VENDOR:04x}&pid_{PRODUCT:04x}");
+        let (file, usb, pipes) = open_winusb(VENDOR, PRODUCT)?;
+        let pipe = pipes[0];
+        unsafe {
+            const TRANSFER_TIMEOUT: u32 = 3;
+            WinUsb_SetPipePolicy(usb, pipe, TRANSFER_TIMEOUT, 4, &10000);
+        }
+        log(&format!("LCD data interface opened, pipe 0x{pipe:02X}"));
+        Ok(Bulk { file, usb, pipe })
+    }
+}
+
+/// Opens the first WinUSB interface of a device that has bulk OUT pipes, and lists them.
+fn open_winusb(vendor: u32, product: u32) -> Result<(H, H, Vec<u8>), String> {
+        let tag = format!("vid_{vendor:04x}&pid_{product:04x}");
         let mut tried: Vec<String> = vec![];
         let mut problem = "Windows shows no WinUSB interface for the screen.".to_string();
-        for g in Self::classes() {
+        for g in classes(vendor, product) {
             for path in interface_paths(&g) {
                 let p = path.to_lowercase();
                 if !p.contains(&tag) || tried.contains(&p) { continue; }
@@ -193,34 +206,38 @@ impl Bulk {
                         CloseHandle(file);
                         continue;
                     }
-                    let b = Bulk { file, usb, pipe: Self::out_pipe(usb) };
-                    if b.pipe == 0 { continue; }
-                    const TRANSFER_TIMEOUT: u32 = 3;
-                    WinUsb_SetPipePolicy(usb, b.pipe, TRANSFER_TIMEOUT, 4, &10000);
-                    log(&format!("LCD data interface opened, pipe 0x{:02X}", b.pipe));
-                    return Ok(b);
+                    let pipes = out_pipes(usb);
+                    if pipes.is_empty() { WinUsb_Free(usb); CloseHandle(file); continue; }
+                    return Ok((file, usb, pipes));
                 }
             }
         }
         Err(problem)
-    }
+}
 
-    unsafe fn out_pipe(usb: H) -> u8 {
-        const BULK: i32 = 2;
-        let mut d = [0u8; 9];
-        if WinUsb_QueryInterfaceSettings(usb, 0, &mut d) == 0 { return 0; }
-        for i in 0..d[4] {
-            let mut p = WINUSB_PIPE_INFORMATION::default();
-            if WinUsb_QueryPipe(usb, 0, i, &mut p) != 0 && p.kind == BULK && p.id & 0x80 == 0 { return p.id; }
-        }
-        0
+unsafe fn out_pipes(usb: H) -> Vec<u8> {
+    const BULK: i32 = 2;
+    let mut d = [0u8; 9];
+    let mut out = vec![];
+    if WinUsb_QueryInterfaceSettings(usb, 0, &mut d) == 0 { return out; }
+    for i in 0..d[4] {
+        let mut p = WINUSB_PIPE_INFORMATION::default();
+        if WinUsb_QueryPipe(usb, 0, i, &mut p) != 0 && p.kind == BULK && p.id & 0x80 == 0 { out.push(p.id); }
     }
+    out
+}
 
-    /// Classes the interface may be registered under: the device's own, then the generic ones.
-    fn classes() -> Vec<GUID> {
+/// Windows has seen the device since it was installed.
+fn known(vendor: u32, product: u32) -> bool {
+    let prefix = format!("VID_{vendor:04X}&PID_{product:04X}");
+    Key::open(HKLM, r"SYSTEM\CurrentControlSet\Enum\USB").map(|k| k.children()).unwrap_or_default().iter().any(|n| n.to_uppercase().starts_with(&prefix))
+}
+
+/// Classes the interface may be registered under: the device's own, then the generic ones.
+fn classes(vendor: u32, product: u32) -> Vec<GUID> {
         let mut found = vec![];
         let base = r"SYSTEM\CurrentControlSet\Enum\USB";
-        let prefix = format!("VID_{VENDOR:04X}&PID_{PRODUCT:04X}");
+        let prefix = format!("VID_{vendor:04X}&PID_{product:04X}");
         for name in Key::open(HKLM, base).map(|k| k.children()).unwrap_or_default() {
             if !name.to_uppercase().starts_with(&prefix) { continue; }
             let dev = format!(r"{base}\{name}");
@@ -232,8 +249,45 @@ impl Bulk {
             }
         }
         found.push(parse_guid("dee824ef-729b-4a0e-9c14-b7117d33a817").unwrap()); // any WinUSB device
-        found.push(parse_guid("a5dcbf10-6530-11d2-901f-00c04fb951ed").unwrap()); // any USB device
+        found.push(parse_guid(USB_DEVICE).unwrap());
         found
+}
+
+const USB_DEVICE: &str = "a5dcbf10-6530-11d2-901f-00c04fb951ed"; // any USB device
+
+/// A device used only through WinUSB bulk OUT pipes, such as the DeepCool LT360 Vision's screen.
+pub struct WinUsb { file: H, usb: H, pub pipes: Vec<u8> }
+
+impl Drop for WinUsb { fn drop(&mut self) { unsafe { WinUsb_Free(self.usb); CloseHandle(self.file); } } }
+
+unsafe impl Send for WinUsb {}
+
+impl WinUsb {
+    /// Opens the device. None when it is not plugged in.
+    pub fn open(vendor: u32, product: u32) -> Result<Option<WinUsb>, String> {
+        if !known(vendor, product) { return Ok(None); }
+        let tag = format!("vid_{vendor:04x}&pid_{product:04x}");
+        if !interface_paths(&parse_guid(USB_DEVICE).unwrap()).iter().any(|p| p.to_lowercase().contains(&tag)) { return Ok(None); }
+        let (file, usb, pipes) = open_winusb(vendor, product).map_err(|e| {
+            const ACCESS_DENIED: u32 = 5;
+            if e == error_text(ACCESS_DENIED) { "Its screen is in use by another program, such as DeepCool's app. Quit that program.".to_string() }
+            else { format!("Its screen could not be opened: {e} Windows may need a WinUSB driver for it, which DeepCool's app installs.") }
+        })?;
+        for &p in &pipes {
+            const TRANSFER_TIMEOUT: u32 = 3;
+            unsafe { WinUsb_SetPipePolicy(usb, p, TRANSFER_TIMEOUT, 4, &5000) };
+        }
+        Ok(Some(WinUsb { file, usb, pipes }))
+    }
+
+    pub fn write(&self, pipe: u8, mut data: &[u8]) -> Result<(), String> {
+        while !data.is_empty() {
+            let mut sent = 0;
+            if unsafe { WinUsb_WritePipe(self.usb, pipe, data.as_ptr(), data.len() as u32, &mut sent, null_mut()) } == 0 { return Err(error_text(last_error())); }
+            if sent == 0 { return Err("The screen stopped accepting data.".into()); }
+            data = &data[sent as usize..];
+        }
+        Ok(())
     }
 }
 

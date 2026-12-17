@@ -43,7 +43,7 @@ public static class Res {
     }
 
     static byte[] Version(string v, string title) {
-        string[] p = v.Split('.');
+        string[] p = v.Split('-')[0].Split('.'); // a pre-release such as 2.5.0-alpha.1 keeps its numbers
         var f = new MemoryStream(); var w = new BinaryWriter(f);
         foreach (uint x in new uint[] { 0xFEEF04BD, 0x10000 }) w.Write(x);
         for (int i = 0; i < 2; i++) { w.Write(uint.Parse(p[0]) << 16 | uint.Parse(p[1])); w.Write(uint.Parse(p[2]) << 16); }

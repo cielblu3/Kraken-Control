@@ -21,7 +21,7 @@ use kraken::settings::{media_cache, Look, NightMode, Settings, Target};
 use kraken::util::*;
 use kraken::win::*;
 use kraken::worker::{Event, Link, Worker, MEDIA_FILE};
-use kraken::{diag, sim, ui, usb};
+use kraken::{deepcool, diag, layout, sim, ui, usb};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -39,7 +39,7 @@ pub enum Msg {
     Failed(u32, String),
     Picked(Option<String>),
     /// The picture is read, so the "Position and Size" window can open.
-    AreaReady(MediaFile, Area),
+    AreaReady(MediaFile, Area, Option<(usize, usize)>),
     AreaChosen(Option<Area>),
     /// From the web page window: show this page on the screen.
     WebChosen(String),
@@ -47,6 +47,12 @@ pub enum Msg {
     WebPicture(Vec<u8>),
     WebProblem(String),
     WebLoaded,
+    /// From the LCD designer's page: a name, a line break, then what goes with it.
+    Designer(String),
+    /// An answer for the designer's page, once a file window has closed.
+    DesignerReply(String, String),
+    /// From the DeepCool LT360 Vision's screen.
+    Deep(deepcool::Event),
     /// A newer version is out, by its tag.
     Update(String),
     /// A program was chosen to switch profiles for.
@@ -54,7 +60,8 @@ pub enum Msg {
 }
 
 #[derive(Default)]
-pub struct Preview { pub size: usize, pub frames: Vec<Vec<u16>>, pub delays: Vec<u32> }
+/// Frames are size x size, or size x height for a wide screen.
+pub struct Preview { pub size: usize, pub height: usize, pub frames: Vec<Vec<u16>>, pub delays: Vec<u32> }
 
 /// Sends a message and wakes the window thread.
 #[derive(Clone)]
@@ -69,10 +76,12 @@ pub enum Act {
     ChooseFile,
     ChooseArea,
     /// Opens the "Position and Size" window for a picture read on another thread.
-    OpenPicker(MediaFile, Area),
+    OpenPicker(MediaFile, Area, Option<(usize, usize)>),
     /// The menu of saved pictures, at this place in the window.
     SavedMenu(RECT),
     WebPage,
+    /// The LCD designer's window.
+    OpenDesigner,
     /// The drop-down for what the screen shows, at this place in the window.
     ShowMenu(RECT),
     Temperature,
@@ -104,6 +113,10 @@ pub struct App {
     pub host: H,
     pub settings: Settings,
     pub worker: Worker,
+    /// The DeepCool LT360 Vision's screen, which shows the same as the Kraken's.
+    pub deep: deepcool::Screen,
+    pub deep_link: Link,
+    pub deep_detail: String,
     pub demo: bool,
     pub exe: String,
     rx: Receiver<Msg>,
@@ -163,6 +176,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |s: &str| args.iter().any(|a| a == s);
     if args.first().is_some_and(|a| a == "--pick") { return pick_file(&args); }
+    // --demo simulates a Kraken; --lt360 adds a simulated LT360 Vision and --no-kraken leaves the Kraken out.
     let demo = has("--demo");
     let suffix = if demo { ".Demo" } else { "" };
     if demo { let _ = FOLDER.set(std::env::temp_dir().join("KrakenControlDemo")); }
@@ -181,8 +195,9 @@ fn main() {
         }
         let quit = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("{}{suffix}", kraken::install::QUIT_EVENT)).as_ptr());
         log(&format!("Started, version {}, Windows {}{}", kraken::VERSION, diag::windows_version(), if demo { ", demo" } else { "" }));
-        start(demo);
+        start(demo, demo && has("--lt360"), demo && has("--no-kraken"));
         if demo && has("--update-test") { with_app(|a| { a.tell.send(Msg::Update("v9.9.9".into())); Act::None }); }
+        if demo && has("--designer") { perform(Act::OpenDesigner); }
         if !has("--minimized") { open_window(); }
         if let Some(f) = args.iter().find(|a| !a.starts_with("--") && Path::new(a).is_file()) { with_app(|a| { a.open_media(f, true, None); Act::None }); }
 
@@ -203,7 +218,7 @@ fn main() {
     }
 }
 
-fn start(demo: bool) {
+fn start(demo: bool, lt360: bool, no_kraken: bool) {
     let host = unsafe {
         let class = wide("KrakenControlHost");
         let inst = GetModuleHandleW(std::ptr::null());
@@ -215,7 +230,19 @@ fn start(demo: bool) {
     let tell = Tell { tx, host };
     let t = tell.clone();
     let tell_worker = move |e| t.send(Msg::Worker(e));
-    let worker = if demo {
+    let t = tell.clone();
+    let tell_deep = move |e| t.send(Msg::Deep(e));
+    let deep = if demo {
+        let screen = deepcool::SimScreen::default();
+        screen.0.lock().unwrap().save_to = Some(folder().join("lt360.jpg"));
+        deepcool::Screen::start(move || Ok(lt360.then(|| Box::new(screen.clone()) as Box<dyn deepcool::Pipe>)), sim::cpu, tell_deep)
+    } else {
+        let mut sensor = cpu::Reader::new(cpu::SHARED_NAME);
+        deepcool::Screen::start(deepcool::open_usb, move || sensor.read(), tell_deep)
+    };
+    let worker = if demo && no_kraken {
+        Worker::start(|| Ok(None), || Ok(None), sim::cpu, tell_worker)
+    } else if demo {
         let pipe = sim::SimPipe::default();
         pipe.sim.lock().unwrap().save_live = Some(folder().join("live.jpg"));
         let hub = kraken::lianli::SimHub::default();
@@ -226,7 +253,7 @@ fn start(demo: bool) {
     };
     let settings = Settings::load();
     let mut app = App {
-        host, worker, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
+        host, worker, deep, deep_link: Link::Searching, deep_detail: String::new(), demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
         convert_job: Default::default(), preview_job: Default::default(), picking: false, win: None, place: None, choice: None, settings,
@@ -240,7 +267,8 @@ fn start(demo: bool) {
     if s.brightness >= 0 || s.orientation >= 0 { app.worker.set_panel(s.brightness, s.orientation); }
     web::set_frame_rate(s.web_fps);
     let mut convert = false;
-    if s.screen == LcdKind::Web { app.worker.show(LcdKind::Web); web::show(&s.web, app.worker.frames(), app.tell.clone()); }
+    app.deep_sync();
+    if s.screen == LcdKind::Web { app.worker.show(LcdKind::Web); web::show(&s.web, app.screen_canvas(), app.frames(), app.tell.clone()); }
     else if s.screen == LcdKind::Temperature { app.worker.show(s.screen); }
     else if s.screen != LcdKind::None {
         // Without the converted picture, which an app's picture replaced at the last quit, make it again.
@@ -267,8 +295,9 @@ fn open_window() {
         a.info = Default::default();
         a.progress = None;
         a.win = Some(Win::new(a.place));
+        let wide = a.preview_wide();
         let on = !a.demo && kraken::util::autostart::is_on(&a.exe);
-        if let Some(w) = &mut a.win { w.autostart = on; }
+        if let Some(w) = &mut a.win { w.wide = wide; w.autostart = on; }
         a.worker.watch(true);
         let s = &a.settings;
         if matches!(s.screen, LcdKind::Gif | LcdKind::Static) {
@@ -338,23 +367,24 @@ pub fn perform(act: Act) {
             if !Path::new(&s.media).is_file() { a.set_info("Choose a GIF or image first.", false); return Act::None; }
             // A video takes a moment to read, so it is read on another thread.
             let (path, area, fill, tell) = (s.media.clone(), s.area, s.fill, a.tell.clone());
+            let shape = a.deep_only().then(|| deepcool::canvas(a.turns()));
             a.picking = true;
             std::thread::spawn(move || match MediaFile::open(Path::new(&path)) {
                 Ok(m) => {
-                    let (w, h) = (m.width as f64, m.height as f64);
-                    let start = area.unwrap_or(if fill { Area::filled_for(w, h, 1.0) } else { Area::whole(w, h) });
-                    tell.send(Msg::AreaReady(m, start));
+                    let (w, h, aspect) = (m.width as f64, m.height as f64, shape.map_or(1.0, |(sw, sh)| sw as f64 / sh as f64));
+                    let start = area.unwrap_or(if fill { Area::filled_for(w, h, aspect) } else { Area::whole_for(w, h, aspect) });
+                    tell.send(Msg::AreaReady(m, start, shape));
                 }
                 Err(e) => { tell.send(Msg::AreaChosen(None)); tell.send(Msg::Failed(0, e)); }
             });
             Act::None
         }),
-        Act::OpenPicker(m, start) => {
+        Act::OpenPicker(m, start, shape) => {
             let Some((owner, tell)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, a.tell.clone())))) else {
                 with_app(|a| { a.picking = false; Act::None });
                 return;
             };
-            picker::open(owner, m, start, None, tell);
+            picker::open(owner, m, start, shape, tell);
         }
         Act::SavedMenu(r) => {
             let Some((owner, saved, now)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, a.settings.saved.clone(), a.settings.media.clone())))) else { return };
@@ -372,19 +402,24 @@ pub fn perform(act: Act) {
             });
         }
         Act::WebPage => {
-            let Some((url, tell)) = APP.with(|a| a.borrow().as_ref().map(|a| (a.settings.web.clone(), a.tell.clone()))) else { return };
+            let Some((url, tell)) = APP.with(|a| a.borrow().as_ref().map(|a| (a.settings.web_custom.clone(), a.tell.clone()))) else { return };
             web::open_setup(&url, tell);
         }
+        Act::OpenDesigner => {
+            let Some((canvas, tell)) = APP.with(|a| a.borrow().as_ref().map(|a| (a.cooler_canvas(), a.tell.clone()))) else { return };
+            web::open_designer(canvas, tell);
+        }
         Act::ShowMenu(r) => {
-            let Some((owner, now)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, a.showing())))) else { return };
-            let Some(show) = window::show_menu(owner, r, now) else { return };
+            let Some((owner, now, deep_only)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, a.showing(), a.deep_only())))) else { return };
+            let Some(show) = window::show_menu(owner, r, now, deep_only) else { return };
             let next = ask(|a| {
                 a.choice = Some(show);
                 a.redraw();
                 match show {
                     window::Show::Temperature => Act::Temperature,
-                    window::Show::Web if a.settings.web.is_empty() => Act::WebPage,
-                    window::Show::Web => { let u = a.settings.web.clone(); a.show_web(u); Act::None }
+                    window::Show::Web if a.settings.web_custom.is_empty() => Act::WebPage,
+                    window::Show::Web => { let u = a.settings.web_custom.clone(); a.show_web(u); Act::None }
+                    window::Show::Designer => { a.show_web(layout::URL.to_string()); Act::OpenDesigner }
                     window::Show::Picture if Path::new(&a.settings.media).is_file() && !matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static) => {
                         let (p, area) = (a.settings.media.clone(), a.settings.area);
                         a.open_media(&p, true, area);
@@ -401,7 +436,8 @@ pub fn perform(act: Act) {
         Act::FrameRate(n) => with_app(|a| { a.settings.web_fps = n; web::set_frame_rate(n); a.save_soon(); a.redraw(); Act::None }),
         Act::Turn(t) => with_app(|a| { a.set_turns(t); Act::None }),
         Act::CopyReport => {
-            let text = diag::report().replacen("\r\n\r\nLog:", &format!("\r\nGraphics card: {}\r\n\r\nLog:", gpu::describe()), 1);
+            let deep = APP.with(|a| a.borrow().as_ref().map(|a| a.deep_state())).unwrap_or_default();
+            let text = diag::report().replacen("\r\n\r\nLog:", &format!("\r\nGraphics card: {}\r\n{}: {deep}\r\n\r\nLog:", gpu::describe(), deepcool::NAME), 1);
             with_app(|a| { if let Some(w) = &mut a.win { w.say_copied(diag::copy_to_clipboard(w.hwnd, &text)); } Act::None });
         }
         Act::Color { fans, index, color } => {
@@ -512,11 +548,78 @@ impl App {
     /// What the drop-down shows.
     pub fn showing(&self) -> window::Show {
         self.choice.unwrap_or(match self.settings.screen {
+            LcdKind::Web if layout::is_designer(&self.settings.web) => window::Show::Designer,
             LcdKind::Web => window::Show::Web,
             LcdKind::Temperature => window::Show::Temperature,
             _ => window::Show::Picture,
         })
     }
+
+    /// Tells the LT360 Vision's screen what to show.
+    pub fn deep_sync(&self) {
+        let s = &self.settings;
+        let source = match s.screen {
+            LcdKind::Web => deepcool::Source::Web,
+            LcdKind::Temperature => deepcool::Source::Temperature,
+            LcdKind::Gif | LcdKind::Static if Path::new(&s.media).is_file() => deepcool::Source::Picture { path: s.media.clone(), fill: s.fill, area: s.area },
+            _ => deepcool::Source::Off,
+        };
+        self.deep.show(source, self.turns());
+        self.deep.set_brightness(self.dark.unwrap_or(self.brightness()));
+    }
+
+    /// The preview takes the LT360 Vision's wide shape when that is the cooler connected.
+    /// With a Kraken, or with nothing connected, it stays the Kraken's round screen.
+    pub fn preview_wide(&self) -> bool { self.deep_only() }
+
+    /// The connected screen's size and shape, as the preview takes it.
+    pub fn cooler_canvas(&self) -> web::Canvas {
+        if self.deep_only() { let (w, h) = deepcool::canvas(self.turns()); (w as u32, h as u32, false) } else { web::ROUND }
+    }
+
+    /// The size the screen's page is drawn at: the designer's layout fills the connected screen,
+    /// pages made for NZXT CAM get the round screen they were made for.
+    pub fn screen_canvas(&self) -> web::Canvas {
+        if layout::is_designer(&self.settings.web) { self.cooler_canvas() } else { web::ROUND }
+    }
+
+    /// Tells the screen's page and the designer the screen's size.
+    fn canvas_changed(&self) {
+        if self.settings.screen == LcdKind::Web { web::set_canvas(self.screen_canvas()); }
+        web::designer_canvas(self.cooler_canvas());
+    }
+
+    /// Makes the preview again when the screen it shows changes shape.
+    fn sync_preview(&mut self) {
+        self.canvas_changed();
+        let wide = self.preview_wide();
+        let Some(w) = &mut self.win else { return };
+        if w.wide == wide { return; }
+        w.wide = wide;
+        w.set_preview(Preview::default());
+        let s = &self.settings;
+        match s.screen {
+            LcdKind::Gif | LcdKind::Static if Path::new(&s.media).is_file() => { let (p, area) = (s.media.clone(), s.area); self.open_media(&p, false, area); }
+            LcdKind::Web => web::picture_again(),
+            _ => {}
+        }
+        self.redraw();
+    }
+
+    /// The LT360 Vision is connected and the Kraken is not.
+    pub fn deep_only(&self) -> bool { self.deep_link == Link::Connected && self.link != Link::Connected }
+
+    fn deep_state(&self) -> String {
+        match self.deep_link {
+            Link::Connected => "connected".into(),
+            Link::Failed => self.deep_detail.clone(),
+            Link::NotFound => "not found".into(),
+            Link::Searching => "looking".into(),
+        }
+    }
+
+    /// Pictures of the web page go to both screens.
+    fn frames(&self) -> kraken::worker::Frames { self.worker.frames().with(self.deep.pages()) }
 
     pub fn brightness(&self) -> i32 { if self.settings.brightness >= 0 { self.settings.brightness } else { self.panel.0 } }
     pub fn turns(&self) -> i32 { if self.settings.orientation >= 0 { self.settings.orientation } else { self.panel.1 } }
@@ -536,7 +639,7 @@ impl App {
     pub fn lights_changed(&self) { self.send_lights(); self.save_soon(); }
 
     /// The brightness and rotation to the cooler, with the night or idle schedule taken in.
-    pub fn send_panel(&self) { self.worker.set_panel(self.dark.unwrap_or(self.settings.brightness), self.settings.orientation); }
+    pub fn send_panel(&self) { self.worker.set_panel(self.dark.unwrap_or(self.settings.brightness), self.settings.orientation); self.deep.set_brightness(self.dark.unwrap_or(self.brightness())); }
 
     // ---- profiles and apps that switch them ----
 
@@ -669,7 +772,12 @@ impl App {
         let want = self.scheduled();
         if want == self.dark { return; }
         // The cooler's own brightness, to go back to afterwards.
-        if self.settings.brightness < 0 { if !self.panel_seen { return; } self.settings.brightness = self.panel.0; self.save_soon(); }
+        if self.settings.brightness < 0 {
+            // Wait for the Kraken to say. Without one, the LT360 Vision goes by the same default.
+            if !self.panel_seen && self.link == Link::Searching { return; }
+            self.settings.brightness = self.panel.0;
+            self.save_soon();
+        }
         log(&format!("Screen: {}", match want { Some(0) => "off by schedule".into(), Some(b) => format!("dimmed to {b}%"), None => "back to normal".into() }));
         self.dark = want;
         overlay::pause(want == Some(0));
@@ -740,13 +848,15 @@ impl App {
         self.preview_job.fetch_add(1, Ordering::Relaxed);
         self.choice = None;
         let same = self.settings.screen == LcdKind::Web && self.settings.web == url;
+        if !layout::is_designer(&url) { self.settings.web_custom.clone_from(&url); }
         (self.settings.screen, self.settings.web) = (LcdKind::Web, url);
         self.settings.save();
         if same { return; }
         if let Some(w) = &mut self.win { w.set_preview(Preview::default()); }
         self.set_info("Loading the page", false);
         self.worker.show(LcdKind::Web);
-        web::show(&self.settings.web, self.worker.frames(), self.tell.clone());
+        self.deep_sync();
+        web::show(&self.settings.web, self.screen_canvas(), self.frames(), self.tell.clone());
     }
 
     fn show_temperature(&mut self) {
@@ -760,6 +870,7 @@ impl App {
         if let Some(w) = &mut self.win { w.set_preview(Preview::default()); }
         self.set_info("", false);
         self.worker.show(LcdKind::Temperature);
+        self.deep_sync();
     }
 
     fn set_fill(&mut self, fill: bool) {
@@ -772,6 +883,8 @@ impl App {
     fn set_turns(&mut self, t: i32) {
         self.settings.orientation = t;
         self.send_panel();
+        self.deep_sync();
+        self.canvas_changed();
         self.save_soon();
         self.reconvert();
     }
@@ -786,7 +899,7 @@ impl App {
     /// Loads the preview and, when asked to, converts the file and sends it to the cooler.
     /// Without `chosen` the area goes by the Fill setting.
     pub fn open_media(&mut self, path: &str, send: bool, chosen: Option<Area>) {
-        let preview_size = self.win.as_ref().map(|w| w.preview_size());
+        let preview_size = self.win.as_ref().map(|w| w.preview_dims());
         let preview = self.preview_job.fetch_add(1, Ordering::Relaxed) + 1;
         let convert = if send { self.set_progress("Preparing", 0.0); self.convert_job.fetch_add(1, Ordering::Relaxed) + 1 } else { 0 };
         if send && self.settings.screen == LcdKind::Web { self.choice = Some(window::Show::Picture); }
@@ -801,15 +914,17 @@ impl App {
                 }
             };
             let area = chosen.unwrap_or(if fill { Area::FILLED } else { m.whole() });
-            if let Some(size) = preview_size {
+            if let Some((pw, ph)) = preview_size {
                 const MOST_MEMORY: usize = 14 << 20;
-                let step = m.frames().div_ceil((MOST_MEMORY / (size * size * 2)).max(1));
-                let mut p = Preview { size, ..Default::default() };
+                let step = m.frames().div_ceil((MOST_MEMORY / (pw * ph * 2)).max(1));
+                let wide = pw != ph;
+                let mut p = Preview { size: pw, height: if wide { ph } else { 0 }, ..Default::default() };
                 let mut px = vec![];
                 for (i, d) in m.delays.chunks(step).enumerate() {
                     if previews.load(Ordering::Relaxed) != preview { break; }
-                    m.render(i * step, size, area, 0, &mut px);
-                    p.frames.push(paint::small_colors(&px, size));
+                    // The wide screen is filled or fitted; the visible area is for the round one.
+                    match chosen { _ if !wide => m.render(i * step, pw, area, 0, &mut px), Some(a) => m.render_area(i * step, pw, ph, a, &mut px), None => m.render_fit(i * step, pw, ph, fill, &mut px) }
+                    p.frames.push(paint::small_colors(&px, pw));
                     p.delays.push(d.iter().sum());
                 }
                 tell.send(Msg::Preview(preview, p));
@@ -853,17 +968,35 @@ impl App {
                     self.settings.remember(kraken::settings::Saved { path, fill, area });
                     self.settings.save();
                     self.show_stored();
+                    self.deep_sync();
                     self.sent_note = note;
-                    self.set_progress(if self.link == Link::Connected { "Sending to the screen" } else { "Will be sent when the cooler connects" }, 0.0);
+                    if self.deep_only() { let t = format!("On the screen.{}", self.sent_note); self.set_info(&t, false); }
+                    else { self.set_progress(if self.link == Link::Connected { "Sending to the screen" } else { "Will be sent when the cooler connects" }, 0.0); }
                 },
                 Msg::Picked(p) => { self.picking = false; if let Some(p) = p { self.open_media(&p, true, None); } else { self.choice = None; self.redraw(); } }
-                Msg::AreaReady(m, start) => return Act::OpenPicker(m, start),
+                Msg::AreaReady(m, start, shape) => return Act::OpenPicker(m, start, shape),
                 Msg::AreaChosen(a) => { self.picking = false; if a.is_some() { let p = self.settings.media.clone(); self.open_media(&p, true, a); } }
                 Msg::WebChosen(url) => self.show_web(url),
                 // Not once another choice is on its way: its preview would be painted over.
-                Msg::WebPicture(png) => if self.settings.screen == LcdKind::Web && self.showing() == window::Show::Web { self.web_picture(&png) },
+                Msg::WebPicture(png) => if self.settings.screen == LcdKind::Web && matches!(self.showing(), window::Show::Web | window::Show::Designer) { self.web_picture(&png) },
                 Msg::WebProblem(e) => self.set_info(&e, true),
-                Msg::WebLoaded => if self.settings.screen == LcdKind::Web && self.info.1 { self.set_info("", false) },
+                Msg::Designer(m) => self.designer_message(&m),
+                Msg::DesignerReply(name, text) => web::designer_reply(&name, &text),
+                Msg::WebLoaded => if self.settings.screen == LcdKind::Web && (self.info.1 || self.deep_only()) { self.set_info("", false) },
+                Msg::Deep(deepcool::Event::Link(l, d)) => {
+                    (self.deep_link, self.deep_detail) = (l, d);
+                    if l != Link::Connected && self.link != Link::Connected { self.cpu_now = Reading::default(); }
+                    self.sync_preview();
+                    self.redraw();
+                }
+                // Without a Kraken, the readings come from here.
+                Msg::Deep(deepcool::Event::Cpu(r)) => if self.link != Link::Connected {
+                    web::readings(None, r.temp);
+                    web::cpu_power(r.power);
+                    overlay::cpu(r.temp);
+                    self.cpu_now = r;
+                    self.redraw_live();
+                },
                 Msg::Update(tag) => if tag != self.settings.update_skipped && self.settings.check_updates {
                     if self.win.is_none() && self.settings.show_tray && !self.update_told {
                         self.update_told = true;
@@ -887,11 +1020,19 @@ impl App {
             Event::Link(l, d) => {
                 self.link = l;
                 self.link_detail = d;
-                if l != Link::Connected { self.status = None; self.cpu = None; self.cpu_now = Reading::default(); }
+                if l != Link::Connected {
+                    self.status = None;
+                    self.cpu = None;
+                    self.deep.set_liquid(None);
+                    // Without a Kraken the DeepCool screen gives the reading. The search for a Kraken says
+                    // "not found" every few seconds, which used to clear it and made the CPU show "--".
+                    if self.deep_link != Link::Connected { self.cpu_now = Reading::default(); }
+                }
                 if let Some(w) = &mut self.win { w.products = if l == Link::NotFound { diag::nzxt_products() } else { vec![] }; }
+                self.sync_preview();
                 self.redraw();
             }
-            Event::Status(s) => { web::readings(Some(s.liquid), self.cpu); overlay::liquid(s.liquid); self.status = Some(s); self.redraw_live(); }
+            Event::Status(s) => { web::readings(Some(s.liquid), self.cpu); web::cooler(Some(s.pump_rpm as f64), Some(s.fan_rpm as f64)); self.deep.set_liquid(Some(s.liquid)); overlay::liquid(s.liquid); self.status = Some(s); self.redraw_live(); }
             Event::Cpu(t, r) => {
                 web::readings(None, t);
                 overlay::cpu(t);
@@ -907,6 +1048,7 @@ impl App {
                 self.panel = (b, o);
                 if !self.panel_seen { self.panel_seen = true; self.check_schedule(); }
                 if self.dark.is_some() { self.send_panel(); }
+                self.deep_sync();
                 self.redraw();
             }
             Event::Lights(r, f) => { self.lights = Some((r, f)); self.redraw(); }
@@ -915,15 +1057,54 @@ impl App {
     }
 
     /// Shows a picture of the web page in the window, if it is open.
+    /// What the LCD designer's page asks for.
+    fn designer_message(&mut self, m: &str) {
+        let (name, text) = layout::split(m);
+        match name {
+            "save" | "show" => match layout::save(text) {
+                Ok(()) => {
+                    if name == "show" {
+                        if layout::is_designer(&self.settings.web) && self.settings.screen == LcdKind::Web { web::reload_screen(); }
+                        else { self.show_web(layout::URL.to_string()); }
+                        self.redraw();
+                    } else { web::reload_screen(); }
+                    web::designer_reply(if name == "show" { "shown" } else { "saved" }, "");
+                }
+                Err(e) => web::designer_reply("error", &e),
+            },
+            "pick-media" | "import" | "export" => {
+                // The file windows run in a program of their own, as for pictures, so this waits on another thread.
+                let (exe, tell, owner, text) = (self.exe.clone(), self.tell.clone(), web::designer_window().to_string(), text.to_string());
+                let kind = name.to_string();
+                unsafe { AllowSetForegroundWindow(u32::MAX) };
+                std::thread::spawn(move || {
+                    let mode = match kind.as_str() { "pick-media" => "--media", "import" => "--layout", _ => "--save-layout" };
+                    let out = std::process::Command::new(exe).arg("--pick").arg(owner).arg("").arg(mode).output();
+                    let Some(path) = out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).filter(|s| !s.is_empty()) else { return };
+                    let path = PathBuf::from(path.trim());
+                    let reply = match kind.as_str() {
+                        "pick-media" => layout::copy_media(&path).map(|p| ("picked", p)),
+                        "import" => std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| String::from_utf8(b).map_err(|_| "That file is not a layout.".to_string()))
+                            .and_then(|t| { let t = t.trim_start_matches('\u{feff}').to_string(); layout::check(&t).map(|_| ("imported", t)) }),
+                        _ => std::fs::write(&path, text.as_bytes()).map(|_| ("exported", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())).map_err(|e| e.to_string()),
+                    };
+                    let (n, t) = reply.unwrap_or_else(|e| ("error", e));
+                    tell.send(Msg::DesignerReply(n.to_string(), t));
+                });
+            }
+            _ => log(&format!("Designer: unknown message {name:?}")),
+        }
+    }
+
     fn web_picture(&mut self, png: &[u8]) {
         let Some(w) = &mut self.win else { return };
         if unsafe { IsIconic(w.hwnd) } != 0 { return; }
         let Ok(m) = MediaFile::from_bytes(png) else { return };
-        let size = w.preview_size();
+        let (pw, ph) = w.preview_dims();
         let mut px = vec![];
-        m.render(0, size, m.whole(), 0, &mut px);
+        if pw != ph { m.render_fit(0, pw, ph, false, &mut px) } else { m.render(0, pw, m.whole(), 0, &mut px) }
         let first = w.has_no_picture();
-        w.set_preview(Preview { size, frames: vec![paint::small_colors(&px, size)], delays: vec![0] });
+        w.set_preview(Preview { size: pw, height: if pw != ph { ph } else { 0 }, frames: vec![paint::small_colors(&px, pw)], delays: vec![0] });
         if first { self.redraw() } else { w.draw_picture_now(); }
     }
 
@@ -965,7 +1146,7 @@ unsafe extern "system" fn host_proc(h: H, msg: u32, w: usize, l: isize) -> isize
                 Act::None
             });
         }
-        WM_POWERBROADCAST if w == RESUMED => with_app(|a| { a.worker.reconnect(); a.check_schedule(); Act::None }),
+        WM_POWERBROADCAST if w == RESUMED => with_app(|a| { a.worker.reconnect(); a.deep.reconnect(); a.check_schedule(); Act::None }),
         WM_ENDSESSION if w != 0 => perform(Act::Quit),
         _ => {
             thread_local! { static TASKBAR: u32 = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) }; }
@@ -1001,10 +1182,18 @@ unsafe fn tray_menu(h: H) {
 fn pick_file(args: &[String]) {
     use std::io::Write;
     const EXPLORER_EXISTING_KEEP_DIR: u32 = 0x80000 | 0x1000 | 0x800 | 0x8 | 4;
+    const EXPLORER_ASK_OVERWRITE_KEEP_DIR: u32 = 0x80000 | 0x800 | 0x8 | 4 | 2;
+    let mode = args.get(3).map_or("", |s| s.as_str());
     let mut file = vec![0u16; 32768];
-    let apps = args.iter().any(|a| a == "--apps");
-    let filter = wide(if apps { "Programs\0*.exe\0" } else { "GIFs, images and videos\0*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.mp4;*.m4v;*.mov;*.mkv;*.wmv;*.avi\0All files\0*.*\0" });
-    let title = wide(if apps { "Choose a game or app" } else { "Choose a GIF, image or video" });
+    let (filter, title) = match mode {
+        "--apps" => ("Programs\0*.exe\0", "Choose a game or app"),
+        "--layout" => ("Layouts\0*.json\0All files\0*.*\0", "Import a layout"),
+        "--save-layout" => ("Layouts\0*.json\0", "Export the layout"),
+        _ => ("GIFs, images and videos\0*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.mp4;*.m4v;*.mov;*.mkv;*.wmv;*.avi;*.webm\0All files\0*.*\0", "Choose a GIF, image or video"),
+    };
+    let save = mode == "--save-layout";
+    if save { for (a, b) in file.iter_mut().zip("layout.json".encode_utf16()) { *a = b; } }
+    let (filter, title, ext) = (wide(filter), wide(title), wide("json"));
     let dir = wide(args.get(2).map_or("", |s| s));
     unsafe {
         CoInitializeEx(std::ptr::null_mut(), 2);
@@ -1017,7 +1206,9 @@ fn pick_file(args: &[String]) {
         o.file_len = file.len() as u32;
         o.title = title.as_ptr();
         if dir.len() > 1 { o.dir = dir.as_ptr(); }
-        o.flags = EXPLORER_EXISTING_KEEP_DIR;
-        if GetOpenFileNameW(&mut o) != 0 { let _ = std::io::stdout().write_all(narrow(&file).as_bytes()); }
+        o.flags = if save { EXPLORER_ASK_OVERWRITE_KEEP_DIR } else { EXPLORER_EXISTING_KEEP_DIR };
+        if save { o.def_ext = ext.as_ptr(); }
+        let ok = if save { GetSaveFileNameW(&mut o) } else { GetOpenFileNameW(&mut o) };
+        if ok != 0 { let _ = std::io::stdout().write_all(narrow(&file).as_bytes()); }
     }
 }

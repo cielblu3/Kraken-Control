@@ -204,7 +204,7 @@ fn settings_file() {
     for bad in ["", "<", "<a", "<a>", "</a>", "<a></b>", "<a b=\"", "<AppSettings><Pump></AppSettings>"] { assert!(Settings::parse(bad).is_none(), "{bad}"); }
 
     // A web page is kept apart, so version 1.3 still reads the file and shows no picture.
-    let w = Settings { screen: LcdKind::Web, web: "https://example.com/a?b=1&c=<2>".into(), ..Default::default() };
+    let w = Settings { screen: LcdKind::Web, web: "https://example.com/a?b=1&c=<2>".into(), web_custom: "https://example.com/a?b=1&c=<2>".into(), ..Default::default() };
     let text = w.text();
     assert!(text.contains("<Screen>None</Screen>") && text.contains("<WebPage show=\"true\">"), "{text}");
     assert_eq!(Settings::parse(&text).unwrap(), w);
@@ -603,6 +603,85 @@ fn installer() {
     delete_key(HKCU, r"Software\KrakenControlTests2");
 }
 #[test]
+fn deepcool_screen() {
+    use crate::deepcool::*;
+    dir();
+    // The frames the notes give for DeepCool's own app.
+    let mut start = vec![0xAA, 0x2E, 0x05, 0x01];
+    start.resize(44, 0);
+    start.extend([0xDE, 0x00]);
+    assert_eq!(start_command(), start);
+    let b = brightness_command(30);
+    assert_eq!((&b[..5], &b[44..]), (&[0xAA, 0x2E, 0x04, 0x00, 0x1E][..], &[0xFA, 0x00][..]));
+    for (len, packets) in [(1000, 4), (1010, 5), (1, 3)] {
+        let data: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+        let p = image_packets(&data);
+        assert_eq!(p.len(), packets * 512, "{len} bytes");
+        assert_eq!(read_packets(&p).unwrap(), data);
+    }
+
+    // Turning: a 3 x 2 picture.
+    let px = [1, 2, 3, 4, 5, 6];
+    let (t, w, h) = turn(&px, 3, 2, 1);
+    assert_eq!((w, h, t.as_slice()), (2, 3, &[4, 1, 5, 2, 6, 3][..]));
+    assert_eq!(turn(&t, 2, 3, 3).0, px);
+    assert_eq!(turn(&px, 3, 2, 2).0, [6, 5, 4, 3, 2, 1]);
+    for turns in 0..4 { let (w, h) = canvas(turns); assert_eq!(w * h, WIDTH * HEIGHT); }
+
+    let gradient: Vec<u32> = (0..WIDTH * HEIGHT).map(|i| ((i % WIDTH) * 255 / WIDTH) as u32 * 0x10101).collect();
+    let j = jpeg(&gradient, WIDTH, HEIGHT, 90).unwrap();
+    assert_eq!(&j[..2], &[0xFF, 0xD8]);
+    let m = MediaFile::from_bytes(&j).unwrap();
+    assert_eq!((m.width, m.height), (WIDTH as u32, HEIGHT as u32));
+    let picture = dir().join("deepcool.jpg");
+    std::fs::write(&picture, jpeg(&gradient[..640 * 400], 640, 400, 80).unwrap()).unwrap();
+
+    let sim = SimScreen::default();
+    let s2 = sim.clone();
+    let mut screen = Screen::start(move || Ok(Some(Box::new(s2.clone()) as Box<dyn Pipe>)), || Reading { temp: Some(55.0), detail: String::new(), power: Some(80.0) }, |_| {});
+    let shown = |n: usize| {
+        let at = Instant::now();
+        while sim.0.lock().unwrap().pictures < n && at.elapsed() < Duration::from_secs(10) { sleep(20); }
+        let s = sim.0.lock().unwrap();
+        let m = MediaFile::from_bytes(&s.last).unwrap();
+        assert_eq!((m.width, m.height), (WIDTH as u32, HEIGHT as u32));
+        s.pictures
+    };
+    screen.show(Source::Temperature, 0);
+    let n = shown(1);
+    {
+        let s = sim.0.lock().unwrap();
+        assert_eq!(s.commands, [start_command(), brightness_command(50)]);
+    }
+    // The same picture keeps coming, five a second.
+    sleep(1000);
+    let more = sim.0.lock().unwrap().pictures - n;
+    assert!((3..=8).contains(&more), "{more} pictures in a second");
+
+    screen.set_brightness(80);
+    sleep(300);
+    assert_eq!(sim.0.lock().unwrap().commands.last(), Some(&brightness_command(80)));
+
+    screen.show(Source::Picture { path: picture.to_string_lossy().into(), fill: true, area: None }, 1);
+    let before = sim.0.lock().unwrap().pictures;
+    let n = shown(before + 1);
+    // Filled: no black edge on the long sides of the panel.
+    let s = sim.0.lock().unwrap().last.clone();
+    let mut px = vec![];
+    MediaFile::from_bytes(&s).unwrap().render_fit(0, WIDTH, HEIGHT, false, &mut px);
+    assert!(px[HEIGHT / 2 * WIDTH] & 0xFF > 0 || px[HEIGHT / 2 * WIDTH + WIDTH - 1] & 0xFF > 0);
+
+    let pages = screen.pages();
+    assert!(!pages.wanted());
+    screen.show(Source::Web, 0);
+    sleep(100);
+    assert!(pages.wanted());
+    pages.send(&std::fs::read(&picture).unwrap());
+    shown(n + 1);
+    screen.stop();
+}
+
+#[test]
 fn profiles_and_rules_round_trip() {
     use crate::settings::*;
     let mut s = Settings::default();
@@ -652,6 +731,61 @@ fn versions() {
     assert!(util::newer("2.5.0-alpha.4", "2.5.0-alpha.3"));
     assert!(!util::newer("2.5.0-alpha.3", "2.5.0"));
     assert!(!util::newer("junk", "2.4.3"));
+}
+
+#[test]
+fn designer_files() {
+    use crate::layout;
+    dir();
+    // The page and its folder.
+    let d = layout::prepare().unwrap();
+    assert_eq!(std::fs::read_to_string(d.join("index.html")).unwrap(), layout::PAGE);
+    assert!(layout::PAGE.contains("kraken-control-layout"));
+    for online in ["src=\"http", "href=\"http", "url(http", "@import", "fetch('http", "<link"] { assert!(!layout::PAGE.contains(online), "the page must need no internet: {online}"); }
+    assert_eq!(layout::editor_url(854, 480, false), "https://kraken-designer.example/index.html?w=854&h=480&shape=rect");
+    // Layouts: saved as they come, but only what looks like one.
+    let text = "{\"format\":\"kraken-control-layout\",\"version\":1,\"name\":\"Test\",\"elements\":[]}";
+    layout::save(text).unwrap();
+    assert_eq!(std::fs::read_to_string(layout::layout_path()).unwrap(), text);
+    for bad in ["", "   ", "[1]", "not json", "{"] { assert!(layout::save(bad).is_err(), "{bad:?}"); }
+    assert!(layout::check(&format!("{{{}}}", " ".repeat(layout::MAX_LAYOUT))).is_err());
+    assert_eq!(std::fs::read_to_string(layout::layout_path()).unwrap(), text, "a refused layout leaves the saved one");
+    // Pictures are copied under a name the page accepts, once.
+    assert_eq!(layout::media_name(std::path::Path::new(r"C:\x\Cat (1)!.GIF")), "Cat _1__.gif");
+    assert_eq!(layout::media_name(std::path::Path::new(r"C:\x\..\..\évil.png")), "_vil.png");
+    let src = dir().join("designer cat.gif");
+    std::fs::write(&src, b"GIF89a one").unwrap();
+    let a = layout::copy_media(&src).unwrap();
+    assert_eq!(a, "media/designer cat.gif");
+    assert_eq!(layout::copy_media(&src).unwrap(), a, "the same file is not copied again");
+    let other = dir().join("other").join("designer cat.gif");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, b"GIF89a two!").unwrap();
+    assert_eq!(layout::copy_media(&other).unwrap(), "media/designer cat 1.gif");
+    let _ = std::fs::remove_dir_all(d.join("media"));
+    assert_eq!(layout::split("save\n{}\nx"), ("save", "{}\nx"));
+    assert_eq!(layout::split("import"), ("import", ""));
+}
+
+#[test]
+fn designer_readings() {
+    use crate::layout::{json, Readings};
+    assert_eq!(json(&Readings::default()), "{\"cpu\":{\"temp\":null,\"load\":null,\"clock\":null,\"power\":null},\"gpu\":{\"temp\":null,\"load\":null,\"clock\":null,\"power\":null,\"fan\":null},\"liquid\":null,\"pump\":null,\"fan\":null,\"ram\":{\"used\":null,\"total\":null,\"load\":null}}");
+    let r = Readings { cpu_temp: Some(55.25), cpu_load: Some(12.0), liquid: Some(31.5), pump: Some(2100.0), ram_used: Some(8.0), ram_total: Some(32.0), gpu_power: Some(f64::NAN), ..Default::default() };
+    let j = json(&r);
+    assert!(j.contains("\"temp\":55.25,\"load\":12,") && j.contains("\"liquid\":31.5,\"pump\":2100,") && j.contains("\"used\":8,\"total\":32,\"load\":25}") && j.contains("\"power\":null,\"fan\""), "{j}");
+}
+
+#[test]
+fn designer_settings() {
+    let mut s = Settings { screen: LcdKind::Web, web: crate::layout::URL.into(), web_custom: "https://example.com/page".into(), ..Default::default() };
+    let back = Settings::parse(&s.text()).unwrap();
+    assert_eq!(back, s);
+    // Files from before the designer keep their page as the one typed.
+    s.web = "https://example.com/old".into();
+    s.web_custom.clear();
+    let text = s.text();
+    assert_eq!(Settings::parse(&text).unwrap().web_custom, "https://example.com/old");
 }
 
 #[test]

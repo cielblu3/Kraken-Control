@@ -4,6 +4,7 @@
 //! It is loaded the way OpenWebView2Loader does, so no extra DLL has to come along.
 
 use crate::{Msg, Tell};
+use kraken::layout;
 use kraken::paint::{rc, Align, Rc};
 use kraken::sensor::cpu_name;
 use kraken::ui::*;
@@ -43,6 +44,8 @@ const WEBVIEW8: GUID = iid(0xE9632730, 0x6E1E, 0x43AB, [0xB7, 0xB8, 0x7B, 0x2C, 
 const WEBVIEW4: GUID = iid(0x20d02d59, 0x6df2, 0x42dc, [0xbd, 0x06, 0xf9, 0x8a, 0x69, 0x4b, 0x13, 0x02]);
 const DOWNLOAD: GUID = iid(0xefedc989, 0xc396, 0x41ca, [0x83, 0xf7, 0x07, 0xf8, 0x45, 0xa5, 0x57, 0x24]);
 const OPTIONS: GUID = iid(0x2fde08a8, 0x1e9a, 0x4766, [0x8c, 0x05, 0x95, 0xa9, 0xce, 0xb9, 0xd1, 0xc5]);
+const WEBVIEW3: GUID = iid(0xa0d6df20, 0x3b92, 0x416d, [0xaa, 0x0c, 0x43, 0x7a, 0x9c, 0x72, 0x78, 0x57]);
+const MESSAGE: GUID = iid(0x57213f19, 0x00e6, 0x49fa, [0x8e, 0x07, 0x89, 0x8e, 0xa0, 0x1e, 0xcb, 0xd2]);
 
 /// A reference to a COM object, released when dropped.
 struct Com(Ptr);
@@ -146,7 +149,11 @@ fn options() -> Ptr { &OPTIONS_OBJECT as *const Options as Ptr }
 struct View { controller: Com, view: Com }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind { Screen, Setup }
+enum Kind { Screen, Setup, Designer }
+
+/// A screen's width, height and whether it is round.
+pub type Canvas = (u32, u32, bool);
+pub const ROUND: Canvas = (640, 640, true);
 
 #[derive(Default)]
 struct State {
@@ -158,6 +165,15 @@ struct State {
     screen_url: Option<String>,
     screen_host: H,
     screen: Option<View>,
+    /// The screen view's size and shape, or None for the Kraken's round 640 x 640.
+    canvas: Option<Canvas>,
+    /// The LCD designer's window, its view, and the screen it designs for.
+    designer: Option<DesignerWindow>,
+    designer_view: Option<View>,
+    designer_canvas: Option<Canvas>,
+    /// Pump and fan speeds in rpm.
+    pump: Option<f64>,
+    fan: Option<f64>,
     /// The visible window for setting up a page.
     setup_url: Option<String>,
     setup: Option<View>,
@@ -238,16 +254,89 @@ fn capture_ms() -> u32 { 1000 / FPS.get().clamp(1, 60) }
 // ---- what the app calls ---------------------------------------------------------------------
 
 /// Shows a web page on the cooler's screen from now on.
-pub fn show(url: &str, frames: Frames, t: Tell) {
-    with(|s| {
+/// The page is drawn at `canvas`; pages made for NZXT CAM get the round 640 x 640 they expect.
+pub fn show(url: &str, canvas: Canvas, frames: Frames, t: Tell) {
+    let rebuild = with(|s| {
         s.frames = Some(frames);
         s.tell = Some(t);
         let same = s.screen_url.as_deref() == Some(url);
         s.screen_url = Some(url.to_string());
+        let canvas = Some(canvas).filter(|c| *c != ROUND);
+        if s.canvas != canvas { s.canvas = canvas; return s.screen.is_some(); }
         if let (Some(v), false) = (&s.screen, same) { navigate(v, &screen_address(url)); }
+        false
     });
+    if rebuild { rebuild_screen(); } else { start(); }
+}
+
+/// The screen's size changed, as another cooler was connected or the screen was turned.
+pub fn set_canvas(canvas: Canvas) {
+    let rebuild = with(|s| {
+        let canvas = Some(canvas).filter(|c| *c != ROUND);
+        if s.canvas == canvas { return false; }
+        s.canvas = canvas;
+        s.screen.is_some()
+    });
+    if rebuild { rebuild_screen(); }
+}
+
+/// Makes the screen's view again, for a new size. WebView2 itself stays.
+fn rebuild_screen() {
+    let (v, host) = with(|s| { s.last.clear(); (s.screen.take(), std::mem::take(&mut s.screen_host)) });
+    close(v);
+    CAPTURING.set(false);
+    unsafe { if host != 0 { DestroyWindow(host); } }
     start();
 }
+
+/// The designer's layout was saved: the screen shows it now.
+pub fn reload_screen() {
+    let view = with(|s| s.screen.as_ref().filter(|_| s.screen_url.as_deref().is_some_and(layout::is_designer)).map(|v| v.view.0 as usize));
+    if let Some(view) = view { run_script(view, "if(window.kcReload)window.kcReload();"); }
+}
+
+fn run_script(view: usize, script: &str) {
+    let script = wide(script);
+    unsafe { handing(SCRIPT_DONE, |_, _| {}, |h| call!(view as Ptr, 29, *const u16 = script.as_ptr(), Ptr = h)); }
+}
+
+/// Opens the LCD designer, for a screen of this size and shape.
+pub fn open_designer(canvas: Canvas, t: Tell) {
+    let open = with(|s| {
+        s.tell = Some(t);
+        s.designer_canvas = Some(canvas);
+        if let Some(w) = &s.designer {
+            unsafe { if IsIconic(w.hwnd) != 0 { ShowWindow(w.hwnd, 9); } SetForegroundWindow(w.hwnd); }
+            return false;
+        }
+        true
+    });
+    if !open { return; }
+    if let Err(e) = layout::prepare() { log(&format!("Designer: the folder could not be made: {e}")); }
+    let w = DesignerWindow::new();
+    with(|s| s.designer = Some(w));
+    start();
+}
+
+/// Tells the designer which screen is connected now.
+pub fn designer_canvas(canvas: Canvas) {
+    let changed = with(|s| { let c = s.designer_canvas != Some(canvas); s.designer_canvas = Some(canvas); c && s.designer_view.is_some() });
+    if changed { designer_reply("canvas", &format!("{} {} {}", canvas.0, canvas.1, if canvas.2 { "round" } else { "rect" })); }
+}
+
+/// The window the designer's file windows belong to.
+pub fn designer_window() -> H { with(|s| s.designer.as_ref().map_or(0, |w| w.hwnd)) }
+
+/// Answers the designer page: a name, then what goes with it.
+pub fn designer_reply(name: &str, text: &str) {
+    let view = with(|s| s.designer_view.as_ref().map(|v| v.view.0 as usize));
+    let Some(view) = view else { return };
+    let m = wide(&format!("{name}\n{text}"));
+    unsafe { call!(view as Ptr, 33, *const u16 = m.as_ptr()); }
+}
+
+/// The pump's and the fans' speeds, for pages.
+pub fn cooler(pump: Option<f64>, fan: Option<f64>) { with(|s| { s.pump = pump; s.fan = fan; }); }
 
 /// Sets how many pictures a second are taken of the page, and tells the page.
 pub fn set_frame_rate(fps: u32) {
@@ -297,6 +386,7 @@ pub fn picture_again() { with(|s| if !s.last.is_empty() { tell(s, Msg::WebPictur
 pub fn stop() {
     hide();
     close_setup();
+    close_designer();
 }
 
 /// The newest readings, passed to the page once a second.
@@ -412,12 +502,16 @@ fn make_views() {
         let Some(env) = &s.env else { return vec![] };
         let mut todo = vec![];
         if s.screen_url.is_some() && s.screen.is_none() && s.screen_host == 0 {
-            s.screen_host = screen_host();
+            s.screen_host = screen_host(s.canvas.unwrap_or(ROUND));
             todo.push((Kind::Screen, s.screen_host, env.0 as usize));
         }
         if let Some(w) = s.window.as_mut().filter(|w| !w.creating && s.setup.is_none()) {
             w.creating = true;
             todo.push((Kind::Setup, w.hwnd, env.0 as usize));
+        }
+        if let Some(w) = s.designer.as_mut().filter(|w| !w.creating && s.designer_view.is_none()) {
+            w.creating = true;
+            todo.push((Kind::Designer, w.hwnd, env.0 as usize));
         }
         todo
     });
@@ -441,12 +535,20 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
     };
     let Some(view) = (unsafe { controller.get(25) }) else { return };
     let v = View { controller, view };
+    let (cw, ch, round) = with(|s| s.canvas).unwrap_or(ROUND);
     unsafe {
+        // The designer's page and pictures come from a folder on this PC, under a made-up address.
+        if let (Some(v3), Ok(dir)) = (v.view.query(&WEBVIEW3), layout::prepare()) {
+            const ALLOW: i32 = 1;
+            let r = call!(v3.0, 71, *const u16 = wide(layout::HOST).as_ptr(), *const u16 = wide_path(&dir).as_ptr(), i32 = ALLOW);
+            if r < 0 { log(&format!("Designer: the folder could not be mapped ({:08X})", r as u32)); }
+        }
         if let Some(c2) = v.controller.query(&CONTROLLER2) { call!(c2.0, 27, u32 = 0x0000_00FF); } // opaque black
         if let Some(settings) = v.view.get(3) {
             call!(settings.0, 8, i32 = 0); // no alert boxes that would stop the page
             call!(settings.0, 10, i32 = 0); // no status bar
-            if kind == Kind::Screen { call!(settings.0, 12, i32 = 0); call!(settings.0, 14, i32 = 0); call!(settings.0, 18, i32 = 0); }
+            if kind != Kind::Setup { call!(settings.0, 12, i32 = 0); call!(settings.0, 18, i32 = 0); }
+            if kind == Kind::Screen { call!(settings.0, 14, i32 = 0); }
         }
         if let Some(v8) = v.view.query(&WEBVIEW8) { call!(v8.0, 84, i32 = 1); }
         let mut token = 0i64;
@@ -456,22 +558,29 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
         if let Some(v4) = v.view.query(&WEBVIEW4) {
             handing(DOWNLOAD, |_, args| { if args != 0 { call!(args as Ptr, 5, i32 = 1); call!(args as Ptr, 9, i32 = 1); } }, |h| call!(v4.0, 75, Ptr = h, *mut i64 = &mut token));
         }
+        if kind == Kind::Designer {
+            // The designer's page asks the program for files and to save its layout.
+            handing(MESSAGE, |_, args| designer_message(args), |h| call!(v.view.0, 34, Ptr = h, *mut i64 = &mut token));
+           handing(NEW_WINDOW, |_, args| { if args != 0 { call!(args as Ptr, 6, i32 = 1); } }, |h| call!(v.view.0, 44, Ptr = h, *mut i64 = &mut token));
+        }
         if kind == Kind::Screen {
-            // The screen view is the cooler's screen: 640 by 640 at scale 1, as NZXT CAM makes it.
+            // The screen view is the cooler's screen at scale 1: 640 by 640 as NZXT CAM makes it, or the designer's canvas.
             if let Some(c3) = v.controller.query(&CONTROLLER3) { call!(c3.0, 31, i32 = 0); call!(c3.0, 29, f64 = 1.0); }
-            let r = RECT { l: 0, t: 0, r: 640, b: 640 };
+            let r = RECT { l: 0, t: 0, r: cw as i32, b: ch as i32 };
             call!(v.controller.0, 6, *const RECT = &r);
             // Pages must not open more windows from the hidden one.
             handing(NEW_WINDOW, |_, args| { if args != 0 { call!(args as Ptr, 6, i32 = 1); } }, |h| call!(v.view.0, 44, Ptr = h, *mut i64 = &mut token));
             // The screen takes 10 pictures a second, so the page needs to draw no more often than that.
             // Animations driven by script are slowed to that pace, which saves drawing work.
             let script = wide(&concat!(
-                "window.nzxt=window.nzxt||{};window.nzxt.v1=Object.assign(window.nzxt.v1||{},{width:640,height:640,shape:'circle',targetFps:FPS});",
+                "window.nzxt=window.nzxt||{};window.nzxt.v1=Object.assign(window.nzxt.v1||{},{width:WIDTH,height:HEIGHT,shape:'NZXTSHAPE',targetFps:FPS});",
+                "window.krakenControl=Object.assign(window.krakenControl||{},{version:1,width:WIDTH,height:HEIGHT,shape:'SHAPE'});",
                 "(function(){var ids=0,wait={};",
                 "window.requestAnimationFrame=function(cb){var id=++ids,gap=1000/((window.nzxt.v1&&window.nzxt.v1.targetFps)||15);",
                 "wait[id]=setTimeout(function(){delete wait[id];cb(performance.now());},gap-performance.now()%gap);return id;};",
                 "window.cancelAnimationFrame=function(id){clearTimeout(wait[id]);delete wait[id];};})();"
-            ).replace("FPS", &FPS.get().to_string()));
+            ).replace("FPS", &FPS.get().to_string()).replace("WIDTH", &cw.to_string()).replace("HEIGHT", &ch.to_string())
+                .replace("NZXTSHAPE", if round { "circle" } else { "rectangle" }).replace("SHAPE", if round { "round" } else { "rect" }));
             handing(ADD_SCRIPT_DONE, |_, _| {}, |h| call!(v.view.0, 27, *const u16 = script.as_ptr(), Ptr = h));
         }
     }
@@ -481,6 +590,13 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
                 navigate(&v, &screen_address(s.screen_url.as_deref().unwrap_or("")));
                 unsafe { SetTimer(host, CAPTURE_TIMER, capture_ms(), 0); SetTimer(host, DATA_TIMER, 1000, 0); }
                 s.screen = Some(v);
+                None
+            }
+            Kind::Designer if s.designer.as_ref().is_some_and(|w| w.hwnd == host) => {
+                if let Some(w) = s.designer.as_mut() { w.creating = false; w.fit(&v); }
+                let (w, h, round) = s.designer_canvas.unwrap_or(ROUND);
+                navigate(&v, &layout::editor_url(w, h, round));
+                s.designer_view = Some(v);
                 None
             }
             Kind::Setup if s.window.as_ref().is_some_and(|w| w.hwnd == host) => {
@@ -493,6 +609,11 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
         }
     });
     close(keep);
+    if kind == Kind::Designer {
+        // The keyboard goes to the page. Outside the state, as the page's window is told at once.
+        let c = with(|s| s.designer_view.as_ref().map(|v| v.controller.0 as usize));
+        if let Some(c) = c { unsafe { call!(c as Ptr, 12, i32 = 0); } }
+    }
 }
 
 fn navigate(v: &View, url: &str) {
@@ -528,7 +649,7 @@ fn close(v: Option<View>) {
 
 /// Lets WebView2 go when nothing uses it, which ends its processes.
 fn finish(s: &mut State) -> Option<Com> {
-    if s.screen_url.is_some() || s.window.is_some() || s.starting { return None; }
+    if s.screen_url.is_some() || s.window.is_some() || s.designer.is_some() || s.starting { return None; }
     s.frames = None;
     s.clock = None;
     s.gpu = None;
@@ -545,7 +666,7 @@ fn close_setup() {
 
 // ---- the hidden window and the pictures --------------------------------------------------------
 
-fn screen_host() -> H {
+fn screen_host(c: Canvas) -> H {
     let class = wide("KrakenControlWebScreen");
     unsafe {
         let inst = GetModuleHandleW(null());
@@ -553,7 +674,7 @@ fn screen_host() -> H {
         const TOOL_NO_ACTIVATE: u32 = 0x80 | 0x0800_0000;
         const POPUP: u32 = 0x8000_0000;
         // Far outside every display. It counts as shown, so the browser keeps drawing.
-        let h = CreateWindowExW(TOOL_NO_ACTIVATE, class.as_ptr(), wide("Kraken Control web page").as_ptr(), POPUP, -24000, -24000, 640, 640, 0, 0, inst, null_mut());
+        let h = CreateWindowExW(TOOL_NO_ACTIVATE, class.as_ptr(), wide("Kraken Control web page").as_ptr(), POPUP, -24000, -24000, c.0 as i32, c.1 as i32, 0, 0, inst, null_mut());
         ShowWindow(h, 4);
         h
     }
@@ -568,9 +689,9 @@ unsafe extern "system" fn screen_proc(h: H, msg: u32, w: usize, l: isize) -> isi
         RESTART_TIMER => {
             KillTimer(h, w);
             let url = with(|s| s.screen_url.clone());
-            if let Some((url, frames, t)) = url.and_then(|u| with(|s| Some((u, s.frames.clone()?, s.tell.clone()?)))) {
+            if let Some((url, frames, t, c)) = url.and_then(|u| with(|s| Some((u, s.frames.clone()?, s.tell.clone()?, s.canvas.unwrap_or(ROUND))))) {
                 hide();
-                show(&url, frames, t);
+                show(&url, c, frames, t);
             }
         }
         _ => {}
@@ -634,7 +755,7 @@ unsafe fn stream_bytes(s: Ptr) -> Vec<u8> {
 
 fn send_readings() {
     let script = with(|s| {
-        s.screen.as_ref()?;
+        if s.screen.is_none() && s.designer_view.is_none() { return None; }
         // Processor load since last time.
         let (mut idle, mut kernel, mut user) = (0u64, 0u64, 0u64);
         unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
@@ -646,14 +767,23 @@ fn send_readings() {
         unsafe { GlobalMemoryStatusEx(&mut m) };
         if s.clock.is_none() { s.clock = Clock::open(); }
         let clock = s.clock.as_mut().map_or((0.0, 0.0, 0.0), |c| (c.read(), c.base, c.max));
-        let gpu = s.gpu.get_or_insert_with(super::gpu::Gpu::open).as_mut().map(|g| super::gpu::json(&g.read()));
-        Some(format!("(function(d){{var v=window.nzxt&&window.nzxt.v1;if(v&&typeof v.onMonitoringDataUpdate=='function')v.onMonitoringDataUpdate(d);}})({})", readings_json(s.load, clock, s.cpu, s.power, s.liquid, m.total, m.total - m.free, gpu.as_deref())))
+        let g = s.gpu.get_or_insert_with(super::gpu::Gpu::open).as_mut().map(|g| g.read());
+        let gpu = g.as_ref().map(super::gpu::json);
+        let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+        let flat = layout::Readings {
+            cpu_temp: s.cpu, cpu_load: Some(s.load * 100.0), cpu_clock: Some(clock.0).filter(|c| *c > 0.0), cpu_power: s.power,
+            gpu_temp: g.as_ref().and_then(|g| g.temperature), gpu_load: g.as_ref().and_then(|g| g.load).map(|l| l * 100.0),
+            gpu_clock: g.as_ref().and_then(|g| g.frequency), gpu_power: g.as_ref().and_then(|g| g.power), gpu_fan: g.as_ref().and_then(|g| g.fan),
+            liquid: s.liquid, pump: s.pump, fan: s.fan, ram_used: Some(gib(m.total - m.free)), ram_total: Some(gib(m.total)),
+        };
+        // Pages made for NZXT CAM get its form; any page gets window.krakenControl.data and an event.
+        Some(format!(concat!("(function(d,f){{var v=window.nzxt&&window.nzxt.v1;if(v&&typeof v.onMonitoringDataUpdate=='function')v.onMonitoringDataUpdate(d);",
+            "var k=window.krakenControl=window.krakenControl||{{}};k.data=f;try{{window.dispatchEvent(new CustomEvent('krakencontrol-data',{{detail:f}}));}}catch(e){{}}}})({},{})"),
+            readings_json(s.load, clock, s.cpu, s.power, s.liquid, m.total, m.total - m.free, gpu.as_deref()), layout::json(&flat)))
     });
     let Some(script) = script else { return };
-    let view = with(|s| s.screen.as_ref().map(|v| v.view.0 as usize));
-    let Some(view) = view else { return };
-    let script = wide(&script);
-    unsafe { handing(SCRIPT_DONE, |_, _| {}, |h| call!(view as Ptr, 29, *const u16 = script.as_ptr(), Ptr = h)); }
+    let views = with(|s| [s.screen.as_ref(), s.designer_view.as_ref()].into_iter().flatten().map(|v| v.view.0 as usize).collect::<Vec<_>>());
+    for view in views { run_script(view, &script); }
 }
 
 /// The readings as NZXT CAM's web integration passes them (its version 1 types).
@@ -833,6 +963,73 @@ unsafe extern "system" fn setup_proc(h: H, msg: u32, wp: usize, l: isize) -> isi
         WM_LBUTTONUP => { ReleaseCapture(); event(Ev::Up, Some(l)); }
         WM_SETCURSOR if l as u16 == 1 && wp as H == h => { let c = with(|s| s.window.as_ref().map_or(Cursor::Arrow as usize, |w| w.ui.cursor as usize)); SetCursor(LoadCursorW(0, c as *const u16)); }
         WM_CLOSE => close_setup(),
+        _ => return DefWindowProcW(h, msg, wp, l),
+    }
+    0
+}
+
+// ---- the LCD designer's window ----------------------------------------------------------------
+
+/// A window that is all page: the designer, built into the program and shown from the designer's folder.
+struct DesignerWindow { hwnd: H, creating: bool }
+
+impl DesignerWindow {
+    fn new() -> DesignerWindow {
+        const ORDINARY: u32 = 0x00CF0000;
+        let hwnd = create_window("KrakenControlDesigner", "LCD Designer", designer_proc, ORDINARY, (1320.0, 860.0), 0);
+        unsafe {
+            ShowWindow(hwnd, 1);
+            SetForegroundWindow(hwnd);
+            // Readings for the page's preview, when the screen's page does not already fetch them.
+            SetTimer(hwnd, DATA_TIMER, 1000, 0);
+        }
+        DesignerWindow { hwnd, creating: false }
+    }
+
+    fn fit(&self, v: &View) {
+        let mut r = RECT::default();
+        unsafe { GetClientRect(self.hwnd, &mut r); call!(v.controller.0, 6, *const RECT = &r); }
+    }
+}
+
+/// A message from the designer's page, passed on to the app.
+fn designer_message(args: usize) {
+    if args == 0 { return; }
+    let text = unsafe {
+        let mut p: *mut u16 = null_mut();
+        if call!(args as Ptr, 5, *mut *mut u16 = &mut p) < 0 || p.is_null() { return; }
+        let n = (0..).take_while(|&i| *p.add(i) != 0).count();
+        let t = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+        CoTaskMemFree(p as Ptr);
+        t
+    };
+    with(|s| tell(s, Msg::Designer(text)));
+}
+
+fn close_designer() {
+    let (v, w) = with(|s| (s.designer_view.take(), s.designer.take()));
+    close(v);
+    if let Some(w) = w { unsafe { DestroyWindow(w.hwnd); } }
+    let env = with(finish);
+    drop(env);
+}
+
+unsafe extern "system" fn designer_proc(h: H, msg: u32, wp: usize, l: isize) -> isize {
+    const WM_SETFOCUS: u32 = 7;
+    match msg {
+        WM_SIZE => with(|s| { if let (Some(w), Some(v)) = (&s.designer, &s.designer_view) { w.fit(v); } }),
+        WM_MOVE => with(|s| { if let Some(v) = &s.designer_view { call!(v.controller.0, 23); } }),
+        WM_SETFOCUS => with(|s| { if let Some(v) = &s.designer_view { call!(v.controller.0, 12, i32 = 0); } }),
+        WM_TIMER if wp == DATA_TIMER => { if with(|s| s.screen.is_none()) { send_readings(); } }
+        WM_ERASEBKGND => {
+            let mut r = RECT::default();
+            GetClientRect(h, &mut r);
+            let b = CreateSolidBrush(bgr(BACK));
+            FillRect(wp as H, &r, b);
+            DeleteObject(b);
+            return 1;
+        }
+        WM_CLOSE => close_designer(),
         _ => return DefWindowProcW(h, msg, wp, l),
     }
     0

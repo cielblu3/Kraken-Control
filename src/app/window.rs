@@ -51,6 +51,8 @@ const CAM_CHECK: usize = 2;
 const COPIED: usize = 3;
 
 const PICTURE: f32 = 244.0;
+/// The LT360 Vision's preview, in the screen's shape of 854 by 480.
+const WIDE: (f32, f32) = (282.0, 158.5);
 const RING_BACK: u32 = 0x07080A;
 
 pub struct Win {
@@ -70,6 +72,8 @@ pub struct Win {
     preview: Preview,
     frame: usize,
     picture_at: (f32, f32),
+    /// The preview shows the LT360 Vision's wide screen.
+    pub wide: bool,
     report_label: &'static str,
     test_note: &'static str,
     pub autostart: bool,
@@ -101,13 +105,18 @@ impl Win {
         ui.c.resize(r.r, r.b);
         Win {
             hwnd, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, content: 0.0, view: Rc::default(), bar_grab: 0.0,
-            editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0),
+            editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false,
             report_label: "Copy Diagnostic Report", test_note: "", autostart: false, overlay: false, rules_at: RECT::default(), icons, tracking: false,
         }
     }
 
-    /// Edge length of preview frames in display pixels.
-    pub fn preview_size(&self) -> usize { (PICTURE * self.ui.c.scale).round() as usize }
+    /// Size of preview frames in display pixels.
+    pub fn preview_dims(&self) -> (usize, usize) {
+        let s = self.ui.c.scale;
+        if self.wide { ((WIDE.0 * s).round() as usize, (WIDE.1 * s).round() as usize) } else { let n = (PICTURE * s).round() as usize; (n, n) }
+    }
+
+    fn picture_rect(&self) -> Rc { let (w, h) = if self.wide { WIDE } else { (PICTURE, PICTURE) }; rc(self.picture_at.0, self.picture_at.1, w, h) }
 
     pub fn set_preview(&mut self, p: Preview) {
         self.preview = p;
@@ -130,7 +139,7 @@ impl Win {
     /// Draws only the picture, at once.
     pub fn draw_picture_now(&mut self) {
         if self.preview.frames.is_empty() || unsafe { IsIconic(self.hwnd) } != 0 { return; }
-        let r = rc(self.picture_at.0, self.picture_at.1, PICTURE, PICTURE).and(&self.view);
+        let r = self.picture_rect().and(&self.view);
         if r.h <= 0.0 { return; }
         self.ui.c.set_clip(Some(r));
         self.draw_picture();
@@ -143,8 +152,15 @@ impl Win {
 
     fn draw_picture(&mut self) {
         let (p, at) = (&self.preview, self.picture_at);
-        self.ui.c.round_picture(at.0, at.1, p.size, &p.frames[self.frame], RING_BACK);
-        if self.overlay { crate::overlay::draw(&mut self.ui.c, at.0, at.1, PICTURE); }
+        let (w, h) = self.preview_dims();
+        let f = &p.frames[self.frame];
+        // A preview made for the other screen, until the new one is ready.
+        if (p.height != 0) != self.wide || p.size != w || f.len() != w * h { return; }
+        if self.wide { self.ui.c.rect_picture(at.0, at.1, w, h, f) } else {
+            self.ui.c.round_picture(at.0, at.1, p.size, f, RING_BACK);
+            // The overlay goes to the Kraken's round screen only.
+            if self.overlay { crate::overlay::draw(&mut self.ui.c, at.0, at.1, PICTURE); }
+        }
     }
 
     pub fn say_copied(&mut self, ok: bool) {
@@ -175,8 +191,13 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
 
     // ---- header and footer ----
     let connected = a.link == Link::Connected;
+    let deep = a.deep_link == Link::Connected;
     let (text, dot) = match a.link {
+        Link::Connected if a.demo && deep => ("Demo mode, simulated coolers", LIVE),
         Link::Connected if a.demo => ("Demo mode, simulated cooler", LIVE),
+        Link::Connected if deep => ("Kraken Elite V2 and LT360 Vision connected", 0x5CCB8A),
+        _ if deep && a.demo => ("Demo mode, simulated LT360 Vision", LIVE),
+        _ if deep => ("LT360 Vision connected, screen only", 0x5CCB8A),
         Link::Connected => ("Kraken Elite V2 connected", 0x5CCB8A),
         Link::NotFound => ("Cooler not found", 0xE5705F),
         Link::Failed => ("Connection problem", 0xE5705F),
@@ -198,11 +219,13 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     }
     let mut top = 62.0;
     let mut banner = match a.link {
+        _ if a.deep_only() => "The LT360 Vision's pump, fans and lights are run by the motherboard, so set them in the BIOS or the motherboard's app. This app runs its screen. The Pump, Fans and Lighting below are greyed out: they are for a Kraken Elite V2.".to_string(),
         Link::NotFound if w.products.is_empty() => "Windows does not see any NZXT device on this PC. Check that this is the PC with the Kraken and that its USB cable is plugged into the motherboard.".to_string(),
         Link::NotFound => format!("Found NZXT device {}, but not the Kraken Elite V2 (1e71:3012). Please copy the diagnostic report below and send it.", w.products.iter().map(|p| format!("1e71:{p}")).collect::<Vec<_>>().join(", ")),
         Link::Failed => format!("{} Trying again every few seconds.", a.link_detail),
         _ => String::new(),
     };
+    if a.deep_link == Link::Failed { banner = format!("{}{}LT360 Vision: {}", banner, if banner.is_empty() { "" } else { "\n" }, a.deep_detail); }
     if w.cam { banner = format!("NZXT CAM is running and will fight over the cooler. Quit it from its tray icon, and turn off its start with Windows.{}{banner}", if banner.is_empty() { "" } else { "\n" }); }
     if !banner.is_empty() {
         let h = u.c.measure(&banner, Font::Normal, Some(width - 76.0)).1 + 20.0;
@@ -251,7 +274,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     let (x, cw) = (370.0, width - 24.0 - 370.0);
     let mut y = origin;
     let mut temps = vec![];
-    if let Some(t) = a.cpu_now.temp.filter(|_| connected) { temps.push(("CPU", format!("{t:.0} °C"))); }
+    if let Some(t) = a.cpu_now.temp.filter(|_| connected || deep) { temps.push(("CPU", format!("{t:.0} °C"))); }
     if let Some(s) = a.status { temps.push(("Liquid", format!("{:.1} °C", s.liquid))); }
     // Each reading in its own chip.
     let mut cx = x;
@@ -271,6 +294,10 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     y += 50.0;
     if let Some(t) = a.cpu_note() { y += w.ui.note(x + 4.0, y, cw - 8.0, &t, WARN, Align::Left) + 12.0; }
 
+    // Only the screen of an LT360 Vision is connected to the PC, so the rest can't be used.
+    let greyed = a.deep_only();
+    let greyed_from = y;
+    w.ui.disabled = greyed;
     for (i, ch) in [Channel::Pump, Channel::Fan].into_iter().enumerate() {
         let mut now = a.status.map(|s| if i == 0 { format!("{} rpm, {}%", s.pump_rpm, s.pump_duty) } else { format!("{} rpm, {}%", s.fan_rpm, s.fan_duty) }).unwrap_or_default();
         let lian_li = i == 1 && a.settings.lian_li;
@@ -294,6 +321,11 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         y += h + 16.0;
     }
     y += lighting_card(a, &mut w, &mut act, rc(x, y, cw, 0.0)) + 12.0;
+    w.ui.disabled = false;
+    if greyed {
+        let r = rc(x - 2.0, greyed_from - 2.0, cw + 4.0, y - 12.0 - greyed_from + 4.0);
+        if w.ui.draws(r) { w.ui.c.round(r, 15.0, BACK, 0.62); }
+    }
     y += w.ui.note(x + 4.0, y, cw - 8.0, "Drag the points of a curve to shape it. Double-click adds a point, right-click removes one.\n\nCPU curves need this app running. When it is closed, or the CPU temperature is missing, the cooler follows its liquid with the same preset or your custom liquid curve. Both always run at 100% once the liquid reaches 59°, whatever the Max Speed, to keep the cooler safe.", MUTED, Align::Left) + 12.0;
     if a.settings.lian_li {
         y += w.ui.note(x + 4.0, y, cw - 8.0, "Lian Li: the fans on a UNI FAN hub (SL, AL, SL-INF or V2) follow the fan curve and the fans' lighting while this app runs. The hub plays the lighting effects itself, so they look a little different from the pump ring, and Test Lights leaves them alone. Close L-Connect first. When this app closes, the hub keeps the speed the liquid asks for at that moment.", MUTED, Align::Left) + 12.0;
@@ -315,8 +347,9 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
 
 /// What the screen shows, as the drop-down names it.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Show { Picture, Web, Temperature }
-pub const SHOW_NAMES: [&str; 3] = ["GIF or Image", "Web Integration", "Liquid Temperature"];
+pub enum Show { Picture, Web, Designer, Temperature }
+/// Without a Kraken there is no liquid temperature, so the screen shows the CPU's.
+pub fn show_names(deep_only: bool) -> [&'static str; 4] { ["GIF or Image", "Web Integration", "LCD Designer", if deep_only { "CPU Temperature" } else { "Liquid Temperature" }] }
 
 /// The picture and everything about the cooler's screen. Returns its lower end.
 fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
@@ -325,15 +358,35 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let ih = if info.is_empty() { 18.0 } else { w.ui.c.measure(&info, Font::Normal, Some(iw)).1.max(18.0) };
     let show = a.showing();
     let applied = matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static);
+    let area = applied;
     let saved = !a.settings.saved.is_empty();
-    let buttons = match show { Show::Picture => 1.0 + applied as u8 as f32 + saved as u8 as f32, Show::Web => 1.0, Show::Temperature => 0.0 };
-    let rows = if show == Show::Picture && applied { 4.0 } else if show == Show::Web { 3.0 } else { 2.0 };
-    let card = rc(at.x, at.y, at.w, 18.0 + 270.0 + 12.0 + 18.0 + 3.0 + ih + 12.0 + 38.0 + buttons * 43.0 + 8.0 + rows * 38.0 + 14.0);
-    let disc = rc(at.x + 30.0, at.y + 18.0, 270.0, 270.0);
-    w.picture_at = (disc.x + 13.0, disc.y + 13.0);
+    let buttons = match show { Show::Picture => 1.0 + area as u8 as f32 + saved as u8 as f32, Show::Web | Show::Designer => 1.0, Show::Temperature => 0.0 };
+    let overlay_row = show == Show::Picture && applied && !w.wide;
+    let rows = if (show == Show::Picture && applied) || matches!(show, Show::Web | Show::Designer) { 3.0 } else { 2.0 } + overlay_row as u8 as f32;
+    let top = 0.0;
+    let pic_h = if w.wide { WIDE.1 + 12.0 } else { 270.0 };
+    let card = rc(at.x, at.y, at.w, 18.0 + top + pic_h + 12.0 + 18.0 + 3.0 + ih + 12.0 + 38.0 + buttons * 43.0 + 8.0 + rows * 38.0 + 14.0);
     let picture = !w.preview.frames.is_empty();
     w.ui.card(card);
-    if w.ui.draws(disc) {
+    let disc = if w.wide { rc(x, at.y + 18.0 + top, iw, pic_h) } else { rc(at.x + 30.0, at.y + 18.0 + top, 270.0, 270.0) };
+    w.picture_at = if w.wide { (disc.x + 6.0, disc.y + 6.0) } else { (disc.x + 13.0, disc.y + 13.0) };
+    if w.wide {
+        if w.ui.draws(disc) {
+            w.ui.c.round(disc, 13.0, 0x31373F, 1.0);
+            w.ui.c.round(disc.grow(-4.0), 10.0, 0, 1.0);
+            if picture { w.draw_picture(); } else {
+                // The temperature screen, as the LT360 Vision draws it.
+                let t = a.cpu_now.temp.map_or("--".into(), |t| format!("{t:.0}°"));
+                w.ui.c.text(rc(disc.x, disc.y + 22.0, disc.w, 20.0), "CPU", Font::Normal, MUTED, Align::Center, false);
+                w.ui.c.text(rc(disc.x, disc.y + 40.0, disc.w, 80.0), &t, Font::Huge, TEXT, Align::Center, false);
+                let mut d = vec![];
+                if let Some(s) = a.status { d.push(format!("Liquid {:.1} °C", s.liquid)); }
+                if let Some(p) = a.cpu_now.power { d.push(format!("{p:.0} W")); }
+                w.ui.c.text(rc(disc.x, disc.y + 122.0, disc.w, 22.0), &d.join("   "), Font::Medium, ACCENT, Align::Center, false);
+            }
+        }
+        if !picture { w.live.push(disc); }
+    } else if w.ui.draws(disc) {
         w.ui.c.round(disc, 135.0, 0x31373F, 1.0);
         w.ui.c.round(disc.grow(-5.0), 130.0, RING_BACK, 1.0);
         if picture { w.draw_picture(); } else {
@@ -342,14 +395,16 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
             w.ui.c.text(rc(disc.x, disc.y + 162.0, 270.0, 20.0), "Liquid °C", Font::Normal, MUTED, Align::Center, false);
         }
     }
-    if !picture { w.live.push(rc(disc.x + 60.0, disc.y + 78.0, 150.0, 80.0)); }
-    if picture && w.overlay { w.live.push(rc(w.picture_at.0 + 20.0, w.picture_at.1 + 150.0, PICTURE - 40.0, 70.0)); }
+    if !picture && !w.wide { w.live.push(rc(disc.x + 60.0, disc.y + 78.0, 150.0, 80.0)); }
+    if picture && w.overlay && !w.wide { w.live.push(rc(w.picture_at.0 + 20.0, w.picture_at.1 + 150.0, PICTURE - 40.0, 70.0)); }
 
+    let wide = w.wide;
     let u = &mut w.ui;
     let mut y = disc.bottom() + 12.0;
     let web_name = crate::web::address_shown(&a.settings.web);
     let name = match a.settings.screen {
         LcdKind::None | LcdKind::Temperature => "",
+        LcdKind::Web if kraken::layout::is_designer(&a.settings.web) => "LCD Designer",
         LcdKind::Web => &web_name,
         _ => a.settings.media.rsplit(['\\', '/']).next().unwrap_or(""),
     };
@@ -368,14 +423,14 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     label(u, y + 2.0, "Show");
     let r = rc(x + 84.0, y, iw - 84.0, 35.0);
     if u.button(MENU, r, "", Some(RAISED)) && !a.picking { *act = Act::ShowMenu(u.c.to_px(r)); }
-    u.label(rc(r.x + 14.0, r.y, r.w - 40.0, r.h), SHOW_NAMES[show as usize], Font::Normal, TEXT, Align::Left);
+    u.label(rc(r.x + 14.0, r.y, r.w - 40.0, r.h), show_names(a.deep_only())[show as usize], Font::Normal, TEXT, Align::Left);
     u.label(rc(r.right() - 30.0, r.y, 20.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
     y += 35.0 + 8.0;
     match show {
         Show::Picture => {
             if u.button(CHOOSE, rc(x, y, iw, 35.0), "Choose GIF, Image or Video", Some(PRIMARY)) && !a.picking { *act = Act::ChooseFile; }
             let mut by = y + 43.0;
-            if applied {
+            if area {
                 if u.button(AREA, rc(x, by, iw, 35.0), "Position and Size", Some(RAISED)) && !a.picking { *act = Act::ChooseArea; }
                 by += 43.0;
             }
@@ -389,12 +444,13 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
             }
         }
         Show::Web => { if u.button(WEB, rc(x, y, iw, 35.0), "Set Up Web Page", Some(PRIMARY)) { *act = Act::WebPage; } }
+        Show::Designer => { if u.button(WEB, rc(x, y, iw, 35.0), "Open Designer", Some(PRIMARY)) { *act = Act::OpenDesigner; } }
         Show::Temperature => {}
     }
     y += buttons * 43.0 + 8.0;
 
     let mut fill = None;
-    if show == Show::Web {
+    if matches!(show, Show::Web | Show::Designer) {
         label(u, y, "Frame Rate");
         let names: Vec<String> = crate::web::FRAME_RATES.iter().map(|n| n.to_string()).collect();
         let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
@@ -407,9 +463,11 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         let chosen = if a.settings.area.is_some() { None } else { Some(!a.settings.fill as usize) };
         fill = u.segments(FILL, x + 84.0, y, &["Fill", "Fit Whole"], chosen).0;
         y += 38.0;
-        label(u, y, "Overlay");
-        if let Some(i) = u.segments(OVERLAY, x + 84.0, y, &["Off", "CPU and GPU °C"], Some(a.settings.overlay as usize)).0 { *act = Act::Overlay(i == 1); }
-        y += 38.0;
+        if !wide {
+            label(u, y, "Overlay");
+            if let Some(i) = u.segments(OVERLAY, x + 84.0, y, &["Off", "CPU and GPU °C"], Some(a.settings.overlay as usize)).0 { *act = Act::Overlay(i == 1); }
+            y += 38.0;
+        }
     }
     label(u, y, "Rotation");
     let turn = u.segments(TURN, x + 84.0, y, &["0°", "90°", "180°", "270°"], Some(a.turns() as usize & 3)).0;
@@ -606,10 +664,10 @@ pub fn hour_menu(owner: H, at: RECT, now: u32) -> Option<u32> {
 }
 
 /// Opens the drop-down's menu under it and returns the choice.
-pub fn show_menu(owner: H, at: RECT, now: Show) -> Option<Show> {
+pub fn show_menu(owner: H, at: RECT, now: Show, deep_only: bool) -> Option<Show> {
     unsafe {
         let m = CreatePopupMenu();
-        for (i, n) in SHOW_NAMES.iter().enumerate() {
+        for (i, n) in show_names(deep_only).iter().enumerate() {
             const CHECKED: u32 = 8;
             AppendMenuW(m, if i == now as usize { CHECKED } else { 0 }, i + 1, wide(n).as_ptr());
         }
@@ -618,7 +676,7 @@ pub fn show_menu(owner: H, at: RECT, now: Show) -> Option<Show> {
         const RETURN_CHOICE: u32 = 0x100;
         let choice = TrackPopupMenu(m, RETURN_CHOICE, p.x, p.y, 0, owner, std::ptr::null());
         DestroyMenu(m);
-        [Show::Picture, Show::Web, Show::Temperature].get((choice as usize).wrapping_sub(1)).copied()
+        [Show::Picture, Show::Web, Show::Designer, Show::Temperature].get((choice as usize).wrapping_sub(1)).copied()
     }
 }
 /// What was picked in the menu of saved pictures.

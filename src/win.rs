@@ -182,6 +182,7 @@ extern "system" {
     pub fn GetWindowRect(h: H, r: *mut RECT) -> i32;
     pub fn AdjustWindowRectEx(r: *mut RECT, style: u32, menu: i32, ex: u32) -> i32;
     pub fn SetWindowPos(h: H, after: H, x: i32, y: i32, w: i32, hh: i32, flags: u32) -> i32;
+    pub fn FillRect(dc: H, r: *const RECT, brush: H) -> i32;
     pub fn InvalidateRect(h: H, r: *const RECT, erase: i32) -> i32;
     pub fn BeginPaint(h: H, p: *mut PAINTSTRUCT) -> H;
     pub fn EndPaint(h: H, p: *const PAINTSTRUCT) -> i32;
@@ -366,6 +367,7 @@ on_demand! { "dwmapi.dll";
 on_demand! { "comdlg32.dll";
     fn ChooseColorW(c: *mut CHOOSECOLORW) -> i32;
     fn GetOpenFileNameW(o: *mut OPENFILENAMEW) -> i32;
+    fn GetSaveFileNameW(o: *mut OPENFILENAMEW) -> i32;
 }
 
 on_demand! { "ntdll.dll";
@@ -376,6 +378,7 @@ on_demand! { "ole32.dll";
     fn CoInitializeEx(r: Ptr, flags: u32) -> i32;
     fn CoCreateInstance(clsid: *const GUID, outer: Ptr, ctx: u32, iid: *const GUID, out: *mut Ptr) -> i32;
     fn CoTaskMemAlloc(n: usize) -> Ptr;
+    fn CoTaskMemFree(p: Ptr) -> ();
 }
 
 #[repr(C)]
