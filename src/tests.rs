@@ -806,6 +806,23 @@ fn lian_li_commands() {
     assert!(r.iter().all(|&v| (2094..=2106).contains(&v)), "{r:?}");
     assert!((2094..=2106).contains(&Hub::mean_rpm(&r)));
     assert_eq!(Hub::mean_rpm(&[0, 1000, 0, 2000]), 1500);
+    hub.set_light(&Light { mode: Mode::Solid, colors: vec![0x102030], brightness: 60, pace: Pace::Normal }).unwrap();
+    {
+        let s = h.state.lock().unwrap();
+        assert_eq!((s.port_colors[0].len(), s.port_colors[7].len()), (4 * 8 * 3, 4 * 12 * 3), "inner and outer ring of four fans per port");
+        assert_eq!(s.port_colors[3][..3], [0x10, 0x30, 0x20], "red, blue, green");
+        assert_eq!((s.port_mode, s.commits), ([1; 8], 4));
+        assert_eq!(s.sent.iter().rev().find(|m| m[1] == 0x15).unwrap(), &vec![0xE0, 0x15, 1, 0, 0, 2]);
+    }
+    hub.set_light(&Light { mode: Mode::Fade, colors: vec![0xFF0000, 0x0000FF], brightness: 100, pace: Pace::Fast }).unwrap();
+    {
+        let s = h.state.lock().unwrap();
+        assert_eq!(s.port_mode, [24; 8]);
+        assert_eq!((s.port_colors[1].len(), &s.port_colors[1][..6]), (4 * 4 * 3, &[255, 0, 0, 0, 255, 0][..]), "a palette of four per fan");
+        assert_eq!(s.sent.last().unwrap(), &vec![0xE0, 0x60, 0, 1]);
+    }
+    hub.set_light(&Light { mode: Mode::Off, ..Default::default() }).unwrap();
+    assert_eq!(h.state.lock().unwrap().port_mode, [0; 8]);
     hub.motherboard(true).unwrap();
     assert_eq!(h.state.lock().unwrap().motherboard, [true; 4]);
     h.state.lock().unwrap().gone = true;
@@ -831,8 +848,10 @@ fn worker_drives_lian_li_hub() {
     w.use_hub(true);
     w.set_speed(Channel::Fan, Plan { cpu: Some(vec![c(20, 20), c(100, 100)]), liquid: vec![c(20, 33)] });
     w.set_speed(Channel::Pump, Plan { cpu: None, liquid: vec![c(20, 70)] });
+    w.set_lights(Light::default(), Light { mode: Mode::Rainbow, ..Default::default() });
     sleep(2500);
     let speed = || h.state.lock().unwrap().speed;
+    assert_eq!(h.state.lock().unwrap().port_mode, [5; 8], "the fans' lighting goes to the hub");
     assert_eq!(speed(), [40; 4], "the hub follows the CPU");
     assert_eq!(*hub_news.lock().unwrap(), Some(Some(Ok("UNI HUB SL-INF".to_string()))));
     { let s = *last.lock().unwrap(); assert!(s.fan_duty == 40 && (830..=850).contains(&s.fan_rpm) && s.pump_duty == 70, "{s:?}"); }
