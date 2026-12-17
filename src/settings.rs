@@ -219,8 +219,8 @@ impl Settings {
         let s = self;
         {
             match n.name.as_str() {
-                "Pump" => s.pump = speed(n),
-                "Fan" => s.fan = speed(n),
+                "Pump" => { s.pump = speed(n); s.pump.fold_max(crate::curve::Channel::Pump); }
+                "Fan" => { s.fan = speed(n); s.fan.fold_max(crate::curve::Channel::Fan); }
                 "RingLight" => s.ring_light = light(n),
                 "FanLight" => s.fan_light = light(n),
                 "FanController" => s.lian_li = n.text == "LianLi",

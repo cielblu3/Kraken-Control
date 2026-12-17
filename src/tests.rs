@@ -915,3 +915,18 @@ fn lian_li_setting() {
     s.lian_li = true;
     assert!(Settings::parse(&s.text()).unwrap().lian_li);
 }
+
+#[test]
+fn old_max_speed_folds_into_the_curves() {
+    use crate::curve::*;
+    let mut s = Speed { mode: SpeedMode::Balanced, max: 75, ..Speed::default() };
+    let before = s.liquid_curve(Channel::Pump);
+    s.fold_max(Channel::Pump);
+    assert_eq!(s.max, 100);
+    assert_eq!(s.mode, SpeedMode::Custom);
+    assert_eq!(s.liquid_curve(Channel::Pump), before);
+    assert!(s.cpu_curve(Channel::Pump).iter().all(|p| p.duty <= 75.0));
+    let mut t = Speed::default();
+    t.fold_max(Channel::Fan);
+    assert_eq!(t.mode, SpeedMode::Balanced);
+}

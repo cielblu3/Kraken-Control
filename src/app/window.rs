@@ -234,14 +234,14 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     }
     let mut top = 62.0;
     let mut banner = match a.link {
-        _ if a.deep_only() => "The LT360 Vision's pump, fans and lights are run by the motherboard, so set them in the BIOS or the motherboard's app. This app runs its screen. The Pump, Fans and Lighting below are greyed out: they are for a Kraken Elite V2.".to_string(),
+        _ if a.deep_only() => "The LT360 Vision's pump, fans and lights run from the motherboard, so set them in the BIOS or the motherboard's app. Here you can set its screen. Pump, Fans and Lighting are greyed out because they are for a Kraken Elite V2.".to_string(),
         Link::NotFound if w.products.is_empty() => "Windows does not see any NZXT device on this PC. Check that this is the PC with the Kraken and that its USB cable is plugged into the motherboard.".to_string(),
         Link::NotFound => format!("Found NZXT device {}, but not the Kraken Elite V2 (1e71:3012). Please copy the diagnostic report below and send it.", w.products.iter().map(|p| format!("1e71:{p}")).collect::<Vec<_>>().join(", ")),
         Link::Failed => format!("{} Trying again every few seconds.", a.link_detail),
         _ => String::new(),
     };
     if a.deep_link == Link::Failed { banner = format!("{}{}LT360 Vision: {}", banner, if banner.is_empty() { "" } else { "\n" }, a.deep_detail); }
-    if w.cam { banner = format!("NZXT CAM is running and will fight over the cooler. Quit it from its tray icon, and turn off its start with Windows.{}{banner}", if banner.is_empty() { "" } else { "\n" }); }
+    if w.cam { banner = format!("NZXT CAM is running and will fight this app for the cooler. Quit it from its tray icon and turn off its Start with Windows option.{}{banner}", if banner.is_empty() { "" } else { "\n" }); }
     if !banner.is_empty() {
         let h = u.c.measure(&banner, Font::Normal, Some(width - 76.0)).1 + 20.0;
         let r = rc(24.0, top, width - 48.0, h);
@@ -336,7 +336,7 @@ fn home_page(a: &mut App, w: &mut Win, act: &mut Act, origin: f32, width: f32) -
     let greyed_from = y;
     w.ui.disabled = greyed;
     for (i, ch) in [Channel::Pump, Channel::Fan].into_iter().enumerate() {
-        let mut now = a.status.map(|s| if i == 0 { format!("{} rpm, {}%", s.pump_rpm, s.pump_duty) } else { format!("{} rpm, {}%", s.fan_rpm, s.fan_duty) }).unwrap_or_default();
+        let mut now = a.status.map(|s| if i == 0 { format!("{} rpm · {}%", s.pump_rpm, s.pump_duty) } else { format!("{} rpm · {}%", s.fan_rpm, s.fan_duty) }).unwrap_or_default();
         let lian_li = i == 1 && a.settings.lian_li;
         match &a.hub {
             Some(Err(_)) if lian_li => now = "Lian Li hub not found".into(),
@@ -350,7 +350,7 @@ fn home_page(a: &mut App, w: &mut Win, act: &mut Act, origin: f32, width: f32) -
         if lian_li {
             // The fans run from a Lian Li hub, chosen on the Devices page.
             let fx = x + 18.0 + w.ui.c.measure("Fans", Font::Heading, None).0 + 12.0;
-            w.ui.label(rc(fx, y + 18.0, 200.0, 22.0), "on the Lian Li hub", Font::Normal, MUTED, Align::Left);
+            w.ui.label(rc(fx, y + 18.0, 200.0, 22.0), "via Lian Li hub", Font::Normal, MUTED, Align::Left);
         }
         y += h + 16.0;
     }
@@ -360,7 +360,7 @@ fn home_page(a: &mut App, w: &mut Win, act: &mut Act, origin: f32, width: f32) -
         let r = rc(x - 2.0, greyed_from - 2.0, cw + 4.0, y - 12.0 - greyed_from + 4.0);
         if w.ui.draws(r) { w.ui.c.round(r, 15.0, BACK, 0.62); }
     }
-    y += w.ui.note(x + 4.0, y, cw - 8.0, "Drag the points of a curve to shape it. Double-click adds a point, right-click removes one.\n\nCPU curves need this app running. When it is closed, or the CPU temperature is missing, the cooler follows its liquid with the same preset or your custom liquid curve. Both always run at 100% once the liquid reaches 59°, whatever the Max Speed, to keep the cooler safe.", MUTED, Align::Left) + 12.0;
+    y += w.ui.note(x + 4.0, y, cw - 8.0, "Drag a point to move it, double-click to add one, and right-click to remove one. The highest point of a curve is the fastest it will run.\n\nCPU curves need this app running. If it is closed, or the CPU temperature can't be read, the cooler follows its liquid temperature instead. Once the liquid reaches 59 °C, the pump and fans always run at 100% to keep the cooler safe.", MUTED, Align::Left) + 12.0;
     y.max(left)
 }
 
@@ -546,7 +546,7 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
                 u.label(rc(r.right() - 30.0, r.y, 20.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
             }
         }
-        Show::Web => { if u.button(WEB, rc(x, y, iw, 35.0), "Set Up Web Page", Some(PRIMARY)) { *act = Act::WebPage; } }
+        Show::Web => { if u.button(WEB, rc(x, y, iw, 35.0), "Choose Web Page", Some(PRIMARY)) { *act = Act::WebPage; } }
         Show::Designer => { if u.button(WEB, rc(x, y, iw, 35.0), "Open Designer", Some(PRIMARY)) { *act = Act::OpenDesigner; } }
         Show::Temperature => {}
     }
@@ -562,13 +562,13 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         y += 38.0;
     }
     if show == Show::Picture && applied {
-        label(u, y, "Picture");
+        label(u, y, "Scale");
         let chosen = if a.settings.area.is_some() { None } else { Some(!a.settings.fill as usize) };
-        fill = u.segments(FILL, x + 84.0, y, &["Fill", "Fit Whole"], chosen).0;
+        fill = u.segments(FILL, x + 84.0, y, &["Fill", "Fit"], chosen).0;
         y += 38.0;
         if !wide {
             label(u, y, "Overlay");
-            if let Some(i) = u.segments(OVERLAY, x + 84.0, y, &["Off", "CPU and GPU °C"], Some(a.settings.overlay as usize)).0 { *act = Act::Overlay(i == 1); }
+            if let Some(i) = u.segments(OVERLAY, x + 84.0, y, &["Off", "CPU and GPU Temps"], Some(a.settings.overlay as usize)).0 { *act = Act::Overlay(i == 1); }
             y += 38.0;
         }
     }
@@ -638,7 +638,7 @@ fn schedule_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let label = |u: &mut Ui, y: f32, t: &str| u.label(rc(x, y, 84.0, 32.0), t, Font::Normal, MUTED, Align::Left);
     label(u, y, "At Night");
     let modes = [NightMode::Never, NightMode::Dim, NightMode::Off];
-    if let Some(i) = u.segments(NIGHT, x + 84.0, y, &["Never", "Dim", "Screen Off"], modes.iter().position(|m| *m == night.mode)).0 {
+    if let Some(i) = u.segments(NIGHT, x + 84.0, y, &["Stay On", "Dim", "Turn Off"], modes.iter().position(|m| *m == night.mode)).0 {
         a.settings.night.mode = modes[i];
         a.schedule_changed();
     }
@@ -654,9 +654,9 @@ fn schedule_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         u.label(rc(x + 84.0 + 92.0, y, 28.0, 32.0), "to", Font::Normal, MUTED, Align::Center);
         y += 38.0;
     }
-    label(u, y, "Off if Idle");
+    label(u, y, "When Idle");
     const IDLE_MINUTES: [u32; 3] = [0, 10, 30];
-    if let Some(i) = u.segments(IDLE, x + 84.0, y, &["Never", "10 Min", "30 Min"], IDLE_MINUTES.iter().position(|m| *m == a.settings.idle_off)).0 {
+    if let Some(i) = u.segments(IDLE, x + 84.0, y, &["Stay On", "Off in 10 Min", "Off in 30 Min"], IDLE_MINUTES.iter().position(|m| *m == a.settings.idle_off)).0 {
         a.settings.idle_off = IDLE_MINUTES[i];
         a.schedule_changed();
     }
@@ -669,8 +669,8 @@ fn profiles_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let s = &a.settings;
     let note = match &a.auto {
         Some(au) => format!("{} is running. Switches back when it closes.", au.app),
-        None if s.rules.is_empty() => "Switch from here or from the tray icon. Apps can switch a profile or picture while they run.".to_string(),
-        None => "Switches while one of these apps runs, and back when it closes.".to_string(),
+        None if s.rules.is_empty() => "Switch profiles here or from the tray icon. An app can also switch the profile or picture while it runs.".to_string(),
+        None => "Switches while one of these apps runs, and switches back when it closes.".to_string(),
     };
     let nh = w.ui.c.measure(&note, Font::Normal, Some(iw)).1;
     let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + 2.0 * 43.0 + nh + 4.0 + 16.0);
@@ -827,7 +827,7 @@ fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channe
     const MODES: [SpeedMode; 5] = [SpeedMode::Quiet, SpeedMode::Balanced, SpeedMode::Performance, SpeedMode::Custom, SpeedMode::Fixed];
     let base = if ch == Channel::Pump { PUMP } else { FAN };
     let fixed = s.mode == SpeedMode::Fixed;
-    let card = rc(at.x, at.y, at.w, 96.0 + 18.0 + if fixed { 50.0 } else { 150.0 + 46.0 });
+    let card = rc(at.x, at.y, at.w, 96.0 + 18.0 + if fixed { 50.0 } else { 150.0 });
     let (x, iw) = (at.x + 18.0, at.w - 36.0);
     let mut changed = false;
     u.card(card);
@@ -837,10 +837,12 @@ fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channe
     live.push(r);
     let y = at.y + 52.0;
     let mode = MODES.iter().position(|m| *m == s.mode);
-    if let Some(i) = u.segments(base, x, y, &["Quiet", "Balanced", "Performance", "Custom", "Fixed Speed"], mode).0 { s.choose(ch, MODES[i]); changed = true; }
+    if let Some(i) = u.segments(base, x, y, &["Quiet", "Balanced", "Performance", "Custom", "Fixed"], mode).0 { s.choose(ch, MODES[i]); changed = true; }
     if !fixed {
         let names = ["CPU", "Liquid"];
         let w = names.iter().map(|t| u.c.measure(t, Font::Normal, None).0 + 22.0).sum::<f32>() + 4.0;
+        let fw = u.c.measure("Follows", Font::Normal, None).0 + 10.0;
+        u.label(rc(x + iw - w - fw, y, fw, 32.0), "Follows", Font::Normal, MUTED, Align::Left);
         if let Some(i) = u.segments(base + 10, x + iw - w, y, &names, Some((s.source == TempSource::Liquid) as usize)).0 {
             s.source = if i == 0 { TempSource::Cpu } else { TempSource::Liquid };
             changed = true;
@@ -848,7 +850,8 @@ fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channe
     }
     let r = rc(x, at.y + 96.0, iw, if fixed { 50.0 } else { 150.0 });
     if fixed {
-        changed |= u.slider(base + 20, rc(r.x, r.y, r.w - 56.0, r.h), ch.min_duty(), 100, 5, &mut s.fixed);
+        u.label(rc(r.x, r.y, 100.0, r.h), "Speed", Font::Normal, MUTED, Align::Left);
+        changed |= u.slider(base + 20, rc(r.x + 100.0, r.y, r.w - 156.0, r.h), ch.min_duty(), 100, 5, &mut s.fixed);
         u.label(rc(r.right() - 48.0, r.y, 48.0, r.h), &format!("{}%", s.fixed), Font::Normal, TEXT, Align::Right);
         return (card.h, changed);
     }
@@ -856,7 +859,7 @@ fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channe
     let cpu = s.source == TempSource::Cpu;
     (e.w, e.h, e.max_t) = (r.w as f64, r.h as f64, if cpu { curve::MAX_CPU } else { curve::CRITICAL });
     e.points = if cpu { s.cpu_curve(ch) } else { s.liquid_curve(ch) };
-    e.max_duty = s.max;
+    e.max_duty = 100;
     let id = base + 30;
     let p = ((u.mouse.0 - r.x) as f64, (u.mouse.1 - r.y) as f64);
     let over = u.grab(id, r, Cursor::Arrow);
@@ -880,12 +883,6 @@ fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channe
     if before != (e.drag, e.hover) { u.used = true; }
     live.push(r);
     if u.draws(r) { draw_curve(u, e, r, temp); }
-    // The top speed the curve may reach.
-    let y = r.bottom() + 12.0;
-    u.label(rc(x, y, 100.0, 32.0), "Max Speed", Font::Normal, MUTED, Align::Left);
-    let lo = (ch.min_duty() + 10).max(30);
-    if u.slider(base + 21, rc(x + 100.0, y, iw - 156.0, 32.0), lo, 100, 5, &mut s.max) { s.max = s.max.max(lo); edited = true; }
-    u.label(rc(x + iw - 48.0, y, 48.0, 32.0), &format!("{}%", s.max), Font::Normal, TEXT, Align::Right);
     (card.h, edited)
 }
 
@@ -952,7 +949,7 @@ fn lighting_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let mut y = at.y + 18.0;
     u.label(rc(x, y, iw, 22.0), "Lighting", Font::Heading, TEXT, Align::Left);
     y += 34.0;
-    let mut changed = u.checkbox(TOGETHER, x, y, "Same Lighting for the Pump and Fans", &mut s.lights_together).0;
+    let mut changed = u.checkbox(TOGETHER, x, y, "Use the Same Lighting for the Pump and Fans", &mut s.lights_together).0;
     y += 36.0;
     u.label(rc(x, y, iw, 18.0), if s.lights_together { "Pump Ring and Fans" } else { "Pump Ring" }, Font::Normal, MUTED, Align::Left);
     y += 26.0;
@@ -967,7 +964,7 @@ fn lighting_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     y += 16.0;
     if u.button(TEST, rc(x, y, 100.0, 35.0), "Test Lights", Some(RAISED)) {
         let none = s.ring_light.mode == Mode::Unchanged && s.fan_lighting().mode == Mode::Unchanged;
-        w.test_note = if none { "Pick an effect first. This app only touches lights you have set." }
+        w.test_note = if none { "Choose an effect first. The app only changes lights you have set." }
             else { "For 30 seconds the pump ring shows four equal quarters: red, green, blue, white. The fans are red, green and blue, each with one white light." };
         if !none { a.worker.test_lights(); }
     }
@@ -983,7 +980,7 @@ fn light_rows(u: &mut Ui, act: &mut Act, id: u32, x: f32, mut y: f32, w: f32, l:
     const PACES: [Pace; 3] = [Pace::Slow, Pace::Normal, Pace::Fast];
     let mut changed = false;
     let before = l.clone(); // the rows drawn below still belong to this
-    if let Some(i) = u.segments(id, x, y, &["Leave as Is", "Off", "Solid", "Breathing", "Fade", "Rainbow"], MODES.iter().position(|m| *m == l.mode)).0 { l.choose(MODES[i]); changed = true; }
+    if let Some(i) = u.segments(id, x, y, &["Don't Change", "Off", "Solid", "Breathing", "Fade", "Rainbow"], MODES.iter().position(|m| *m == l.mode)).0 { l.choose(MODES[i]); changed = true; }
     y += ROW;
     let label = |u: &mut Ui, y: f32, t: &str| u.label(rc(x, y, 84.0, 32.0), t, Font::Normal, MUTED, Align::Left);
     if before.uses_colors() {
@@ -1005,7 +1002,7 @@ fn light_rows(u: &mut Ui, act: &mut Act, id: u32, x: f32, mut y: f32, w: f32, l:
             if u.button(id + 19, rc(at + 2.0, y + 1.0, 48.0, 30.0), "Add", Some(RAISED)) { *act = Act::Color { fans: id == FAN_LIGHT, index: None, color: *before.colors.last().unwrap_or(&light::DEFAULT_COLOR) }; }
             at += 58.0;
         }
-        if before.removable() { u.label(rc(at + 4.0, y, (x + w - at - 4.0).max(0.0), 32.0), "Right-click removes", Font::Small, MUTED, Align::Left); }
+        if before.removable() { u.label(rc(at + 4.0, y, (x + w - at - 4.0).max(0.0), 32.0), "Right-click a colour to remove it", Font::Small, MUTED, Align::Left); }
         y += ROW;
     }
     if before.animated() {

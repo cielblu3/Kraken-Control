@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.3
+
+- **No more Max Speed slider on curves:** the highest point of a curve is the fastest the pump or fans run. A Max Speed you set before is folded into your curves once, so they keep running as they did (a preset with a cap becomes a Custom curve). Fixed keeps its own speed slider.
+- **Clearer wording** across the window: Fixed instead of Fixed Speed, a Follows label for the CPU or Liquid choice, Stay On / Turn Off for the screen schedule, Don't Change for lights, and shorter notes.
+
 ## 2.7.2
 
 - **Pages:** the window now has **Home**, **Devices** and **Settings** at the top. Home keeps the screen, profiles, pump, fans and lighting; Settings has the app's options and the screen schedule.

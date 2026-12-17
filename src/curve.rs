@@ -103,6 +103,23 @@ impl Speed {
         capped(if self.mode == SpeedMode::Custom && !self.cpu_custom.is_empty() { sorted(&self.cpu_custom) } else { cpu_preset(ch, self.mode) }, self.max)
     }
 
+    /// Older versions had a Max Speed slider that capped the curves. The curve alone sets the top speed now,
+    /// so an old cap is folded into the curves once, and they keep running as they did.
+    pub fn fold_max(&mut self, ch: Channel) {
+        let max = self.max.clamp(0, 100);
+        self.max = 100;
+        if max >= 100 { return; }
+        match self.mode {
+            SpeedMode::Custom | SpeedMode::Fixed => {
+                if self.custom.is_empty() { self.custom = liquid_preset(ch, SpeedMode::Balanced); }
+                if self.cpu_custom.is_empty() { self.cpu_custom = cpu_preset(ch, SpeedMode::Balanced); }
+            }
+            m => { self.custom = liquid_preset(ch, m); self.cpu_custom = cpu_preset(ch, m); self.mode = SpeedMode::Custom; }
+        }
+        self.custom = capped(std::mem::take(&mut self.custom), max);
+        self.cpu_custom = capped(std::mem::take(&mut self.cpu_custom), max);
+    }
+
     pub fn wants_cpu(&self) -> bool { self.mode != SpeedMode::Fixed && self.source == TempSource::Cpu }
 
     pub fn plan(&self, ch: Channel) -> Plan { Plan { cpu: self.wants_cpu().then(|| self.cpu_curve(ch)), liquid: self.liquid_curve(ch) } }

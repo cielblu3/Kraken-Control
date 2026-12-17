@@ -305,7 +305,7 @@ fn open_window() {
         let s = &a.settings;
         if matches!(s.screen, LcdKind::Gif | LcdKind::Static) {
             if Path::new(&s.media).is_file() { let (p, area) = (s.media.clone(), s.area); a.open_media(&p, false, area); }
-        } else if s.screen == LcdKind::None { a.info.0 = "Drop a GIF or image here, or choose one.".into(); }
+        } else if s.screen == LcdKind::None { a.info.0 = "Drop a GIF, image or video here, or choose one.".into(); }
         else if s.screen == LcdKind::Web { a.info.0 = "Showing a web page.".into(); web::picture_again(); }
         a.check_cam();
         Act::None
