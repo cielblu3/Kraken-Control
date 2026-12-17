@@ -186,6 +186,9 @@ struct State {
     times: (u64, u64),
     load: f64,
     pictures: u32,
+    /// The main window is open and shows the page as it plays, and when it last got a picture.
+    watched: bool,
+    shown_at: Option<std::time::Instant>,
     /// The last picture, and how many pictures to skip because the page stays the same.
     last: Vec<u8>,
     same: u32,
@@ -380,6 +383,9 @@ pub fn open_setup(url: &str, t: Tell) {
     with(|s| { s.window = Some(w); s.setup_url = Some(url.to_string()).filter(|u| !u.is_empty()); });
     start();
 }
+
+/// Whether the main window is open, so pictures of the page go to its preview.
+pub fn watch(on: bool) { with(|s| { s.watched = on; s.shown_at = None; }); }
 
 /// Sends the last picture of the page again, for a window that just opened.
 pub fn picture_again() { with(|s| if !s.last.is_empty() { tell(s, Msg::WebPicture(s.last.clone())); }); }
@@ -736,8 +742,11 @@ fn captured(hr: HR, stream: Ptr) {
         s.same = 0;
         s.last.clone_from(&bytes);
         s.pictures += 1;
-        // The main window shows one now and then, if it is open.
-        if s.pictures % 10 == 1 { tell(s, Msg::WebPicture(bytes.clone())); }
+        // The open main window shows the page as it plays, up to 20 pictures a second.
+        if s.watched && s.shown_at.is_none_or(|t| t.elapsed().as_millis() >= 45) {
+            s.shown_at = Some(std::time::Instant::now());
+            tell(s, Msg::WebPicture(bytes.clone()));
+        }
         if let Some(f) = &s.frames { f.send(bytes); }
     });
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.1
+
+- **Pages:** the window now has **Home**, **Devices** and **Settings** at the top. Home keeps the screen, profiles, pump, fans and lighting; Settings has the app's options and the screen schedule.
+- **Devices page:** the NZXT Kraken Elite V2, a Lian Li UNI FAN hub and the DeepCool LT360 Vision each have a card that says whether it is connected and what it runs. Running the fans from a Lian Li hub is switched on there, in place of the NZXT / Lian Li switch on the Fans card.
+- **Fixed: the LCD Designer's elements could not be dragged with the mouse.** The screen is drawn anew on every move, which dropped the element being held after the first step; the drag now follows the mouse until the button is let go.
+- **The preview shows a web page or designer layout live**, up to 20 times a second while the window is open, instead of a picture now and then.
+- **Fixed: Cancel and Use This were cut off** at the bottom of the Position and Size window.
+
 ## 2.7.0
 
 - **Fixed: the LCD Designer's drop-down lists did not open** (Screen / Preview As, Start From a Layout, and the colour boxes). They were the browser's own pop-ups, which open as separate windows; the designer's window pulled the keyboard focus back into the page every time it got focus, and that closed them at once. The designer now has its own drop-downs and colour picker, drawn inside the page, and only takes focus when its window is switched to. Long lists, like fonts, can be searched by typing; arrow keys and Enter work too.

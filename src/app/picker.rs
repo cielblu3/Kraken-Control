@@ -20,6 +20,8 @@ struct Picker {
     /// The screen as it would look, drawn again when the picture moves or its next frame comes.
     px: Vec<u32>,
     shown: Option<(usize, Area)>,
+    /// Where the screen may be drawn; smaller when Windows gives the window less room.
+    canvas: Rc,
     /// The mouse at the last drag step.
     last: (f32, f32),
     tell: Tell,
@@ -27,8 +29,10 @@ struct Picker {
 
 thread_local! { static PICKER: RefCell<Option<Picker>> = const { RefCell::new(None) }; }
 
-const SIZE: (f32, f32) = (480.0, 640.0);
+const SIZE: (f32, f32) = (480.0, 662.0);
 const CANVAS: Rc = rc(20.0, 68.0, 440.0, 440.0);
+/// Room under the screen for the size, the three buttons and Cancel and Use This.
+const BELOW: f32 = 154.0;
 const EDITOR: u32 = 1;
 const SLIDER: u32 = 2;
 const FILL: u32 = 3;
@@ -47,7 +51,10 @@ pub fn open(owner: H, media: MediaFile, start: Area, shape: Option<(usize, usize
     ui.focus = EDITOR;
     let aspect = shape.map_or(1.0, |(w, h)| w as f64 / h as f64);
     let place = Placement::new(media.width as f64, media.height as f64, aspect, start);
-    let p = Picker { hwnd, owner, ui, place, media, shape, frame: 0, px: vec![], shown: None, last: (0.0, 0.0), tell };
+    // On a small screen at a large scale Windows may give the window less height than asked: the screen shrinks, the buttons stay.
+    let side = (ui.size().1 - CANVAS.y - BELOW).clamp(160.0, CANVAS.h);
+    let canvas = rc(CANVAS.x + (CANVAS.w - side) / 2.0, CANVAS.y, side, side);
+    let p = Picker { hwnd, owner, ui, place, media, shape, frame: 0, px: vec![], shown: None, canvas, last: (0.0, 0.0), tell };
     p.next_frame_later();
     PICKER.with(|k| *k.borrow_mut() = Some(p));
     unsafe { EnableWindow(owner, 0); ShowWindow(hwnd, 1); }
@@ -56,10 +63,11 @@ pub fn open(owner: H, media: MediaFile, start: Area, shape: Option<(usize, usize
 impl Picker {
     /// Where the screen is drawn: all of the canvas for the round one, else its shape inside.
     fn screen(&self) -> Rc {
+        let c = self.canvas;
         match self.shape {
-            None => CANVAS,
-            Some((w, h)) if w >= h => { let sh = CANVAS.w * h as f32 / w as f32; rc(CANVAS.x, CANVAS.y + (CANVAS.h - sh) / 2.0, CANVAS.w, sh) }
-            Some((w, h)) => { let sw = CANVAS.h * w as f32 / h as f32; rc(CANVAS.x + (CANVAS.w - sw) / 2.0, CANVAS.y, sw, CANVAS.h) }
+            None => c,
+            Some((w, h)) if w >= h => { let sh = c.w * h as f32 / w as f32; rc(c.x, c.y + (c.h - sh) / 2.0, c.w, sh) }
+            Some((w, h)) => { let sw = c.h * w as f32 / h as f32; rc(c.x + (c.w - sw) / 2.0, c.y, sw, c.h) }
         }
     }
 
@@ -81,14 +89,16 @@ impl Picker {
     /// Handles one event or draws. An answer closes the window.
     fn pass(&mut self, ev: Ev, dirty: Rc) -> Option<Option<Area>> {
         let screen = self.screen();
+        let canvas = self.canvas;
+        let (width, height) = self.ui.size();
         let before = self.place.area();
         let u = &mut self.ui;
         u.begin(ev, dirty);
-        if ev == Ev::Draw { u.c.fill(rc(0.0, 0.0, SIZE.0, SIZE.1), BACK); }
+        if ev == Ev::Draw { u.c.fill(rc(0.0, 0.0, width, height), BACK); }
         u.note(20.0, 18.0, CANVAS.w, "This is the screen. Drag the picture to move it, and scroll or use the slider to make it larger or smaller.", TEXT, Align::Left);
 
         let e = &mut self.place;
-        let over = u.touch(EDITOR, CANVAS, Cursor::SizeAll);
+        let over = u.touch(EDITOR, canvas, Cursor::SizeAll);
         match ev {
             Ev::Down | Ev::Double if u.active == EDITOR => self.last = u.mouse,
             Ev::Move if u.active == EDITOR => {
@@ -103,7 +113,7 @@ impl Picker {
             _ => {}
         }
 
-        let y = CANVAS.bottom() + 16.0;
+        let y = canvas.bottom() + 14.0;
         u.label(rc(20.0, y, 60.0, 32.0), "Size", kraken::paint::Font::Normal, MUTED, Align::Left);
         let mut pct = e.percent().clamp(10, 400);
         if u.slider(SLIDER, rc(80.0, y, 300.0, 32.0), 10, 400, 10, &mut pct) { e.set_percent(pct); }
@@ -119,27 +129,27 @@ impl Picker {
         if u.button(USE, rc(338.0, y, 122.0, 34.0), "Use This", Some(PRIMARY)) || (ev == Ev::Key(VK_RETURN) && u.focus <= EDITOR) { answer = Some(Some(e.area())); }
         let moved = e.area() != before;
 
-        if u.draws(CANVAS) {
-            u.set_view(CANVAS);
-            u.c.fill(CANVAS, 0x080A0C);
-            u.set_view(rc(0.0, 0.0, SIZE.0, SIZE.1));
+        if u.draws(canvas) {
+            u.set_view(canvas);
+            u.c.fill(canvas, 0x080A0C);
+            u.set_view(rc(0.0, 0.0, width, height));
         }
         let redraw = u.end() || moved;
-        if ev == Ev::Draw && self.ui.draws(CANVAS) {
+        if ev == Ev::Draw && self.ui.draws(canvas) {
             self.render();
             let (w, h) = self.px_size();
             let u = &mut self.ui;
-            u.set_view(CANVAS);
+            u.set_view(canvas);
             if self.shape.is_none() {
                 u.c.picture(screen.x, screen.y, w as i32, &self.px);
                 // The corners are cut off by the round screen.
-                u.c.shade_outside(CANVAS, screen.x + screen.w / 2.0, screen.y + screen.h / 2.0, screen.w / 2.0, 0x080A0C, 0.78);
+                u.c.shade_outside(canvas, screen.x + screen.w / 2.0, screen.y + screen.h / 2.0, screen.w / 2.0, 0x080A0C, 0.78);
                 u.c.outline(screen, screen.w / 2.0, 2.0, ACCENT, 1.0);
             } else {
                 u.c.picture_wh(screen.x, screen.y, w as i32, h as i32, &self.px);
                 u.c.outline(screen, 6.0, 2.0, ACCENT, 1.0);
             }
-            u.set_view(rc(0.0, 0.0, SIZE.0, SIZE.1));
+            u.set_view(rc(0.0, 0.0, width, height));
         }
         if redraw { unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 0) }; }
         answer
@@ -182,7 +192,7 @@ unsafe extern "system" fn picker_proc(h: H, msg: u32, wp: usize, l: isize) -> is
         WM_TIMER => with(|p| {
             p.frame = (p.frame + 1) % p.media.frames();
             p.next_frame_later();
-            InvalidateRect(p.hwnd, &p.ui.c.to_px(CANVAS), 0);
+            InvalidateRect(p.hwnd, &p.ui.c.to_px(p.canvas), 0);
             None
         }),
         WM_CLOSE => with(|_| Some(None)),

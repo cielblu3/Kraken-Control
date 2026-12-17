@@ -90,7 +90,7 @@ h3:first-child { margin-top: 0; }
 #layers li button { padding: 2px 5px; border-radius: 4px; background: transparent; border-color: transparent; color: var(--muted); }
 #layers li button.set { color: var(--accent); }
 #layers li button:hover { background: var(--raised); }
-#view { position: relative; overflow: hidden; background: radial-gradient(circle at 50% 40%, #1a1f26, var(--back)); }
+#view { position: relative; overflow: hidden; touch-action: none; user-select: none; background: radial-gradient(circle at 50% 40%, #1a1f26, var(--back)); }
 #tools { position: absolute; left: 12px; top: 10px; display: flex; gap: 6px; z-index: 5; }
 #holder { position: absolute; transform-origin: 0 0; }
 #holder.round #stage { border-radius: 50%; }
@@ -115,7 +115,8 @@ h3:first-child { margin-top: 0; }
 .bg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .slide { transition: opacity 1s; }
 .dim { position: absolute; inset: 0; background: #000; pointer-events: none; }
-.el { position: absolute; left: 0; top: 0; white-space: pre; line-height: 1.05; user-select: none; }
+.el { position: absolute; left: 0; top: 0; white-space: pre; line-height: 1.05; user-select: none; -webkit-user-drag: none; }
+#stage img, #stage video { -webkit-user-drag: none; }
 .el .c { display: block; }
 .el .lbl { display: block; font-weight: 600; letter-spacing: .04em; }
 .el svg { display: block; overflow: visible; }
@@ -1311,8 +1312,9 @@ function drag(ev, how) {
   const d0 = Math.hypot(start.x - c.x, start.y - c.y) || 1, a0 = Math.atan2(start.y - c.y, start.x - c.x);
   const others = ed.L.elements.filter((o, i) => !ed.sel.includes(i) && !o.hidden);
   const tx = [0.5, ...others.map(o => o.x)], ty = [0.5, ...others.map(o => o.y)];
-  const target = ev.target;
-  target.setPointerCapture(ev.pointerId);
+  // The stage is drawn anew on every move, which throws away the element pressed, so the view, which stays, follows the mouse.
+  const target = $('view'), id = ev.pointerId;
+  try { target.setPointerCapture(id); } catch (x) {}
   const near = (v, list, span) => list.reduce((best, t) => Math.abs(t - v) * span < 6 / ed.k && (best == null || Math.abs(t - v) < Math.abs(best - v)) ? t : best, null);
   const moveTo = mv => {
     const p = stagePoint(mv);
@@ -1337,9 +1339,15 @@ function drag(ev, how) {
     }
     render();
   };
-  const up = () => { target.removeEventListener('pointermove', moveTo); target.removeEventListener('pointerup', up); guides(null, null); props(); };
-  target.addEventListener('pointermove', moveTo);
-  target.addEventListener('pointerup', up);
+  const move = mv => { if (mv.pointerId === id) { mv.preventDefault(); moveTo(mv); } };
+  const up = u => {
+    if (u.pointerId !== id) return;
+    for (const [n, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', up], ['lostpointercapture', up]]) target.removeEventListener(n, f);
+    try { target.releasePointerCapture(id); } catch (x) {}
+    guides(null, null); props();
+  };
+  target.addEventListener('pointermove', move);
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) target.addEventListener(n, up);
 }
 
 async function runEditor() {

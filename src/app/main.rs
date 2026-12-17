@@ -301,6 +301,7 @@ fn open_window() {
         let on = !a.demo && kraken::util::autostart::is_on(&a.exe);
         if let Some(w) = &mut a.win { w.wide = wide; w.autostart = on; }
         a.worker.watch(true);
+        web::watch(true);
         let s = &a.settings;
         if matches!(s.screen, LcdKind::Gif | LcdKind::Static) {
             if Path::new(&s.media).is_file() { let (p, area) = (s.media.clone(), s.area); a.open_media(&p, false, area); }
@@ -333,6 +334,7 @@ pub fn perform(act: Act) {
                     unsafe { if IsIconic(h) == 0 && GetWindowRect(h, &mut r) != 0 { a.place = Some(r); } }
                     a.preview_job.fetch_add(1, Ordering::Relaxed);
                     a.worker.watch(false);
+                    web::watch(false);
                 }
                 if quit { a.convert_job.fetch_add(1, Ordering::Relaxed); a.tray(2, None); }
                 else if a.settings.show_tray && !a.settings.tray_hint_shown {

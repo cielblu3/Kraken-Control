@@ -42,6 +42,7 @@ const IDLE: u32 = 620;
 const UPDATES: u32 = 625;
 const OVERLAY: u32 = 630;
 const GET_UPDATE: u32 = 910;
+const NAV: u32 = 920;
 const SKIP_UPDATE: u32 = 911;
 const FIXED: u32 = 900; // from here on outside the scrolling part
 const BAR: u32 = 900;
@@ -55,8 +56,14 @@ const PICTURE: f32 = 244.0;
 const WIDE: (f32, f32) = (282.0, 158.5);
 const RING_BACK: u32 = 0x07080A;
 
+/// The pages of the window, picked at its top.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Page { Home, Devices, Settings }
+const PAGES: [Page; 3] = [Page::Home, Page::Devices, Page::Settings];
+
 pub struct Win {
     pub hwnd: H,
+    pub page: Page,
     pub ui: Ui,
     pub cam: bool,
     /// NZXT devices seen when the cooler was not found.
@@ -104,7 +111,7 @@ impl Win {
         unsafe { GetClientRect(hwnd, &mut r) };
         ui.c.resize(r.r, r.b);
         Win {
-            hwnd, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, content: 0.0, view: Rc::default(), bar_grab: 0.0,
+            hwnd, page: Page::Home, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, content: 0.0, view: Rc::default(), bar_grab: 0.0,
             editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false,
             report_label: "Copy Diagnostic Report", test_note: "", autostart: false, overlay: false, rules_at: RECT::default(), icons, tracking: false,
         }
@@ -190,7 +197,6 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     if ev == Ev::Draw { w.ui.c.fill(rc(0.0, 0.0, width, height), BACK); }
 
     // ---- header and footer ----
-    let connected = a.link == Link::Connected;
     let deep = a.deep_link == Link::Connected;
     let (text, dot) = match a.link {
         Link::Connected if a.demo && deep => ("Demo mode, simulated coolers", LIVE),
@@ -207,6 +213,14 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     if u.draws(rc(0.0, 0.0, width, 62.0)) {
         if w.icons[2] != 0 { u.c.icon(w.icons[2], rc(24.0, 18.0, 30.0, 30.0)); }
         u.c.text(rc(65.0, 18.0, 300.0, 30.0), "Kraken Control", Font::Title, TEXT, Align::Left, false);
+    }
+    let nav_x = 65.0 + u.c.measure("Kraken Control", Font::Title, None).0 + 28.0;
+    if let Some(i) = u.segments(NAV, nav_x, 17.0, &["Home", "Devices", "Settings"], PAGES.iter().position(|p| *p == w.page)).0 {
+        w.page = PAGES[i];
+        w.scroll = 0.0;
+        u.used = true;
+    }
+    if u.draws(rc(0.0, 0.0, width, 62.0)) {
         let tw = u.c.measure(text, Font::Normal, None).0;
         let pill = rc(width - 24.0 - tw - 40.0, 17.0, tw + 40.0, 33.0);
         u.c.round(pill, 16.5, BORDER, 1.0);
@@ -267,9 +281,31 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     w.ui.set_view(view);
     w.live.clear();
     w.overlay = a.overlay_wanted();
-    let left = screen_card(a, &mut w, &mut act, rc(24.0, origin, 330.0, 0.0));
-    let left = profiles_card(a, &mut w, &mut act, rc(24.0, left + 16.0, 330.0, 0.0));
-    let left = settings_card(a, &mut w, &mut act, rc(24.0, left + 16.0, 330.0, 0.0)) + 12.0;
+    let bottom = match w.page {
+        Page::Home => home_page(a, &mut w, &mut act, origin, width),
+        Page::Devices => devices_page(a, &mut w, origin, width),
+        Page::Settings => settings_page(a, &mut w, &mut act, origin, width),
+    };
+    w.content = bottom - origin;
+
+    let redraw = w.ui.end();
+    if ev == Ev::Key(VK_TAB) && w.ui.focus < FIXED {
+        // Bring the control into view.
+        if let Some(r) = w.ui.focus_place() {
+            if r.y < view.y + 8.0 { w.scroll -= view.y + 8.0 - r.y; }
+            if r.bottom() > view.bottom() - 8.0 { w.scroll += r.bottom() - view.bottom() + 8.0; }
+        }
+    }
+    if redraw { unsafe { InvalidateRect(w.hwnd, std::ptr::null(), 0) }; }
+    a.win = Some(w);
+    act
+}
+
+/// The cooler's screen, profiles, readings, pump, fans and lighting. Returns the lower end.
+fn home_page(a: &mut App, w: &mut Win, act: &mut Act, origin: f32, width: f32) -> f32 {
+    let (connected, deep) = (a.link == Link::Connected, a.deep_link == Link::Connected);
+    let left = screen_card(a, w, act, rc(24.0, origin, 330.0, 0.0));
+    let left = profiles_card(a, w, act, rc(24.0, left + 16.0, 330.0, 0.0)) + 12.0;
 
     let (x, cw) = (370.0, width - 24.0 - 370.0);
     let mut y = origin;
@@ -310,39 +346,105 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         let temp = if s.source == TempSource::Cpu { a.cpu } else { a.status.map(|s| s.liquid) };
         let (h, changed) = speed_card(&mut w.ui, &mut w.live, &mut w.editors[i], rc(x, y, cw, 0.0), ch, s, &now, temp);
         if changed { a.speed_soon(ch); }
-        if i == 1 {
-            // Where the fans are plugged in: the Kraken's fan header or a Lian Li UNI FAN hub.
-            let fx = x + 18.0 + w.ui.c.measure("Fans", Font::Heading, None).0 + 16.0;
-            if let Some(k) = w.ui.segments(FAN_ON, fx, y + 13.0, &["NZXT", "Lian Li"], Some(a.settings.lian_li as usize)).0 {
-                a.settings.lian_li = k == 1;
-                a.fan_controller_changed();
-            }
+        if lian_li {
+            // The fans run from a Lian Li hub, chosen on the Devices page.
+            let fx = x + 18.0 + w.ui.c.measure("Fans", Font::Heading, None).0 + 12.0;
+            w.ui.label(rc(fx, y + 18.0, 200.0, 22.0), "on the Lian Li hub", Font::Normal, MUTED, Align::Left);
         }
         y += h + 16.0;
     }
-    y += lighting_card(a, &mut w, &mut act, rc(x, y, cw, 0.0)) + 12.0;
+    y += lighting_card(a, w, act, rc(x, y, cw, 0.0)) + 12.0;
     w.ui.disabled = false;
     if greyed {
         let r = rc(x - 2.0, greyed_from - 2.0, cw + 4.0, y - 12.0 - greyed_from + 4.0);
         if w.ui.draws(r) { w.ui.c.round(r, 15.0, BACK, 0.62); }
     }
     y += w.ui.note(x + 4.0, y, cw - 8.0, "Drag the points of a curve to shape it. Double-click adds a point, right-click removes one.\n\nCPU curves need this app running. When it is closed, or the CPU temperature is missing, the cooler follows its liquid with the same preset or your custom liquid curve. Both always run at 100% once the liquid reaches 59°, whatever the Max Speed, to keep the cooler safe.", MUTED, Align::Left) + 12.0;
-    if a.settings.lian_li {
-        y += w.ui.note(x + 4.0, y, cw - 8.0, "Lian Li: the fans on a UNI FAN hub (SL, AL, SL-INF or V2) follow the fan curve and the fans' lighting while this app runs. The hub plays the lighting effects itself, so they look a little different from the pump ring, and Test Lights leaves them alone. Close L-Connect first. When this app closes, the hub keeps the speed the liquid asks for at that moment.", MUTED, Align::Left) + 12.0;
-    }
-    w.content = y.max(left) - origin;
+    y.max(left)
+}
 
-    let redraw = w.ui.end();
-    if ev == Ev::Key(VK_TAB) && w.ui.focus < FIXED {
-        // Bring the control into view.
-        if let Some(r) = w.ui.focus_place() {
-            if r.y < view.y + 8.0 { w.scroll -= view.y + 8.0 - r.y; }
-            if r.bottom() > view.bottom() - 8.0 { w.scroll += r.bottom() - view.bottom() + 8.0; }
-        }
-    }
-    if redraw { unsafe { InvalidateRect(w.hwnd, std::ptr::null(), 0) }; }
-    a.win = Some(w);
-    act
+/// A device's name and, on the right, how it is doing.
+fn device_head(u: &mut Ui, x: f32, y: f32, iw: f32, name: &str, state: &str, dot: u32) {
+    u.label(rc(x, y, iw, 22.0), name, Font::Heading, TEXT, Align::Left);
+    let tw = u.c.measure(state, Font::Normal, None).0;
+    let r = rc(x + iw - tw - 2.0, y, tw + 2.0, 22.0);
+    u.label(r, state, Font::Normal, SOFT, Align::Left);
+    if u.draws(rc(r.x - 18.0, y, 12.0, 22.0)) { u.c.disc(r.x - 12.0, y + 11.0, 4.5, dot); }
+}
+
+const GOOD: u32 = 0x5CCB8A;
+const BAD: u32 = 0xE5705F;
+
+/// Each kind of device the app can run, with what it does and how it is doing. Returns the lower end.
+fn devices_page(a: &mut App, w: &mut Win, origin: f32, width: f32) -> f32 {
+    let cw = (width - 48.0).min(896.0);
+    let (x, iw) = (24.0 + 18.0, cw - 36.0);
+    let mut y = origin;
+    let u = &mut w.ui;
+    let demo = a.demo;
+    let link = |l: Link| match l {
+        Link::Connected if demo => ("Simulated", LIVE),
+        Link::Connected => ("Connected", GOOD),
+        Link::NotFound => ("Not Connected", MUTED),
+        Link::Failed => ("Connection Problem", BAD),
+        Link::Searching => ("Looking", MUTED),
+    };
+    let tall = |u: &Ui, t: &str| if t.is_empty() { 0.0 } else { u.c.measure(t, Font::Normal, Some(iw)).1 + 8.0 };
+
+    // NZXT Kraken Elite V2.
+    let (state, dot) = link(a.link);
+    let about = "Runs the screen, the pump, the fans on its fan header and the lighting.";
+    let now = a.status.map(|s| format!("Liquid {:.1} °C    Pump {} rpm    Fans {} rpm", s.liquid, s.pump_rpm, s.fan_rpm)).unwrap_or_default();
+    let detail = if a.link == Link::Failed { a.link_detail.clone() } else { String::new() };
+    let h = 18.0 + 22.0 + 10.0 + tall(u, about) + if now.is_empty() { 0.0 } else { 26.0 } + tall(u, &detail) + 10.0;
+    u.card(rc(24.0, y, cw, h));
+    device_head(u, x, y + 18.0, iw, "NZXT Kraken Elite V2", state, dot);
+    let mut iy = y + 50.0;
+    iy += u.note(x, iy, iw, about, MUTED, Align::Left) + 8.0;
+    if !now.is_empty() { let r = rc(x, iy, iw, 20.0); u.label(r, &now, Font::Medium, TEXT, Align::Left); w.live.push(r); iy += 26.0; }
+    if !detail.is_empty() { u.note(x, iy, iw, &detail, WARN, Align::Left); }
+    y += h + 16.0;
+
+    // Lian Li UNI FAN hub.
+    let on = a.settings.lian_li;
+    let (state, dot, detail) = match &a.hub {
+        _ if !on => ("Off", MUTED, String::new()),
+        Some(Ok(name)) => ("Connected", GOOD, name.clone()),
+        Some(Err(e)) => ("Not Found", BAD, e.clone()),
+        None => ("Looking", MUTED, String::new()),
+    };
+    let about = if on { "Lian Li: the fans on a UNI FAN hub (SL, AL, SL-INF or V2) follow the fan curve and the fans' lighting while this app runs. The hub plays the lighting effects itself, so they look a little different from the pump ring, and Test Lights leaves them alone. Close L-Connect first. When this app closes, the hub keeps the speed the liquid asks for at that moment." }
+        else { "Fans on a UNI FAN hub (SL, AL, SL-INF or V2) can follow the fan curve and the fans' lighting instead of the Kraken's fan header. The pump stays on the Kraken." };
+    let h = 18.0 + 22.0 + 14.0 + 22.0 + 12.0 + tall(u, &detail) + tall(u, about) + 10.0;
+    u.card(rc(24.0, y, cw, h));
+    device_head(u, x, y + 18.0, iw, "Lian Li UNI FAN Hub", state, dot);
+    let mut iy = y + 54.0;
+    let mut use_hub = on;
+    if u.checkbox(FAN_ON, x, iy, "Run the Fans From This Hub", &mut use_hub).0 { a.settings.lian_li = use_hub; a.fan_controller_changed(); }
+    iy += 34.0;
+    if !detail.is_empty() { iy += u.note(x, iy, iw, &detail, if a.hub.as_ref().is_some_and(|h| h.is_err()) { WARN } else { TEXT }, Align::Left) + 8.0; }
+    u.note(x, iy, iw, about, MUTED, Align::Left);
+    y += h + 16.0;
+
+    // DeepCool LT360 Vision.
+    let (state, dot) = link(a.deep_link);
+    let about = "Runs the screen only. Its pump, fans and lights are run by the motherboard, so set them in the BIOS or the motherboard's app.";
+    let detail = if a.deep_link == Link::Failed { a.deep_detail.clone() } else { String::new() };
+    let h = 18.0 + 22.0 + 10.0 + tall(u, about) + tall(u, &detail) + 10.0;
+    u.card(rc(24.0, y, cw, h));
+    device_head(u, x, y + 18.0, iw, "DeepCool LT360 Vision", state, dot);
+    let iy = y + 50.0 + u.note(x, y + 50.0, iw, about, MUTED, Align::Left) + 8.0;
+    if !detail.is_empty() { u.note(x, iy, iw, &detail, WARN, Align::Left); }
+    y += h + 12.0;
+    y
+}
+
+/// How the app behaves, and the screen's schedule. Returns the lower end.
+fn settings_page(a: &mut App, w: &mut Win, act: &mut Act, origin: f32, width: f32) -> f32 {
+    let cw = ((width - 48.0 - 16.0) / 2.0).min(440.0);
+    let left = general_card(a, w, act, rc(24.0, origin, cw, 0.0));
+    let right = schedule_card(a, w, act, rc(24.0 + cw + 16.0, origin, cw, 0.0));
+    left.max(right) + 12.0
 }
 
 /// What the screen shows, as the drop-down names it.
@@ -487,17 +589,15 @@ fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
 }
 
 /// How the app itself behaves. Returns its lower end.
-fn settings_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
+fn general_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let (x, iw) = (at.x + 18.0, at.w - 36.0);
     let hidden = "The tray icon is hidden. To open this window again, start Kraken Control once more. It will not start twice.";
     let note = if a.settings.show_tray { 0.0 } else { w.ui.c.measure(hidden, Font::Normal, Some(iw)).1 + 10.0 };
-    let night = a.settings.night;
-    let schedule = 38.0 * if night.mode == NightMode::Never { 2.0 } else { 3.0 } + 4.0;
-    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + 4.0 * 36.0 + note + schedule + 10.0 + 35.0 + 12.0 + 18.0 + 16.0);
+    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + 4.0 * 36.0 + note + 14.0 + 35.0 + 12.0 + 18.0 + 16.0);
     let u = &mut w.ui;
     u.card(card);
     let mut y = at.y + 18.0;
-    u.label(rc(x, y, iw, 22.0), "Settings", Font::Heading, TEXT, Align::Left);
+    u.label(rc(x, y, iw, 22.0), "General", Font::Heading, TEXT, Align::Left);
     y += 36.0;
     let mut on = w.autostart;
     if u.checkbox(AUTOSTART, x, y, "Start with Windows", &mut on).0 && !a.demo {
@@ -511,9 +611,29 @@ fn settings_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     y += 36.0;
     if note > 0.0 { u.note(x, y, iw, hidden, WARN, Align::Left); y += note; }
     if u.checkbox(UPDATES, x, y, "Check for Updates", &mut a.settings.check_updates).0 { a.save_soon(); if !a.settings.check_updates { a.update = None; } }
-    y += 36.0 + 4.0;
+    y += 36.0 + 14.0;
+    let qw = 80.0;
+    if u.button(REPORT, rc(x, y, iw - qw - 10.0, 35.0), w.report_label, Some(RAISED)) { *act = Act::CopyReport; }
+    if u.button(QUIT, rc(x + iw - qw, y, qw, 35.0), "Quit", Some(RAISED)) { *act = Act::Quit; }
+    y += 35.0 + 12.0;
+    u.label(rc(x, y, iw, 18.0), &format!("Version {}", kraken::VERSION), Font::Small, MUTED, Align::Left);
+    card.bottom()
+}
 
-    // The screen at night and while nobody uses the PC.
+/// The cooler's screen at night and while nobody uses the PC. Returns its lower end.
+fn schedule_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
+    let (x, iw) = (at.x + 18.0, at.w - 36.0);
+    let night = a.settings.night;
+    let about = "Dims or turns off the cooler's screen at night, or when the PC is not used for a while.";
+    let ah = w.ui.c.measure(about, Font::Normal, Some(iw)).1;
+    let rows = if night.mode == NightMode::Never { 2.0 } else { 3.0 };
+    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + ah + 14.0 + rows * 38.0 + 12.0);
+    let u = &mut w.ui;
+    u.card(card);
+    let mut y = at.y + 18.0;
+    u.label(rc(x, y, iw, 22.0), "Screen Schedule", Font::Heading, TEXT, Align::Left);
+    y += 36.0;
+    y += u.note(x, y, iw, about, MUTED, Align::Left) + 14.0;
     let label = |u: &mut Ui, y: f32, t: &str| u.label(rc(x, y, 84.0, 32.0), t, Font::Normal, MUTED, Align::Left);
     label(u, y, "At Night");
     let modes = [NightMode::Never, NightMode::Dim, NightMode::Off];
@@ -539,13 +659,6 @@ fn settings_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         a.settings.idle_off = IDLE_MINUTES[i];
         a.schedule_changed();
     }
-    y += 38.0;
-    y += 10.0;
-    let qw = 80.0;
-    if u.button(REPORT, rc(x, y, iw - qw - 10.0, 35.0), w.report_label, Some(RAISED)) { *act = Act::CopyReport; }
-    if u.button(QUIT, rc(x + iw - qw, y, qw, 35.0), "Quit", Some(RAISED)) { *act = Act::Quit; }
-    y += 35.0 + 12.0;
-    u.label(rc(x, y, iw, 18.0), &format!("Version {}", kraken::VERSION), Font::Small, MUTED, Align::Left);
     card.bottom()
 }
 
