@@ -254,22 +254,45 @@ const WARN = [
   F('warnColor', 'color', '#ff4d4d', 'Colour', { group: 'Warning', show: e => e.warn }),
 ];
 const UNIT = [F('tempUnit', 'pick', 'C', 'Temperature In', { opts: [['C', '°C'], ['F', '°F']], show: isTemp })];
+const ALIGNS = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']];
+const hasLabel = e => !!e.label;
 const FIELDS = {
   sensor: [
-    F('sensor', 'sensor', 'cpu.temp', 'Reading'), F('label', 'text', 'CPU', 'Label', { max: 40 }),
-    F('labelColor', 'color', '#8c959f', 'Label Colour', { show: e => !!e.label }), F('unit', 'bool', true, 'Show Unit'), ...UNIT,
+    F('sensor', 'sensor', 'cpu.temp', 'Reading'), F('unit', 'bool', true, 'Show Unit'), num('unitSize', 1, 'Unit Size', 0.2, 1, 0.05, { show: e => e.unit }), ...UNIT,
     F('decimals', 'int', 0, 'Decimals', { min: 0, max: 2 }),
+    F('prefix', 'text', '', 'Text Before', { max: 20 }), F('suffix', 'text', '', 'Text After', { max: 20 }),
+    F('align', 'pick', 'center', 'Align', { opts: ALIGNS }),
+    F('label', 'text', 'CPU', 'Label', { max: 40, group: 'Label' }),
+    F('labelPos', 'pick', 'above', 'Position', { opts: [['above', 'Above'], ['below', 'Below'], ['left', 'Left'], ['right', 'Right']], group: 'Label', show: hasLabel }),
+    num('labelSize', 0.38, 'Size', 0.1, 1.5, 0.01, { group: 'Label', show: hasLabel }),
+    F('labelWeight', 'pick', 600, 'Weight', { opts: WEIGHTS, group: 'Label', show: hasLabel }),
+    F('labelColor', 'color', '#8c959f', 'Colour', { group: 'Label', show: hasLabel }),
     ...TEXT_STYLE('Bahnschrift', 700, '#ffffff'), ...WARN, ...PANEL,
   ],
   gauge: [
     F('sensor', 'sensor', 'cpu.temp', 'Reading'),
-    F('style', 'pick', 'arc', 'Style', { opts: [['arc', 'Arc'], ['ring', 'Ring'], ['semi', 'Half Circle'], ['bar', 'Bar']] }),
-    num('min', 0, 'Lowest', -1000, 100000, 1), num('max', 100, 'Highest', -1000, 100000, 1),
-    F('value', 'bool', true, 'Show Value'), F('label', 'text', 'CPU', 'Label', { max: 40 }), ...UNIT, F('decimals', 'int', 0, 'Decimals', { min: 0, max: 2 }),
-    F('color', 'color', '#4fd1e8', 'Colour', { group: 'Look' }), F('heat', 'bool', true, 'Hotter Colour Near the Top', { group: 'Look' }),
-    F('color2', 'color', '#f0a35e', 'Hot Colour', { group: 'Look', show: e => e.heat }), F('track', 'color', '#23282f', 'Track', { group: 'Look' }),
-    num('thickness', 0.09, 'Thickness', 0.02, 0.5, 0.01, { group: 'Look' }), F('round', 'bool', true, 'Round Ends', { group: 'Look' }),
-    F('textColor', 'color', '#ffffff', 'Text Colour', { group: 'Look' }), F('font', 'font', 'Bahnschrift', 'Font', { group: 'Look' }),
+    F('style', 'pick', 'arc', 'Style', { opts: [['arc', 'Arc'], ['ring', 'Ring'], ['semi', 'Half Circle'], ['bar', 'Bar'], ['none', 'Number Only']] }),
+    num('min', 0, 'Lowest', -1000, 100000, 1, { show: e => e.style !== 'none' }), num('max', 100, 'Highest', -1000, 100000, 1, { show: e => e.style !== 'none' }),
+    num('sweep', 270, 'Arc Length (°)', 30, 360, 5, { show: e => e.style === 'arc' }),
+    F('reverse', 'bool', false, 'Fill the Other Way', { show: e => e.style !== 'none' }),
+    F('value', 'bool', true, 'Show Value'), F('unit', 'bool', true, 'Show Unit', { show: e => e.value }), ...UNIT, F('decimals', 'int', 0, 'Decimals', { min: 0, max: 2 }),
+    F('label', 'text', 'CPU', 'Label', { max: 40 }),
+    F('labelPos', 'pick', 'below', 'Label Position', { opts: [['below', 'Below the Value'], ['above', 'Above the Value']], show: e => hasLabel(e) && e.style !== 'bar' }),
+    F('textColor', 'color', '#ffffff', 'Value Colour', { group: 'Text' }), F('font', 'font', 'Bahnschrift', 'Font', { group: 'Text' }),
+    num('valueSize', 1, 'Value Size', 0.3, 3, 0.05, { group: 'Text', show: e => e.value }),
+    F('valueWeight', 'pick', 700, 'Value Weight', { opts: WEIGHTS, group: 'Text', show: e => e.value }),
+    num('labelSize', 1, 'Label Size', 0.3, 4, 0.05, { group: 'Text', show: hasLabel }),
+    F('labelColor', 'color', '#ffffff', 'Label Colour', { group: 'Text', show: hasLabel }),
+    num('labelOpacity', 0.7, 'Label Opacity', 0.1, 1, 0.05, { group: 'Text', show: hasLabel }),
+    F('color', 'color', '#4fd1e8', 'Colour', { group: 'Look', show: e => e.style !== 'none' }),
+    F('heat', 'bool', true, 'Hotter Colour Near the Top', { group: 'Look', show: e => e.style !== 'none' }),
+    F('color2', 'color', '#f0a35e', 'Hot Colour', { group: 'Look', show: e => e.heat && e.style !== 'none' }),
+    F('track', 'color', '#23282f', 'Track', { group: 'Look', show: e => e.style !== 'none' }),
+    num('trackOpacity', 1, 'Track Opacity', 0, 1, 0.05, { group: 'Look', show: e => e.style !== 'none' }),
+    num('thickness', 0.09, 'Thickness', 0.02, 0.5, 0.01, { group: 'Look', show: e => e.style !== 'none' }),
+    F('round', 'bool', true, 'Round Ends', { group: 'Look', show: e => e.style !== 'none' }),
+    F('ticks', 'int', 0, 'Tick Marks', { min: 0, max: 30, group: 'Look', show: e => ['arc', 'ring', 'semi'].includes(e.style) }),
+    num('glow', 0, 'Glow', 0, 1, 0.05, { group: 'Look' }), F('glowColor', 'color', '#4fd1e8', 'Glow Colour', { group: 'Look', show: e => e.glow > 0 }),
     ...WARN, ...PANEL,
   ],
   graph: [
@@ -277,6 +300,8 @@ const FIELDS = {
     F('auto', 'bool', true, 'Fit to the Readings'), num('min', 0, 'Lowest', -1000, 100000, 1, { show: e => !e.auto }), num('max', 100, 'Highest', -1000, 100000, 1, { show: e => !e.auto }),
     F('value', 'bool', true, 'Show Value'), F('label', 'text', 'CPU', 'Label', { max: 40 }), ...UNIT, F('decimals', 'int', 0, 'Decimals', { min: 0, max: 2 }),
     F('color', 'color', '#4fd1e8', 'Line Colour', { group: 'Look' }), F('fill', 'bool', true, 'Fill Under the Line', { group: 'Look' }),
+    num('fillOpacity', 0.45, 'Fill Opacity', 0.05, 1, 0.05, { group: 'Look', show: e => e.fill }), F('grid', 'bool', false, 'Grid Lines', { group: 'Look' }),
+    num('textSize', 1, 'Text Size', 0.5, 3, 0.05, { group: 'Look', show: e => e.value || !!e.label }),
     num('thickness', 0.012, 'Line Width', 0.003, 0.06, 0.001, { group: 'Look' }), num('aspect', 2.4, 'Width : Height', 1, 6, 0.1, { group: 'Look' }),
     F('textColor', 'color', '#ffffff', 'Text Colour', { group: 'Look' }), F('font', 'font', 'Bahnschrift', 'Font', { group: 'Look' }),
     ...WARN, ...PANEL,
@@ -285,7 +310,7 @@ const FIELDS = {
     F('text', 'text', 'Text', 'Text', { max: 200, area: true }), F('align', 'pick', 'center', 'Align', { opts: [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']] }),
     ...TEXT_STYLE('Segoe UI', 400, '#ffffff'), ...PANEL,
   ],
-  clock: [F('format', 'text', 'HH:mm', 'Format', { max: 60 }), ...TEXT_STYLE('Bahnschrift', 400, '#ffffff'), ...PANEL],
+  clock: [F('format', 'text', 'HH:mm', 'Format', { max: 60 }), F('align', 'pick', 'center', 'Align', { opts: ALIGNS }), ...TEXT_STYLE('Bahnschrift', 400, '#ffffff'), ...PANEL],
   shape: [
     F('shape', 'pick', 'rect', 'Shape', { opts: [['rect', 'Rectangle'], ['ellipse', 'Circle or Oval'], ['ring', 'Ring'], ['line', 'Line']] }),
     num('aspect', 1.6, 'Width : Height', 0.1, 12, 0.05, { show: e => e.shape !== 'line' }),
@@ -296,7 +321,9 @@ const FIELDS = {
     num('glow', 0, 'Glow', 0, 1, 0.05), F('glowColor', 'color', '#4fd1e8', 'Glow Colour', { show: e => e.glow > 0 }),
   ],
   icon: [F('icon', 'icon', 'cpu', 'Icon'), F('color', 'color', '#4fd1e8', 'Colour'), num('stroke', 1.8, 'Line Width', 0.8, 3.5, 0.1), num('glow', 0, 'Glow', 0, 1, 0.05), F('glowColor', 'color', '#4fd1e8', 'Glow Colour', { show: e => e.glow > 0 })],
-  image: [F('src', 'media', '', 'Picture'), num('radius', 0, 'Corners', 0, 0.5, 0.01)],
+  image: [F('src', 'media', '', 'Picture'), num('radius', 0, 'Corners', 0, 0.5, 0.01), F('round', 'bool', false, 'Cut to a Circle'),
+    num('border', 0, 'Border', 0, 0.1, 0.005), F('borderColor', 'color', '#ffffff', 'Border Colour', { show: e => e.border > 0 }),
+    num('glow', 0, 'Glow', 0, 1, 0.05), F('glowColor', 'color', '#4fd1e8', 'Glow Colour', { show: e => e.glow > 0 })],
 };
 const SIZES = { sensor: 0.14, gauge: 0.42, graph: 0.55, text: 0.08, clock: 0.2, shape: 0.3, icon: 0.1, image: 0.4 };
 
@@ -346,6 +373,7 @@ function normalize(raw) {
     if (!e || typeof e !== 'object' || !FIELDS[e.type]) continue;
     const src = { ...e };
     if (src.weight === undefined && typeof src.bold === 'boolean') src.weight = src.bold ? 700 : 400; // version 1
+    if (e.type === 'gauge' && src.labelColor === undefined && isColor(src.textColor)) src.labelColor = src.textColor; // before 2.7.3 the label took the text colour
     const o = { type: e.type };
     for (const f of fieldsOf(e.type)) o[f.k] = coerce(f, src[f.k]);
     L.elements.push(o);
@@ -549,46 +577,86 @@ function draw(stage, L, W, H, editor) {
       else { el.style.background = 'none'; el.style.color = color; }
     };
     if (e.type === 'sensor') {
-      d.style.textAlign = 'center';
-      if (e.label) { const l = make('span', 'lbl', d); l.textContent = e.label; l.style.color = e.labelColor; font(l, px * 0.38, 600); l.style.marginBottom = px * 0.06 + 'px'; }
+      const side = e.label && (e.labelPos === 'left' || e.labelPos === 'right');
+      d.style.textAlign = e.align;
+      if (side) { d.style.display = 'flex'; d.style.alignItems = 'center'; d.style.gap = px * 0.15 + 'px'; d.style.flexDirection = e.labelPos === 'right' ? 'row-reverse' : 'row'; }
+      let l = null;
+      if (e.label) { l = make('span', 'lbl', d); l.textContent = e.label; l.style.color = e.labelColor; font(l, px * e.labelSize, e.labelWeight); if (!side) l.style.margin = e.labelPos === 'below' ? `${px * 0.06}px 0 0` : `0 0 ${px * 0.06}px`; }
       const v = make('span', 'c', d); textStyle(v, px);
-      updates.push(data => { const r = read(data, e.sensor); v.textContent = shown(r, e, e.unit); const w = e.warn && r != null && r >= e.warnAt; paint(v, w ? e.warnColor : e.color, w); });
+      if (l && e.labelPos === 'below') d.appendChild(l);
+      updates.push(data => {
+        const r = read(data, e.sensor), w = e.warn && r != null && r >= e.warnAt;
+        const all = shown(r, e, e.unit), bare = shown(r, e, false), u = all.slice(bare.length);
+        v.textContent = e.prefix + bare;
+        if (u) { const us = make('span', '', v); us.textContent = u; us.style.fontSize = e.unitSize + 'em'; }
+        if (e.suffix) v.appendChild(document.createTextNode(e.suffix));
+        paint(v, w ? e.warnColor : e.color, w);
+      });
     } else if (e.type === 'gauge') {
       const lo = e.min, hi = e.max > e.min ? e.max : e.min + 1;
       const frac = v => v == null ? 0 : clamp((v - lo) / (hi - lo), 0, 1);
-      if (e.style === 'bar') {
+      const valueText = v => shown(v, e, e.unit);
+      const labelEl = (parent, size) => {
+        const l = make('span', 'lbl', parent); l.textContent = e.label; l.style.color = e.labelColor; l.style.opacity = e.labelOpacity;
+        font(l, size * e.labelSize, 700); return l;
+      };
+      const valueEl = (parent, size) => { const n = make('span', '', parent); n.style.color = e.textColor; font(n, size * e.valueSize, e.valueWeight); return n; };
+      const numColor = (n, v) => { if (n) n.style.color = e.warn && v != null && v >= e.warnAt ? e.warnColor : e.textColor; };
+      if (e.style === 'none') {
+        // Only the number and its label, without any gauge.
+        const box = make('div', '', d); box.style.cssText = 'display:flex;flex-direction:column;align-items:center;text-align:center';
+        let num = null;
+        if (e.label && e.labelPos === 'above') labelEl(box, px * 0.09);
+        if (e.value) num = valueEl(box, px * 0.27);
+        if (e.label && e.labelPos !== 'above') labelEl(box, px * 0.09);
+        glow(box, px * 0.3);
+        updates.push(data => { const v = read(data, e.sensor); if (num) { num.textContent = valueText(v); numColor(num, v); } });
+      } else if (e.style === 'bar') {
         const t = Math.max(2, px * e.thickness);
         let num = null;
         if (e.value || e.label) {
-          const row = make('div', '', d); row.style.cssText = `display:flex;justify-content:space-between;gap:1em;margin-bottom:${t * 0.5}px;color:${e.textColor}`;
-          font(row, Math.max(10, px * 0.09), 600);
-          make('span', '', row).textContent = e.label;
-          if (e.value) num = make('span', '', row);
+          const row = make('div', '', d); row.style.cssText = `display:flex;justify-content:space-between;align-items:baseline;gap:1em;margin-bottom:${t * 0.5}px`;
+          if (e.label) labelEl(row, Math.max(10, px * 0.09)); else make('span', '', row);
+          if (e.value) num = valueEl(row, Math.max(10, px * 0.09));
         }
-        const tr = make('div', 'track', d); tr.style.width = px + 'px'; tr.style.height = t + 'px'; tr.style.borderRadius = e.round ? t / 2 + 'px' : '0'; tr.style.background = e.track;
+        const tr = make('div', 'track', d); tr.style.width = px + 'px'; tr.style.height = t + 'px'; tr.style.borderRadius = e.round ? t / 2 + 'px' : '0'; tr.style.background = rgba(e.track, e.trackOpacity);
+        tr.style.position = 'relative';
         const f = make('div', 'fill', tr); f.style.borderRadius = e.round ? t / 2 + 'px' : '0';
-        updates.push(data => { const v = read(data, e.sensor), k = frac(v); f.style.width = k * 100 + '%'; f.style.background = tint(e, v, k); if (num) num.textContent = shown(v, e, true); });
+        if (e.reverse) { f.style.position = 'absolute'; f.style.right = '0'; f.style.top = '0'; f.style.bottom = '0'; }
+        glow(tr, t * 3);
+        updates.push(data => { const v = read(data, e.sensor), k = frac(v); f.style.width = k * 100 + '%'; f.style.background = tint(e, v, k); if (num) { num.textContent = valueText(v); numColor(num, v); } });
       } else {
         const sw = Math.max(1, px * e.thickness), r = (px - sw) / 2, C = 2 * Math.PI * r;
-        const [part, turn] = { arc: [0.75, 135], ring: [1, -90], semi: [0.5, 180] }[e.style];
+        const sweep = e.style === 'ring' ? 360 : e.style === 'semi' ? 180 : e.sweep;
+        const part = sweep / 360, turn = e.style === 'ring' ? -90 : e.style === 'semi' ? 180 : 90 + (360 - sweep) / 2;
         const h = e.style === 'semi' ? px / 2 + sw / 2 : px;
-        const g = svg('svg', { width: px, height: h, viewBox: `0 0 ${px} ${h}` }, d);
+        const g = svg('svg', { width: px, height: h, viewBox: `0 0 ${px} ${h}`, overflow: 'visible' }, d);
+        const grp = svg('g', e.reverse ? { transform: `translate(${px} 0) scale(-1 1)` } : {}, g);
         const common = { cx: px / 2, cy: px / 2, r, fill: 'none', 'stroke-width': sw, 'stroke-linecap': e.round ? 'round' : 'butt', transform: `rotate(${turn} ${px / 2} ${px / 2})` };
-        svg('circle', { ...common, stroke: e.track, 'stroke-dasharray': `${C * part} ${C}` }, g);
-        const arc = svg('circle', { ...common, stroke: e.color, 'stroke-dasharray': `0 ${C}` }, g);
+        svg('circle', { ...common, stroke: e.track, 'stroke-opacity': e.trackOpacity, 'stroke-dasharray': `${C * part} ${C}` }, grp);
+        const arc = svg('circle', { ...common, stroke: e.color, 'stroke-dasharray': `0 ${C}` }, grp);
+        if (e.ticks > 0) {
+          const n = e.ticks, steps = sweep >= 360 ? n : n - 1 || 1, ro = r - sw / 2 - px * 0.025, ri = ro - px * 0.07;
+          for (let k = 0; k < n; k++) {
+            const a = (turn + sweep * k / steps) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+            svg('line', { x1: px / 2 + c * ri, y1: px / 2 + sn * ri, x2: px / 2 + c * ro, y2: px / 2 + sn * ro, stroke: e.textColor, 'stroke-opacity': 0.6, 'stroke-width': Math.max(1.5, px * 0.014), 'stroke-linecap': 'round' }, grp);
+          }
+        }
+        glow(g, sw * 2);
         let num = null;
         if (e.value || e.label) {
           const inside = make('div', 'in', d);
           if (e.style === 'semi') { inside.style.justifyContent = 'flex-end'; inside.style.paddingBottom = sw * 0.2 + 'px'; }
-          if (e.value) { num = make('span', '', inside); num.style.color = e.textColor; font(num, px * (e.style === 'semi' ? 0.22 : 0.27), 700); }
-          if (e.label) { const l = make('span', 'lbl', inside); l.textContent = e.label; l.style.color = e.textColor; l.style.opacity = 0.7; font(l, px * 0.09, 700); }
+          if (e.label && e.labelPos === 'above') labelEl(inside, px * 0.09);
+          if (e.value) num = valueEl(inside, px * (e.style === 'semi' ? 0.22 : 0.27));
+          if (e.label && e.labelPos !== 'above') labelEl(inside, px * 0.09);
         }
         updates.push(data => {
           const v = read(data, e.sensor), k = frac(v);
           arc.setAttribute('stroke-dasharray', `${C * part * k} ${C}`);
           arc.setAttribute('stroke-opacity', k > 0 ? 1 : 0);
           arc.setAttribute('stroke', tint(e, v, k));
-          if (num) num.textContent = shown(v, e, true);
+          if (num) num.textContent = valueText(v);
         });
       }
     } else if (e.type === 'graph') {
@@ -597,14 +665,15 @@ function draw(stage, L, W, H, editor) {
       const g = svg('svg', { width: w, height: h, viewBox: `0 0 ${w} ${h}` }, d);
       const id = 'gr' + (++uid);
       const grad = svg('linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 }, svg('defs', {}, g));
-      const s1 = svg('stop', { offset: 0, 'stop-color': e.color, 'stop-opacity': 0.45 }, grad);
+      const s1 = svg('stop', { offset: 0, 'stop-color': e.color, 'stop-opacity': e.fillOpacity }, grad);
+      if (e.grid) for (let k = 1; k < 4; k++) { svg('line', { x1: 0, x2: w, y1: h * k / 4, y2: h * k / 4, stroke: e.textColor, 'stroke-opacity': 0.12, 'stroke-width': 1 }, g); svg('line', { y1: 0, y2: h, x1: w * k / 4, x2: w * k / 4, stroke: e.textColor, 'stroke-opacity': 0.12, 'stroke-width': 1 }, g); }
       const s2 = svg('stop', { offset: 1, 'stop-color': e.color, 'stop-opacity': 0 }, grad);
       const area = svg('path', { fill: `url(#${id})`, stroke: 'none' }, g);
       const line = svg('path', { fill: 'none', stroke: e.color, 'stroke-width': sw, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, g);
       let num = null;
       if (e.value || e.label) {
         const top = make('div', '', d); top.style.cssText = `position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;color:${e.textColor}`;
-        font(top, Math.max(10, px * 0.05), 600);
+        font(top, Math.max(10, px * 0.05 * e.textSize), 600);
         make('span', '', top).textContent = e.label;
         if (e.value) num = make('span', '', top);
       }
@@ -619,7 +688,7 @@ function draw(stage, L, W, H, editor) {
         let lo = e.min, hi = e.max;
         if (e.auto) { lo = Math.min(...pts.map(p => p[1])); hi = Math.max(...pts.map(p => p[1])); const pad = Math.max(1, (hi - lo) * 0.15); lo -= pad; hi += pad; }
         if (hi <= lo) hi = lo + 1;
-        const top = e.value || e.label ? h * 0.28 : sw;
+        const top = e.value || e.label ? Math.min(h * 0.6, h * 0.28 * e.textSize) : sw;
         const xy = pts.map(p => [w - (now - p[0]) / span * w, top + (1 - clamp((p[1] - lo) / (hi - lo), 0, 1)) * (h - top - sw)]);
         const path = xy.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
         line.setAttribute('d', path);
@@ -628,7 +697,7 @@ function draw(stage, L, W, H, editor) {
     } else if (e.type === 'text') {
       const c = make('span', 'c', d); c.textContent = e.text; c.style.textAlign = e.align; textStyle(c, px); paint(c, e.color);
     } else if (e.type === 'clock') {
-      d.style.textAlign = 'center';
+      d.style.textAlign = e.align;
       const c = make('span', 'c', d); textStyle(c, px); paint(c, e.color);
       const tick = () => { c.textContent = clockText(e.format, new Date()); };
       tick();
@@ -653,7 +722,10 @@ function draw(stage, L, W, H, editor) {
       if (e.src) {
         const v = isVideo(e.src), im = make(v ? 'video' : 'img', '', d);
         if (v) { im.muted = true; im.loop = true; im.autoplay = true; im.play().catch(() => {}); }
-        im.src = e.src; im.style.width = px + 'px'; im.style.borderRadius = e.radius * px + 'px';
+        im.src = e.src; im.style.width = px + 'px'; im.style.display = 'block';
+        if (e.round) { im.style.height = px + 'px'; im.style.objectFit = 'cover'; im.style.borderRadius = '50%'; } else im.style.borderRadius = e.radius * px + 'px';
+        if (e.border > 0) im.style.border = `${e.border * px}px solid ${e.borderColor}`;
+        glow(im, px * 0.3);
       } else if (editor) { d.style.cssText += `;width:${px}px;height:${px * 0.6}px;border:2px dashed #8c959f;color:#8c959f;font-size:${px * 0.1}px;display:flex;align-items:center;justify-content:center`; d.textContent = 'Picture'; }
     }
   });
@@ -1043,6 +1115,7 @@ function add(type) {
   const o = { x: 0.5, y: 0.5 };
   if (type === 'sensor') Object.assign(o, { label: 'CPU', color: t.text, labelColor: t.muted });
   if (type === 'gauge' || type === 'graph') Object.assign(o, { color: t.accent, track: t.track, textColor: t.text });
+  if (type === 'gauge') o.labelColor = t.text;
   if (type === 'shape' || type === 'icon') Object.assign(o, { color: t.accent, color2: t.accent2 });
   if (type === 'text' || type === 'clock') o.color = t.text;
   if (type === 'image') { pickMedia(src => paste([{ type: 'image', ...o, src }])); return; }
@@ -1280,7 +1353,7 @@ function applyTheme(id) {
   if (b.type === 'color') b.type = 'gradient';
   for (const e of ed.L.elements) {
     if (e.type === 'sensor') { e.color = t.text; e.labelColor = t.muted; e.color2 = t.accent; e.glowColor = t.accent; }
-    if (e.type === 'gauge') { e.color = t.accent; e.color2 = t.accent2; e.track = t.track; e.textColor = t.text; }
+    if (e.type === 'gauge') { e.color = t.accent; e.color2 = t.accent2; e.track = t.track; e.textColor = t.text; e.labelColor = t.text; }
     if (e.type === 'graph') { e.color = t.accent; e.textColor = t.text; }
     if (e.type === 'text' || e.type === 'clock') { e.color = e.color === '#8c959f' ? t.muted : t.text; e.color2 = t.accent; e.glowColor = t.accent; }
     if (e.type === 'shape' || e.type === 'icon') { e.color = t.accent; e.color2 = t.accent2; e.glowColor = t.accent; }
