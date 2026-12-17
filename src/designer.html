@@ -63,7 +63,7 @@ label { color: var(--muted); }
 #bar #starterBox { width: 190px; }
 #state { color: var(--muted); min-width: 118px; text-align: right; }
 #state.unsaved { color: var(--warn); }
-#main { display: grid; grid-template-columns: 290px 1fr 310px; min-height: 0; }
+#main { display: grid; grid-template-columns: 290px 1fr 330px; min-height: 0; }
 .panel { overflow-y: auto; padding: 12px 14px 24px; background: var(--card); }
 #left { border-right: 1px solid var(--border); }
 #right { border-left: 1px solid var(--border); }
@@ -124,6 +124,18 @@ h3:first-child { margin-top: 0; }
 .el .track { position: relative; overflow: hidden; }
 .el .fill { position: absolute; left: 0; top: 0; bottom: 0; }
 .el img, .el video { display: block; }
+@keyframes kc-pulse { 50% { scale: 1.08; } }
+@keyframes kc-breathe { 50% { opacity: .35; } }
+@keyframes kc-blink { 50% { opacity: 0; } }
+@keyframes kc-float { 50% { translate: 0 -8%; } }
+@keyframes kc-spin { to { rotate: 360deg; } }
+@keyframes kc-sway { 25% { rotate: -6deg; } 75% { rotate: 6deg; } }
+.el.off { opacity: .25 !important; outline: 1px dashed #8c959f; }
+.sect { border-top: 1px solid var(--border); margin-top: 10px; }
+.sect > h3 { cursor: pointer; user-select: none; margin: 10px 0 6px; }
+.sect > h3::after { content: '▾'; margin-left: auto; font-size: 11px; color: var(--muted); transition: transform .15s; }
+.sect.shut > h3::after { transform: rotate(-90deg); }
+.sect.shut > .body { display: none; }
 </style>
 </head>
 <body>
@@ -235,11 +247,33 @@ const WEIGHTS = [[300, 'Light'], [400, 'Regular'], [600, 'Semibold'], [700, 'Bol
 const isTemp = e => SENSOR[e.sensor] && SENSOR[e.sensor].unit === '°C';
 const TEXT_STYLE = (font, weight, color) => [
   F('font', 'font', font, 'Font', { group: 'Style' }), F('weight', 'pick', weight, 'Weight', { opts: WEIGHTS, group: 'Style' }),
-  F('italic', 'bool', false, 'Italic', { group: 'Style' }), num('spacing', 0, 'Letter Spacing', -0.1, 0.6, 0.01, { group: 'Style' }),
+  F('italic', 'bool', false, 'Italic', { group: 'Style' }), F('upper', 'bool', false, 'Capitals', { group: 'Style' }),
+  num('spacing', 0, 'Letter Spacing', -0.1, 0.6, 0.01, { group: 'Style' }), num('lineHeight', 1.05, 'Line Height', 0.6, 2.5, 0.05, { group: 'Style' }),
   F('color', 'color', color, 'Colour', { group: 'Style' }), F('gradient', 'bool', false, 'Gradient', { group: 'Style' }),
   F('color2', 'color', '#4fd1e8', 'Second Colour', { group: 'Style', show: e => e.gradient }),
-  num('glow', 0, 'Glow', 0, 1, 0.05, { group: 'Style' }), F('glowColor', 'color', '#4fd1e8', 'Glow Colour', { group: 'Style', show: e => e.glow > 0 }),
+  num('gradAngle', 180, 'Gradient Angle', 0, 360, 5, { group: 'Style', show: e => e.gradient }),
+  num('outline', 0, 'Outline', 0, 0.1, 0.005, { group: 'Style' }), F('outlineColor', 'color', '#000000', 'Outline Colour', { group: 'Style', show: e => e.outline > 0 }),
 ];
+// Glow, shadow, movement and how an element mixes with what is behind it, the same for every element.
+const GLOW = [num('glow', 0, 'Glow', 0, 1, 0.05, { group: 'Effects' }), F('glowColor', 'color', '#4fd1e8', 'Glow Colour', { group: 'Effects', show: e => e.glow > 0 })];
+const ANIMS = [['none', 'None'], ['pulse', 'Pulse'], ['breathe', 'Breathe'], ['blink', 'Blink'], ['float', 'Float'], ['spin', 'Spin'], ['sway', 'Sway']];
+const EFFECTS = [
+  F('shadow', 'bool', false, 'Shadow', { group: 'Effects' }),
+  F('shadowColor', 'color', '#000000', 'Shadow Colour', { group: 'Effects', show: e => e.shadow }),
+  num('shadowBlur', 0.3, 'Shadow Blur', 0, 1, 0.05, { group: 'Effects', show: e => e.shadow }),
+  num('shadowX', 0, 'Shadow Across', -0.5, 0.5, 0.01, { group: 'Effects', show: e => e.shadow }),
+  num('shadowY', 0.06, 'Shadow Down', -0.5, 0.5, 0.01, { group: 'Effects', show: e => e.shadow }),
+  F('flip', 'pick', 'none', 'Mirror', { opts: [['none', 'None'], ['h', 'Left to Right'], ['v', 'Top to Bottom'], ['both', 'Both']], group: 'Effects' }),
+  F('blend', 'pick', 'normal', 'Blend', { opts: [['normal', 'Normal'], ['screen', 'Screen'], ['lighten', 'Lighten'], ['overlay', 'Overlay'], ['multiply', 'Multiply'], ['difference', 'Difference']], group: 'Effects' }),
+  F('anim', 'pick', 'none', 'Animation', { opts: ANIMS, group: 'Effects' }),
+  num('animTime', 2, 'Seconds Each', 0.2, 20, 0.1, { group: 'Effects', show: e => e.anim !== 'none' }),
+];
+const SHOW_IF = [
+  F('when', 'pick', 'always', 'Show', { opts: [['always', 'Always'], ['above', 'When a Reading Is at or Above'], ['below', 'When a Reading Is Below']], group: 'Visibility' }),
+  F('whenSensor', 'sensor', 'cpu.temp', 'Reading', { group: 'Visibility', show: e => e.when !== 'always' }),
+  num('whenAt', 80, 'Value', -1000, 100000, 1, { group: 'Visibility', show: e => e.when !== 'always' }),
+];
+const MORE = (glow) => [...(glow ? GLOW : []), ...EFFECTS, ...SHOW_IF];
 const PANEL = [
   F('panel', 'bool', false, 'Background Panel', { group: 'Panel' }),
   F('panelColor', 'color', '#000000', 'Colour', { group: 'Panel', show: e => e.panel }),
@@ -267,7 +301,7 @@ const FIELDS = {
     num('labelSize', 0.38, 'Size', 0.1, 1.5, 0.01, { group: 'Label', show: hasLabel }),
     F('labelWeight', 'pick', 600, 'Weight', { opts: WEIGHTS, group: 'Label', show: hasLabel }),
     F('labelColor', 'color', '#8c959f', 'Colour', { group: 'Label', show: hasLabel }),
-    ...TEXT_STYLE('Bahnschrift', 700, '#ffffff'), ...WARN, ...PANEL,
+    ...TEXT_STYLE('Bahnschrift', 700, '#ffffff'), ...WARN, ...PANEL, ...MORE(true),
   ],
   gauge: [
     F('sensor', 'sensor', 'cpu.temp', 'Reading'),
@@ -292,8 +326,9 @@ const FIELDS = {
     num('thickness', 0.09, 'Thickness', 0.02, 0.5, 0.01, { group: 'Look', show: e => e.style !== 'none' }),
     F('round', 'bool', true, 'Round Ends', { group: 'Look', show: e => e.style !== 'none' }),
     F('ticks', 'int', 0, 'Tick Marks', { min: 0, max: 30, group: 'Look', show: e => ['arc', 'ring', 'semi'].includes(e.style) }),
-    num('glow', 0, 'Glow', 0, 1, 0.05, { group: 'Look' }), F('glowColor', 'color', '#4fd1e8', 'Glow Colour', { group: 'Look', show: e => e.glow > 0 }),
-    ...WARN, ...PANEL,
+    F('needle', 'bool', false, 'Needle', { group: 'Look', show: e => ['arc', 'ring', 'semi'].includes(e.style) }),
+    F('needleColor', 'color', '#ffffff', 'Needle Colour', { group: 'Look', show: e => e.needle && ['arc', 'ring', 'semi'].includes(e.style) }),
+    ...WARN, ...PANEL, ...MORE(true),
   ],
   graph: [
     F('sensor', 'sensor', 'cpu.temp', 'Reading'), F('seconds', 'int', 120, 'Seconds Shown', { min: 30, max: 600 }),
@@ -304,13 +339,13 @@ const FIELDS = {
     num('textSize', 1, 'Text Size', 0.5, 3, 0.05, { group: 'Look', show: e => e.value || !!e.label }),
     num('thickness', 0.012, 'Line Width', 0.003, 0.06, 0.001, { group: 'Look' }), num('aspect', 2.4, 'Width : Height', 1, 6, 0.1, { group: 'Look' }),
     F('textColor', 'color', '#ffffff', 'Text Colour', { group: 'Look' }), F('font', 'font', 'Bahnschrift', 'Font', { group: 'Look' }),
-    ...WARN, ...PANEL,
+    ...WARN, ...PANEL, ...MORE(true),
   ],
   text: [
     F('text', 'text', 'Text', 'Text', { max: 200, area: true }), F('align', 'pick', 'center', 'Align', { opts: [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']] }),
-    ...TEXT_STYLE('Segoe UI', 400, '#ffffff'), ...PANEL,
+    ...TEXT_STYLE('Segoe UI', 400, '#ffffff'), ...PANEL, ...MORE(true),
   ],
-  clock: [F('format', 'text', 'HH:mm', 'Format', { max: 60 }), F('align', 'pick', 'center', 'Align', { opts: ALIGNS }), ...TEXT_STYLE('Bahnschrift', 400, '#ffffff'), ...PANEL],
+  clock: [F('format', 'text', 'HH:mm', 'Format', { max: 60 }), F('align', 'pick', 'center', 'Align', { opts: ALIGNS }), ...TEXT_STYLE('Bahnschrift', 400, '#ffffff'), ...PANEL, ...MORE(true)],
   shape: [
     F('shape', 'pick', 'rect', 'Shape', { opts: [['rect', 'Rectangle'], ['ellipse', 'Circle or Oval'], ['ring', 'Ring'], ['line', 'Line']] }),
     num('aspect', 1.6, 'Width : Height', 0.1, 12, 0.05, { show: e => e.shape !== 'line' }),
@@ -318,12 +353,12 @@ const FIELDS = {
     F('color2', 'color', '#9a7cf0', 'Second Colour', { show: e => e.gradient && e.shape !== 'ring' }), num('angle', 135, 'Angle', 0, 360, 5, { show: e => e.gradient && e.shape !== 'ring' }),
     num('radius', 0.15, 'Corners', 0, 0.5, 0.01, { show: e => e.shape === 'rect' }),
     num('border', 0, 'Line Width', 0, 0.2, 0.005), F('borderColor', 'color', '#ffffff', 'Line Colour', { show: e => e.border > 0 && e.shape !== 'ring' && e.shape !== 'line' }),
-    num('glow', 0, 'Glow', 0, 1, 0.05), F('glowColor', 'color', '#4fd1e8', 'Glow Colour', { show: e => e.glow > 0 }),
+    ...MORE(true),
   ],
-  icon: [F('icon', 'icon', 'cpu', 'Icon'), F('color', 'color', '#4fd1e8', 'Colour'), num('stroke', 1.8, 'Line Width', 0.8, 3.5, 0.1), num('glow', 0, 'Glow', 0, 1, 0.05), F('glowColor', 'color', '#4fd1e8', 'Glow Colour', { show: e => e.glow > 0 })],
+  icon: [F('icon', 'icon', 'cpu', 'Icon'), F('color', 'color', '#4fd1e8', 'Colour'), num('stroke', 1.8, 'Line Width', 0.8, 3.5, 0.1), ...MORE(true)],
   image: [F('src', 'media', '', 'Picture'), num('radius', 0, 'Corners', 0, 0.5, 0.01), F('round', 'bool', false, 'Cut to a Circle'),
     num('border', 0, 'Border', 0, 0.1, 0.005), F('borderColor', 'color', '#ffffff', 'Border Colour', { show: e => e.border > 0 }),
-    num('glow', 0, 'Glow', 0, 1, 0.05), F('glowColor', 'color', '#4fd1e8', 'Glow Colour', { show: e => e.glow > 0 })],
+    num('saturate', 1, 'Colour Strength', 0, 2, 0.05), num('bright', 1, 'Brightness', 0.2, 2, 0.05), ...MORE(true)],
 };
 const SIZES = { sensor: 0.14, gauge: 0.42, graph: 0.55, text: 0.08, clock: 0.2, shape: 0.3, icon: 0.1, image: 0.4 };
 
@@ -564,16 +599,24 @@ function draw(stage, L, W, H, editor) {
       d.style.padding = `${e.panelPad * px * 0.6}px ${e.panelPad * px * 0.9}px`;
       if (e.panelBlur > 0) d.style.backdropFilter = `blur(${e.panelBlur * px * 0.3}px)`;
     }
-    const glow = (el, r) => { if (e.glow > 0) el.style.filter = `drop-shadow(0 0 ${e.glow * r * 0.35}px ${e.glowColor})`; };
+    const glow = (el, r) => { if (e.glow > 0) el.style.filter = `${el.style.filter || ''} drop-shadow(0 0 ${e.glow * r * 0.35}px ${e.glowColor})`.trim(); };
     const font = (el, size, weight) => { el.style.fontFamily = `"${e.font}", "Segoe UI", sans-serif`; el.style.fontSize = size + 'px'; el.style.fontWeight = weight; };
     const textStyle = (el, size) => {
       font(el, size, e.weight);
       if (e.italic) el.style.fontStyle = 'italic';
+      if (e.upper) el.style.textTransform = 'uppercase';
       if (e.spacing) el.style.letterSpacing = e.spacing + 'em';
+      if (e.lineHeight != null) el.style.lineHeight = e.lineHeight;
+      if (e.outline > 0) {
+        const w = e.outline * size * 0.5;
+        // A stroke would cover a gradient, which is painted as the text's background, so gradient text gets its outline from shadows.
+        if (e.gradient) el.style.filter = [[w, 0], [-w, 0], [0, w], [0, -w]].map(([x, y]) => `drop-shadow(${x}px ${y}px 0 ${e.outlineColor})`).join(' ');
+        else { el.style.webkitTextStroke = `${w * 2}px ${e.outlineColor}`; el.style.paintOrder = 'stroke fill'; }
+      }
       glow(el, size);
     };
     const paint = (el, color, plain) => {
-      if (e.gradient && !plain) { el.style.background = `linear-gradient(180deg, ${color}, ${e.color2})`; el.style.webkitBackgroundClip = 'text'; el.style.backgroundClip = 'text'; el.style.color = 'transparent'; }
+      if (e.gradient && !plain) { el.style.background = `linear-gradient(${e.gradAngle == null ? 180 : e.gradAngle}deg, ${color}, ${e.color2})`; el.style.webkitBackgroundClip = 'text'; el.style.backgroundClip = 'text'; el.style.color = 'transparent'; }
       else { el.style.background = 'none'; el.style.color = color; }
     };
     if (e.type === 'sensor') {
@@ -642,6 +685,12 @@ function draw(stage, L, W, H, editor) {
             svg('line', { x1: px / 2 + c * ri, y1: px / 2 + sn * ri, x2: px / 2 + c * ro, y2: px / 2 + sn * ro, stroke: e.textColor, 'stroke-opacity': 0.6, 'stroke-width': Math.max(1.5, px * 0.014), 'stroke-linecap': 'round' }, grp);
           }
         }
+        let needle = null;
+        if (e.needle) {
+          const nw = Math.max(1.5, px * 0.018);
+          needle = svg('line', { x1: px / 2, y1: px / 2, x2: px / 2 + r - sw * 0.2, y2: px / 2, stroke: e.needleColor, 'stroke-width': nw, 'stroke-linecap': 'round' }, grp);
+          svg('circle', { cx: px / 2, cy: px / 2, r: nw * 1.8, fill: e.needleColor }, grp);
+        }
         glow(g, sw * 2);
         let num = null;
         if (e.value || e.label) {
@@ -656,6 +705,7 @@ function draw(stage, L, W, H, editor) {
           arc.setAttribute('stroke-dasharray', `${C * part * k} ${C}`);
           arc.setAttribute('stroke-opacity', k > 0 ? 1 : 0);
           arc.setAttribute('stroke', tint(e, v, k));
+          if (needle) needle.setAttribute('transform', `rotate(${turn + sweep * k} ${px / 2} ${px / 2})`);
           if (num) num.textContent = valueText(v);
         });
       }
@@ -670,6 +720,7 @@ function draw(stage, L, W, H, editor) {
       const s2 = svg('stop', { offset: 1, 'stop-color': e.color, 'stop-opacity': 0 }, grad);
       const area = svg('path', { fill: `url(#${id})`, stroke: 'none' }, g);
       const line = svg('path', { fill: 'none', stroke: e.color, 'stroke-width': sw, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, g);
+      glow(g, h * 0.3);
       let num = null;
       if (e.value || e.label) {
         const top = make('div', '', d); top.style.cssText = `position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;color:${e.textColor}`;
@@ -696,6 +747,7 @@ function draw(stage, L, W, H, editor) {
       });
     } else if (e.type === 'text') {
       const c = make('span', 'c', d); c.textContent = e.text; c.style.textAlign = e.align; textStyle(c, px); paint(c, e.color);
+      if (/\{[a-z.]+(:\d)?\}/.test(e.text)) updates.push(data => { c.textContent = withReadings(e.text, data); });
     } else if (e.type === 'clock') {
       d.style.textAlign = e.align;
       const c = make('span', 'c', d); textStyle(c, px); paint(c, e.color);
@@ -726,10 +778,30 @@ function draw(stage, L, W, H, editor) {
         if (e.round) { im.style.height = px + 'px'; im.style.objectFit = 'cover'; im.style.borderRadius = '50%'; } else im.style.borderRadius = e.radius * px + 'px';
         if (e.border > 0) im.style.border = `${e.border * px}px solid ${e.borderColor}`;
         glow(im, px * 0.3);
+        if (e.saturate !== 1 || e.bright !== 1) im.style.filter = `${im.style.filter || ''} saturate(${e.saturate}) brightness(${e.bright})`.trim();
       } else if (editor) { d.style.cssText += `;width:${px}px;height:${px * 0.6}px;border:2px dashed #8c959f;color:#8c959f;font-size:${px * 0.1}px;display:flex;align-items:center;justify-content:center`; d.textContent = 'Picture'; }
     }
+    effects(d, e, px, editor, updates);
   });
   return data => updates.forEach(u => u(data));
+}
+
+/** What every element can have: shadow, mirror, blend, animation and being shown only now and then. */
+function effects(d, e, px, editor, updates) {
+  if (e.shadow) d.style.filter = `drop-shadow(${e.shadowX * px}px ${e.shadowY * px}px ${e.shadowBlur * px * 0.25}px ${e.shadowColor})`;
+  if (e.flip && e.flip !== 'none') d.style.scale = { h: '-1 1', v: '1 -1', both: '-1 -1' }[e.flip];
+  if (e.blend && e.blend !== 'normal') d.style.mixBlendMode = e.blend;
+  if (e.anim && e.anim !== 'none') d.style.animation = `kc-${e.anim} ${e.animTime}s ${e.anim === 'spin' ? 'linear' : 'ease-in-out'} infinite`;
+  if (e.when && e.when !== 'always') updates.push(data => {
+    const v = read(data, e.whenSensor), on = v != null && (e.when === 'above' ? v >= e.whenAt : v < e.whenAt);
+    // The editor only fades it, so it can still be picked.
+    if (editor) d.classList.toggle('off', !on); else d.style.visibility = on ? 'visible' : 'hidden';
+  });
+}
+
+/** Text with readings in braces: {cpu.temp}, or {cpu.temp:1} for one decimal. */
+function withReadings(text, data) {
+  return text.replace(/\{([a-z.]+)(?::(\d))?\}/g, (all, key, dec) => SENSOR[key] ? shown(read(data, key), { sensor: key, decimals: dec ? Math.min(2, +dec) : 0, tempUnit: 'C' }, true) : all);
 }
 
 // ======================================================================================
@@ -1132,7 +1204,7 @@ function field(parent, f, obj, set) {
       const pair = make('div', 'pair', row);
       const r = make('input', '', pair); r.type = 'range';
       const n = make('input', '', pair); n.type = 'number';
-      const range = f.k === 'min' || f.k === 'max' || f.k === 'warnAt' ? [-50, 6000] : [f.min, f.max];
+      const range = f.k === 'min' || f.k === 'max' || f.k === 'warnAt' || f.k === 'whenAt' ? [-50, 6000] : [f.min, f.max];
       [r.min, r.max] = range; r.step = f.t === 'int' ? 1 : f.step; r.value = value;
       n.min = f.min; n.max = f.max; n.step = r.step; n.value = value;
       r.oninput = () => { n.value = r.value; set(coerce(f, r.value)); };
@@ -1186,6 +1258,8 @@ function props() {
     make('p', 'note', box).textContent = 'Ctrl+Z undo, Ctrl+Y redo, Ctrl+C copy, Ctrl+V paste, Ctrl+D duplicate, Ctrl+A all, Delete removes, arrows nudge (Shift for more), [ and ] move back and forward.';
     make('h3', '', box).textContent = 'Clock Formats';
     make('p', 'note', box).textContent = 'HH:mm is 14:05, h:mm a is 2:05 PM, ss adds seconds. dddd d MMMM is Monday 16 December, ddd and MMM are short names, yyyy the year. Text in single quotes stays as it is.';
+    make('h3', '', box).textContent = 'Readings in Text';
+    make('p', 'note', box).textContent = 'A Text element can show readings: {cpu.temp}, {gpu.temp}, {cpu.load}, {liquid}, {pump}, {fan} and any other reading by its name, with :1 or :2 for decimals, like "CPU {cpu.temp:1}".';
     make('h3', '', box).textContent = 'Your Own Pages';
     make('p', 'note', box).textContent = 'Pages shown with Web Integration get the same readings offline: window.krakenControl.data, and a "krakencontrol-data" event on window about once a second.';
     return;
@@ -1199,21 +1273,30 @@ function props() {
   }
   const e = sel[0];
   make('h3', '', box).textContent = NAMES[e.type];
-  let group = '';
+  let group = '', body = box;
   const set = k => (v, again) => { e[k] = v; render(); if (again) props(); };
   for (const f of FIELDS[e.type]) {
     if (f.show && !f.show(e)) continue;
     const g = f.group || '';
-    if (g !== group) { group = g; make('h3', '', box).textContent = g; }
-    field(box, f, e, set(f.k));
+    if (g !== group) { group = g; body = section(box, g); }
+    field(body, f, e, set(f.k));
     if (f.k === 'max' && e.type === 'gauge') {
-      const b = make('button', '', box); b.type = 'button'; b.textContent = 'Use the Reading’s Usual Range';
+      const b = make('button', '', body); b.type = 'button'; b.textContent = 'Use the Reading’s Usual Range';
       b.onclick = () => { const s = SENSOR[e.sensor]; e.min = s.min; e.max = s.max; render(); props(); };
     }
   }
-  make('h3', '', box).textContent = 'Place';
-  for (const f of COMMON) if (f.group !== 'none') field(box, f.k === 'size' ? { ...f, def: SIZES[e.type] } : f, e, set(f.k));
+  const place = section(box, 'Place');
+  for (const f of COMMON) if (f.group !== 'none') field(place, f.k === 'size' ? { ...f, def: SIZES[e.type] } : f, e, set(f.k));
   actions(box);
+}
+
+// Groups of settings fold away; the ones used less start folded, and stay as they were left.
+const SHUT = new Set(['Effects', 'Visibility', 'Warning', 'Panel']);
+function section(box, name) {
+  const s = make('div', 'sect' + (SHUT.has(name) ? ' shut' : ''), box);
+  const h = make('h3', '', s); h.textContent = name;
+  h.onclick = () => { s.classList.toggle('shut'); if (s.classList.contains('shut')) SHUT.add(name); else SHUT.delete(name); };
+  return make('div', 'body', s);
 }
 
 function actions(box) {

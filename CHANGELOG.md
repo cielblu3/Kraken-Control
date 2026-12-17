@@ -7,6 +7,11 @@
   - Gauges: a **Number Only** style (just the value and label, no gauge), any **arc length** from 30° to 360°, **fill the other way**, **tick marks**, track opacity, glow, the label above or below the value, and their own sizes, weight and label colour. Show Unit can be turned off.
   - Readings: the label **above, below, left or right**, its own size and weight, a **smaller unit**, text before and after the value, and left, centre or right alignment.
   - Graphs: grid lines, fill opacity and text size. Clocks: alignment. Pictures: cut to a circle, a border and glow.
+  - **For every element:** a **shadow** (colour, blur and offset), **mirror**, **blend** with what is behind it, glow, and **animation** (pulse, breathe, blink, float, spin or sway, at any speed).
+  - **Show only when:** any element can appear only while a reading is at or above, or below, a value, like a warning sign above 85 °C. The editor shows it faded while it would be hidden.
+  - **Readings inside text:** write {cpu.temp}, {gpu.load}, {pump} or any reading in a Text element, with :1 or :2 for decimals.
+  - Text: capitals, line height, outline, and a gradient at any angle. Gauges: a **needle**. Pictures: colour strength and brightness.
+  - The settings panel is tidier: every element's settings are in the same groups (Style, Look, Label, Warning, Panel, Effects, Visibility, Place), and each group folds away.
   - Layouts made before keep their look.
 - **Clearer wording** across the window: Fixed instead of Fixed Speed, a Follows label for the CPU or Liquid choice, Stay On / Turn Off for the screen schedule, Don't Change for lights, and shorter notes.
 
