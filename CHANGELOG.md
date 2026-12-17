@@ -2,14 +2,10 @@
 
 ## 2.7.2
 
-- **Fixed: the screen's preview was drawn over the Devices and Settings pages** while a GIF, video, web page or designer layout played.
-
-## 2.7.1
-
 - **Pages:** the window now has **Home**, **Devices** and **Settings** at the top. Home keeps the screen, profiles, pump, fans and lighting; Settings has the app's options and the screen schedule.
 - **Devices page:** the NZXT Kraken Elite V2, a Lian Li UNI FAN hub and the DeepCool LT360 Vision each have a card that says whether it is connected and what it runs. Running the fans from a Lian Li hub is switched on there, in place of the NZXT / Lian Li switch on the Fans card.
+- **The preview shows a web page or designer layout live**, up to 20 times a second while the window is open, instead of a picture now and then. It shows on the Home page only.
 - **Fixed: the LCD Designer's elements could not be dragged with the mouse.** The screen is drawn anew on every move, which dropped the element being held after the first step; the drag now follows the mouse until the button is let go.
-- **The preview shows a web page or designer layout live**, up to 20 times a second while the window is open, instead of a picture now and then.
 - **Fixed: Cancel and Use This were cut off** at the bottom of the Position and Size window.
 
 ## 2.7.0
