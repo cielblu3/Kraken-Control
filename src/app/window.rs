@@ -145,7 +145,8 @@ impl Win {
 
     /// Draws only the picture, at once.
     pub fn draw_picture_now(&mut self) {
-        if self.preview.frames.is_empty() || unsafe { IsIconic(self.hwnd) } != 0 { return; }
+        // Only Home shows the screen; the other pages must not get it painted over them.
+        if self.page != Page::Home || self.preview.frames.is_empty() || unsafe { IsIconic(self.hwnd) } != 0 { return; }
         let r = self.picture_rect().and(&self.view);
         if r.h <= 0.0 { return; }
         self.ui.c.set_clip(Some(r));

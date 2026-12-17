@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.2
+
+- **Fixed: the screen's preview was drawn over the Devices and Settings pages** while a GIF, video, web page or designer layout played.
+
 ## 2.7.1
 
 - **Pages:** the window now has **Home**, **Devices** and **Settings** at the top. Home keeps the screen, profiles, pump, fans and lighting; Settings has the app's options and the screen schedule.
