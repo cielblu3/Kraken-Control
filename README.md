@@ -19,7 +19,7 @@ It shows GIFs, images and web pages on the pump's screen and controls pump speed
 - **Switch with apps:** switch to a profile or a picture while a game or app runs, and back when it closes.
 - **Web pages:** show a page made for NZXT CAM's web integration, such as a design from [NZXT-ESC](https://nzxt-esc.com), with live CPU, RAM and liquid readings. Experimental, see below.
 - **Pump and fans:** Quiet, Balanced and Performance presets, a fixed speed, or a curve you shape yourself.
-- **Lian Li fans:** if your fans are on a Lian Li UNI FAN hub (UNI HUB SL, AL, SL-INF or their V2, USB `0cf2:a100` to `a105`) instead of the Kraken, pick **Lian Li** next to **Fans**. The fan curve then drives the hub; the pump stays on the Kraken.
+- **Lian Li fans:** if your fans are on a Lian Li UNI FAN hub (UNI HUB SL, AL, SL-INF or their V2, USB `0cf2:a100` to `a105`) instead of the Kraken, pick **Lian Li** next to **Fans**. The fan curve and the fans' lighting then drive the hub; the pump stays on the Kraken.
 - **Max Speed:** set a top speed for the pump and for the fans; the curves never go above it (both still run at 100% once the liquid reaches 59 °C, for safety).
 - **CPU or liquid temperature:** chosen separately for the pump and the fans. CPU curves go up to 100 °C.
 - **RGB lighting:** solid, breathing, fade and rainbow for the pump ring and the fans connected to the pump.
@@ -69,7 +69,7 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
   This way of sending pictures was tried on the real cooler by other projects, but not yet with this app. Others found that sending pictures without waiting for the cooler could put it into a recovery mode that only cutting power at the wall undoes; the app always waits and stops after three refused pictures.
 - Screen readers cannot read the window.
 - **Settings**, under the screen, has Start with Windows, Keep Running When Closed, Show Tray Icon, Check for Updates, the night and idle schedule, and Quit. If something does not work, press **Copy Diagnostic Report** there. Settings and the log are in `%APPDATA%\KrakenControl`.
-- **Lian Li hubs** cannot store a curve, so their fans follow the curve only while the app runs. When it closes, the hub keeps the speed the liquid asked for at that moment. All four ports get the same speed. Close L-Connect first, as both cannot control the hub at once. Switching back to **NZXT** hands the hub to the motherboard's fan header again. This was built from other projects' findings and the demo; it was not yet tried on a real hub.
+- **Lian Li hubs** cannot store a curve, so their fans follow the curve only while the app runs. When it closes, the hub keeps the speed the liquid asked for at that moment. All four ports get the same speed and lighting. The hub plays the lighting effects itself (solid, breathing, fade as its colour cycle, rainbow), so they look a little different from the pump ring; Test Lights does not touch them. Close L-Connect first, as both cannot control the hub at once. Switching back to **NZXT** hands the hub to the motherboard's fan header again.
 - `KrakenControl.exe --demo` runs the app with a simulated cooler.
 
 ## Build

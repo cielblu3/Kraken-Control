@@ -296,7 +296,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     y += lighting_card(a, &mut w, &mut act, rc(x, y, cw, 0.0)) + 12.0;
     y += w.ui.note(x + 4.0, y, cw - 8.0, "Drag the points of a curve to shape it. Double-click adds a point, right-click removes one.\n\nCPU curves need this app running. When it is closed, or the CPU temperature is missing, the cooler follows its liquid with the same preset or your custom liquid curve. Both always run at 100% once the liquid reaches 59°, whatever the Max Speed, to keep the cooler safe.", MUTED, Align::Left) + 12.0;
     if a.settings.lian_li {
-        y += w.ui.note(x + 4.0, y, cw - 8.0, "Lian Li: the fans on a UNI FAN hub (SL, AL, SL-INF or V2) follow the fan curve while this app runs. Close L-Connect first. When this app closes, the hub keeps the speed the liquid asks for at that moment.", MUTED, Align::Left) + 12.0;
+        y += w.ui.note(x + 4.0, y, cw - 8.0, "Lian Li: the fans on a UNI FAN hub (SL, AL, SL-INF or V2) follow the fan curve and the fans' lighting while this app runs. The hub plays the lighting effects itself, so they look a little different from the pump ring, and Test Lights leaves them alone. Close L-Connect first. When this app closes, the hub keeps the speed the liquid asks for at that moment.", MUTED, Align::Left) + 12.0;
     }
     w.content = y.max(left) - origin;
 
@@ -765,6 +765,7 @@ fn lighting_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let problem = match a.lights {
         Some((0, 0)) => "The cooler reports no RGB lights.",
         Some((0, _)) => "The cooler reports no lights on the pump, only on the fans.",
+        Some((_, 0)) if a.settings.lian_li => "",
         Some((_, 0)) => "The cooler reports no RGB fans. Fans connected to the motherboard or another controller cannot be controlled here.",
         _ => "",
     };

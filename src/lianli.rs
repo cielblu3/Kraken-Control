@@ -3,6 +3,7 @@
 //! The protocol facts come from the uni-sync, liquidctl and lian-li-linux projects; see README.
 //! Every hub has four fan groups. All four get the same speed, the one the fan curve asks for.
 
+use crate::light::{Light, Mode, Pace};
 use crate::util::*;
 use crate::win::*;
 use std::ptr::null_mut;
@@ -50,6 +51,8 @@ fn sync_command(product: u32) -> u8 {
 /// The connection to a hub, real or simulated. Reports start with their id, 0xE0.
 pub trait HubPipe: Send {
     fn send(&mut self, report: &[u8]) -> Result<(), String>;
+    /// A colour list, which goes as an output report rather than a feature report.
+    fn colors(&mut self, report: &[u8]) -> Result<(), String>;
     /// The hub's input report, id included.
     fn input(&mut self) -> Result<Vec<u8>, String>;
 }
@@ -101,6 +104,44 @@ impl Hub {
         let at = if v2(self.product) { 2 } else { 1 };
         if r.len() < at + 8 { return Err("The Lian Li hub sent a short report.".into()); }
         Ok(std::array::from_fn(|i| u16::from_be_bytes([r[at + 2 * i], r[at + 2 * i + 1]]) as i32))
+    }
+
+    /// Starts one of the hub's own light effects on every fan. Fans of these hubs have two
+    /// rings (SL-INF and AL: inner and outer, each its own port) or one (SL).
+    pub fn set_light(&mut self, l: &Light) -> Result<(), String> {
+        if l.mode == Mode::Unchanged { return Ok(()); }
+        let (two_rings, fans) = (matches!(self.product, 0xA101 | 0xA102 | 0xA104), if v2(self.product) { 6 } else { 4 });
+        let rgb = |c: u32| [(c >> 16) as u8, c as u8, (c >> 8) as u8]; // the hub wants red, blue, green
+        let color = |i: usize| l.colors.get(i % l.colors.len().max(1)).copied().unwrap_or(crate::light::DEFAULT_COLOR);
+        let speed = match l.pace { Pace::Slow => 1, Pace::Normal => 0, Pace::Fast => 255 };
+        let brightness = match l.brightness { b if b <= 0 => 8, 1..=24 => 4, 25..=49 => 3, 50..=74 => 2, 75..=99 => 1, _ => 0 };
+        let al = matches!(self.product, 0xA101 | 0xA104);
+        for g in 0..GROUPS {
+            let ports: Vec<(u8, usize, bool)> = if two_rings { vec![(g * 2, 8, false), (g * 2 + 1, 12, true)] } else { vec![(g, 16, false)] };
+            for (port, leds, outer) in ports {
+                let mode = match l.mode {
+                    Mode::Off | Mode::Unchanged => 0,
+                    Mode::Solid => 1,
+                    Mode::Breathing => 2,
+                    Mode::Rainbow => match (al && outer, self.product) { (true, 0xA101) => 40, (true, _) => 43, _ => 5 },
+                    Mode::Fade => match (al && outer, self.product) { (true, 0xA101) => 43, (true, _) => 46, (_, 0xA101 | 0xA102 | 0xA104) => 24, _ => 35 },
+                };
+                // Steady effects take a colour for every LED; moving ones a palette of four per fan.
+                let list: Vec<u32> = match l.mode {
+                    Mode::Solid => vec![color(0); fans * leds],
+                    Mode::Breathing => (0..fans * leds).map(|i| color(i / leds)).collect(),
+                    _ => (0..fans * 4).map(|i| color(i % 4)).collect(),
+                };
+                let mut report = vec![REPORT, 0x30 | port];
+                report.extend(list.iter().flat_map(|&c| rgb(c)));
+                self.pipe.colors(&report)?;
+                std::thread::sleep(PAUSE);
+                self.send(&[REPORT, 0x10 | port, mode, speed, 0, brightness])?;
+            }
+            self.send(&[REPORT, 0x60, 0, if matches!(self.product, 0xA103 | 0xA105) { 4 } else { 1 }])?;
+        }
+        log(&format!("Lian Li hub: lights set to {:?}", l.mode));
+        Ok(())
     }
 
     /// One number for the window: the mean of the groups that turn.
@@ -201,6 +242,13 @@ impl HubPipe for UsbHub {
         self.write_output(report).map_err(|e| format!("The Lian Li hub refused a command: {e}"))
     }
 
+    /// The hub takes colour lists as output reports. One longer than the report is cut short.
+    fn colors(&mut self, report: &[u8]) -> Result<(), String> {
+        if self.output < 7 { return self.send(&report[..report.len().min(self.feature.max(7))]); }
+        let cut = &report[..report.len().min(self.output)];
+        self.write_output(cut).map_err(|e| format!("The Lian Li hub refused its colours: {e}"))
+    }
+
     fn input(&mut self) -> Result<Vec<u8>, String> {
         let mut buf = vec![0u8; self.input.max(65)];
         buf[0] = REPORT;
@@ -222,6 +270,10 @@ pub struct SimHubState {
     pub motherboard: [bool; 4],
     pub speed: [u8; 4],
     pub sent: Vec<Vec<u8>>,
+    /// The colour list and effect of each port, as last sent.
+    pub port_colors: [Vec<u8>; 8],
+    pub port_mode: [u8; 8],
+    pub commits: usize,
     /// Fail every command, as an unplugged hub does.
     pub gone: bool,
 }
@@ -235,8 +287,18 @@ impl HubPipe for SimHub {
         match r[1] {
             0x10 if r[2] == 0x62 => for g in 0..4 { if r[3] & (0x10 << g) != 0 { s.motherboard[g] = r[3] & (1 << g) != 0; } },
             0x20..=0x23 => s.speed[(r[1] & 3) as usize] = r[3],
+            0x10..=0x17 => s.port_mode[(r[1] & 7) as usize] = r[2],
+            0x60 => s.commits += 1,
             _ => {}
         }
+        Ok(())
+    }
+
+    fn colors(&mut self, r: &[u8]) -> Result<(), String> {
+        let mut s = self.state.lock().unwrap();
+        if s.gone { return Err("The device is not connected. (1167)".into()); }
+        if r[0] != REPORT || !(0x30..=0x37).contains(&r[1]) { return Err("The parameter is incorrect. (87)".into()); }
+        s.port_colors[(r[1] & 7) as usize] = r[2..].to_vec();
         Ok(())
     }
 

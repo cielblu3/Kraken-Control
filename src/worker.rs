@@ -104,7 +104,7 @@ impl Worker {
         let thread = std::thread::Builder::new().name("Kraken".into()).stack_size(256 * 1024).spawn(move || {
             let now = Instant::now();
             Run {
-                shared: s, open: Box::new(open), open_hub: Box::new(open_hub), hub: None, hub_retry: now, hub_told: None, liquid: None, read_cpu: Box::new(read_cpu), tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
+                shared: s, open: Box::new(open), open_hub: Box::new(open_hub), hub: None, hub_retry: now, hub_told: None, liquid: None, hub_lights: true, read_cpu: Box::new(read_cpu), tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
                 held: [None; 2], start: now, next_status: now, next_cpu: now, next_lights: Some(now), store: Store::No, repaint_until: now, cpu_logged: false,
                 live: Live::default(),
             }.run()
@@ -196,6 +196,8 @@ struct Run {
     hub_told: Option<Result<String, String>>,
     /// The newest liquid temperature, for a hub that follows it.
     liquid: Option<f64>,
+    /// The hub's lights still have to be set.
+    hub_lights: bool,
     read_cpu: Box<dyn FnMut() -> Reading>,
     tell: Box<dyn Fn(Event)>,
     cpu: Smoother,
@@ -317,6 +319,12 @@ impl Run {
         self.apply(d)?;
         self.follow(d, Channel::Pump)?; // sends only what changed
         self.follow(d, Channel::Fan)?;
+        if self.hub_lights && self.hub.is_some() {
+            // The hub runs its own effects, so the fans' lighting is sent once, when it changes.
+            self.hub_lights = false;
+            let l = self.shared.0.lock().unwrap().lights[1].clone();
+            if let Some(Err(e)) = self.hub.as_mut().map(|h| h.set_light(&l)) { self.hub_lost(e); }
+        }
         if Instant::now() >= self.next_status {
             self.next_status = Instant::now() + if watched { SECOND } else if use_hub { HUB_CHECK } else { IDLE_CHECK };
             let mut s = d.status()?;
@@ -433,7 +441,7 @@ impl Run {
         if self.hub.is_some() || Instant::now() < self.hub_retry { return; }
         self.hub_retry = Instant::now() + HUB_RETRY;
         match (self.open_hub)() {
-            Ok(Some(h)) => { let n = h.name().to_string(); self.hub = Some(h); self.hub_tell(Some(Ok(n))); }
+            Ok(Some(h)) => { let n = h.name().to_string(); self.hub = Some(h); self.hub_lights = true; self.hub_tell(Some(Ok(n))); }
             Ok(None) => {
                 let ids = crate::lianli::products();
                 if self.hub_told.is_none() || matches!(self.hub_told, Some(Ok(_))) {
@@ -487,6 +495,7 @@ impl Run {
             if let Some(h) = self.hub.as_mut() { h.duty = None; }
             self.follow(d, Channel::Fan)?;
         }
+        if todo & LIGHTS != 0 { self.hub_lights = true; }
         if todo & LIGHTS != 0 { self.next_lights = Some(Instant::now()); self.store = Store::At(Instant::now() + STORE_DELAY); }
         let panel = todo & PANEL != 0 && (b >= 0 || o >= 0);
         let media = screen.filter(|&k| todo & MEDIA != 0 && k != LcdKind::None);
