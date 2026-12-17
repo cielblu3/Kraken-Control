@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.7.0
+
+- **Fixed: the LCD Designer's drop-down lists did not open** (Screen / Preview As, Start From a Layout, and the colour boxes). They were the browser's own pop-ups, which open as separate windows; the designer's window pulled the keyboard focus back into the page every time it got focus, and that closed them at once. The designer now has its own drop-downs and colour picker, drawn inside the page, and only takes focus when its window is switched to. Long lists, like fonts, can be searched by typing; arrow keys and Enter work too.
+- **A much more flexible LCD Designer:**
+  - **New elements:** **Graph** (a reading over the last 30 seconds to 10 minutes, filled or as a line, scaled to fit), **Shape** (rectangle, circle or oval, ring and line, with gradients, corners, borders and glow) and **Icon** (12 line icons drawn for the program: CPU, graphics card, liquid, fan, pump, thermometer, power and more).
+  - **Text styles:** any font installed on the PC, weight from Light to Black, italic, letter spacing, gradient colours and glow. Any element can sit on a **background panel** with its own colour, opacity, corners, padding and a blur of what is behind it.
+  - **Readings:** °C or °F, 0 to 2 decimals, a **warning colour** from a value you choose, and a hotter colour towards the top of gauges. Gauges come as arcs, rings, half circles or bars, with round or square ends.
+  - **Backgrounds:** a colour, a straight or round **gradient**, a picture, GIF or **video loop**, or a **slideshow** of pictures, with blur and darkening.
+  - **Layers** panel: the front element on top, drag to reorder, hide and lock. **Multi-select** with Shift or Ctrl, **align** to the screen or to each other and space evenly, **snap** to the middle and to other elements with guide lines, and an optional **grid**.
+  - **Undo and redo** (Ctrl+Z, Ctrl+Y), **copy, cut, paste and duplicate** (Ctrl+C, X, V, D), Ctrl+A, and [ and ] to move an element back or forward.
+  - **Themes:** Ice, Ember, Neon, Ocean, Forest, Sunset and Mono recolour the whole layout at once.
+  - **Ten starter layouts:** CPU and GPU, Single Big Ring, Clock and Readings, Minimal, Four Gauges, Temperature Graph, Neon Glow, Icons and Readings, Liquid and Pump, and Empty. Each lays itself out for round, wide and tall screens.
+  - **Export with pictures:** **Export ▸ Layout With Its Pictures** makes one `.zip` with the layout and every picture it uses; **Import** opens it again on any PC, keeping your other pictures apart.
+  - **Profiles remember the layout:** a profile saved while the screen shows the designer's layout keeps that layout and puts it back when you switch to it, also when an app switches profiles.
+  - Closing the designer with unsaved changes asks whether to save them.
+- Layouts from 2.6 open as they were.
+
 ## 2.6.0
 
 - **Lian Li UNI FAN hubs** (UNI HUB SL, AL, SL-INF and V2): pick **Lian Li** next to **Fans**, and the fan curve and the fans' lighting drive the hub instead of the Kraken's fan header. The pump stays on the Kraken. Confirmed on a real UNI HUB SL-INF.

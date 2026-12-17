@@ -178,8 +178,10 @@ fn main() {
     if args.first().is_some_and(|a| a == "--pick") { return pick_file(&args); }
     // --demo simulates a Kraken; --lt360 adds a simulated LT360 Vision and --no-kraken leaves the Kraken out.
     let demo = has("--demo");
-    let suffix = if demo { ".Demo" } else { "" };
-    if demo { let _ = FOLDER.set(std::env::temp_dir().join("KrakenControlDemo")); }
+    // KRAKEN_DEMO_NAME=x runs a second demo beside the first, with its own folder (for testing).
+    let other = std::env::var("KRAKEN_DEMO_NAME").ok().filter(|n| demo && !n.is_empty() && n.len() <= 16 && n.chars().all(|c| c.is_ascii_alphanumeric()));
+    let suffix = match &other { Some(n) => format!(".Demo.{n}"), None if demo => ".Demo".to_string(), None => String::new() };
+    if demo { let _ = FOLDER.set(std::env::temp_dir().join(format!("KrakenControlDemo{}", other.as_deref().unwrap_or("")))); }
     std::panic::set_hook(Box::new(|e| {
         log(&format!("Crash: {e}"));
         message(0, &format!("Kraken Control ran into a problem and has to close.\n\nDetails: {}", log_path().display()), "Kraken Control", 0x10);
@@ -652,7 +654,7 @@ impl App {
 
     /// Keeps the speeds, lights and screen as they are now under a name, replacing a profile of that name.
     fn save_profile(&mut self, name: &str) {
-        let look = self.settings.look();
+        let look = self.current_look();
         let s = &mut self.settings;
         match s.profile_index(name) {
             Some(i) => s.profiles[i].look = look,
@@ -664,9 +666,17 @@ impl App {
         self.redraw();
     }
 
+    /// The look as it is now, with the designer's layout when the screen shows it.
+    fn current_look(&self) -> Look {
+        let mut l = self.settings.look();
+        let designer = l.screen == LcdKind::Web && layout::is_designer(&l.web);
+        l.layout = if designer { std::fs::read_to_string(layout::layout_path()).unwrap_or_default() } else { String::new() };
+        l
+    }
+
     /// Switches the speeds, the lights and the screen to a profile's.
     fn apply_look(&mut self, l: &Look) {
-        let before = self.settings.look();
+        let before = self.current_look();
         let s = &mut self.settings;
         (s.pump, s.fan, s.ring_light, s.fan_light, s.lights_together) = (l.pump.clone(), l.fan.clone(), l.ring_light.clone(), l.fan_light.clone(), l.lights_together);
         (s.brightness, s.overlay) = (l.brightness, l.overlay);
@@ -674,10 +684,17 @@ impl App {
         self.send_speed(Channel::Fan);
         self.send_lights();
         if l.brightness >= 0 { self.send_panel(); }
-        let same_screen = before.screen == l.screen && before.media == l.media && before.fill == l.fill && before.area == l.area && before.web == l.web;
+        let same_screen = before.screen == l.screen && before.media == l.media && before.fill == l.fill && before.area == l.area && before.web == l.web && (l.layout.is_empty() || before.layout == l.layout);
         if !same_screen {
             match l.screen {
-                LcdKind::Web if !l.web.is_empty() => self.show_web(l.web.clone()),
+                LcdKind::Web if !l.web.is_empty() => {
+                    // A profile with a designer layout puts it back, and an open designer shows it too.
+                    if layout::is_designer(&l.web) && !l.layout.is_empty() && before.layout != l.layout {
+                        if let Err(e) = layout::save(&l.layout) { log(&format!("Profile: the layout could not be put back: {e}")); }
+                        web::designer_reply("reload", "");
+                    }
+                    if before.screen == LcdKind::Web && before.web == l.web { web::reload_screen(); } else { self.show_web(l.web.clone()); }
+                }
                 LcdKind::Temperature => self.show_temperature(),
                 LcdKind::Gif | LcdKind::Static if Path::new(&l.media).is_file() => { self.settings.fill = l.fill; self.open_media(&l.media, true, l.area); }
                 LcdKind::Gif | LcdKind::Static => self.set_info("The profile's picture is gone. It was moved or deleted.", true),
@@ -701,7 +718,7 @@ impl App {
         let hit = apps::first_running(&self.settings.rules).map(|i| self.settings.rules[i].clone());
         let now = hit.as_ref().map(|r| r.app.to_lowercase());
         if now == self.auto.as_ref().map(|a| a.app.to_lowercase()) { return; }
-        let before = self.auto.take().map(|a| (a.before, a.profile)).unwrap_or_else(|| (self.settings.look(), self.settings.profile.clone()));
+        let before = self.auto.take().map(|a| (a.before, a.profile)).unwrap_or_else(|| (self.current_look(), self.settings.profile.clone()));
         match hit {
             Some(rule) => {
                 log(&format!("{} is running: switching", rule.app));
@@ -728,7 +745,9 @@ impl App {
             let _file = MEDIA_FILE.lock().unwrap_or_else(|e| e.into_inner());
             let _ = std::fs::remove_file(media_cache());
         }
+        if !a.before.layout.is_empty() && layout::is_designer(&a.before.web) { let _ = layout::save(&a.before.layout); }
         self.settings.set_look(&a.before);
+        self.settings.layout.clear();
         self.settings.profile = a.profile;
     }
 
@@ -1061,32 +1080,40 @@ impl App {
     fn designer_message(&mut self, m: &str) {
         let (name, text) = layout::split(m);
         match name {
-            "save" | "show" => match layout::save(text) {
+            // The page has loaded: it gets the fonts on this PC.
+            "hello" => web::designer_reply("fonts", &web::font_names().join("\n")),
+            "dirty" => web::designer_dirty(text == "1"),
+            "save" | "show" | "close" => match layout::save(text) {
                 Ok(()) => {
                     if name == "show" {
                         if layout::is_designer(&self.settings.web) && self.settings.screen == LcdKind::Web { web::reload_screen(); }
                         else { self.show_web(layout::URL.to_string()); }
                         self.redraw();
                     } else { web::reload_screen(); }
-                    web::designer_reply(if name == "show" { "shown" } else { "saved" }, "");
+                    if name == "close" { web::close_designer_now(); }
+                    else { web::designer_reply(if name == "show" { "shown" } else { "saved" }, ""); }
                 }
                 Err(e) => web::designer_reply("error", &e),
             },
-            "pick-media" | "import" | "export" => {
+            "pick-media" | "import" | "export" | "export-bundle" => {
                 // The file windows run in a program of their own, as for pictures, so this waits on another thread.
                 let (exe, tell, owner, text) = (self.exe.clone(), self.tell.clone(), web::designer_window().to_string(), text.to_string());
                 let kind = name.to_string();
                 unsafe { AllowSetForegroundWindow(u32::MAX) };
                 std::thread::spawn(move || {
-                    let mode = match kind.as_str() { "pick-media" => "--media", "import" => "--layout", _ => "--save-layout" };
-                    let out = std::process::Command::new(exe).arg("--pick").arg(owner).arg("").arg(mode).output();
+                    let mode = match kind.as_str() { "pick-media" => "--media", "import" => "--layout", "export" => "--save-layout", _ => "--save-bundle" };
+                    let out = std::process::Command::new(exe).arg("--pick").arg(owner).arg("").arg(mode).arg(layout::name_of(&text)).output();
                     let Some(path) = out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).filter(|s| !s.is_empty()) else { return };
                     let path = PathBuf::from(path.trim());
+                    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let zip = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
                     let reply = match kind.as_str() {
                         "pick-media" => layout::copy_media(&path).map(|p| ("picked", p)),
+                        "import" if zip => std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| layout::unbundle(&b)).map(|t| ("imported", t)),
                         "import" => std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| String::from_utf8(b).map_err(|_| "That file is not a layout.".to_string()))
                             .and_then(|t| { let t = t.trim_start_matches('\u{feff}').to_string(); layout::check(&t).map(|_| ("imported", t)) }),
-                        _ => std::fs::write(&path, text.as_bytes()).map(|_| ("exported", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())).map_err(|e| e.to_string()),
+                        "export" => std::fs::write(&path, text.as_bytes()).map(|_| ("exported", file_name)).map_err(|e| e.to_string()),
+                        _ => layout::bundle(&text).and_then(|z| std::fs::write(&path, z).map_err(|e| e.to_string())).map(|_| ("exported", file_name)),
                     };
                     let (n, t) = reply.unwrap_or_else(|e| ("error", e));
                     tell.send(Msg::DesignerReply(n.to_string(), t));
@@ -1187,13 +1214,19 @@ fn pick_file(args: &[String]) {
     let mut file = vec![0u16; 32768];
     let (filter, title) = match mode {
         "--apps" => ("Programs\0*.exe\0", "Choose a game or app"),
-        "--layout" => ("Layouts\0*.json\0All files\0*.*\0", "Import a layout"),
+        "--layout" => ("Layouts and bundles\0*.json;*.zip\0All files\0*.*\0", "Import a layout"),
         "--save-layout" => ("Layouts\0*.json\0", "Export the layout"),
+        "--save-bundle" => ("Layouts with their pictures\0*.zip\0", "Export the layout with its pictures"),
         _ => ("GIFs, images and videos\0*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.mp4;*.m4v;*.mov;*.mkv;*.wmv;*.avi;*.webm\0All files\0*.*\0", "Choose a GIF, image or video"),
     };
-    let save = mode == "--save-layout";
-    if save { for (a, b) in file.iter_mut().zip("layout.json".encode_utf16()) { *a = b; } }
-    let (filter, title, ext) = (wide(filter), wide(title), wide("json"));
+    let save = mode == "--save-layout" || mode == "--save-bundle";
+    let ext = if mode == "--save-bundle" { "zip" } else { "json" };
+    if save {
+        // The layout's name, given after the mode, or "layout".
+        let name = args.get(4).filter(|n| !n.trim().is_empty()).map_or_else(|| format!("layout.{ext}"), |n| layout::media_name(Path::new(&format!("{n}.{ext}"))));
+        for (a, b) in file.iter_mut().zip(name.encode_utf16()) { *a = b; }
+    }
+    let (filter, title, ext) = (wide(filter), wide(title), wide(ext));
     let dir = wide(args.get(2).map_or("", |s| s));
     unsafe {
         CoInitializeEx(std::ptr::null_mut(), 2);

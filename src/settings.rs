@@ -24,6 +24,9 @@ pub struct Settings {
     pub web: String,
     /// The last web page address typed, kept while the designer's layout is shown.
     pub web_custom: String,
+    /// The designer's layout (its JSON) kept with a profile. Empty in the settings themselves: the
+    /// layout lives in the designer's folder, and the app fills this in when it keeps a profile.
+    pub layout: String,
     /// Pictures a second taken of the web page.
     pub web_fps: u32,
     pub fill: bool,
@@ -63,6 +66,8 @@ pub struct Look {
     pub screen: LcdKind,
     pub media: String,
     pub web: String,
+    /// The designer's layout, when the screen shows it.
+    pub layout: String,
     pub fill: bool,
     pub area: Option<Area>,
     pub overlay: bool,
@@ -112,7 +117,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             pump: Speed::default(), fan: Speed::default(), lian_li: false, ring_light: Light::default(), fan_light: Light::default(), lights_together: true,
-            screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
+            screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), layout: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
             overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, check_updates: true, update_skipped: String::new(),
         }
@@ -145,14 +150,14 @@ impl Settings {
     pub fn look(&self) -> Look {
         Look {
             pump: self.pump.clone(), fan: self.fan.clone(), ring_light: self.ring_light.clone(), fan_light: self.fan_light.clone(), lights_together: self.lights_together,
-            screen: self.screen, media: self.media.clone(), web: self.web.clone(), fill: self.fill, area: self.area, overlay: self.overlay, brightness: self.brightness,
+            screen: self.screen, media: self.media.clone(), web: self.web.clone(), layout: self.layout.clone(), fill: self.fill, area: self.area, overlay: self.overlay, brightness: self.brightness,
         }
     }
 
     pub fn set_look(&mut self, l: &Look) {
         let l = l.clone();
         (self.pump, self.fan, self.ring_light, self.fan_light, self.lights_together) = (l.pump, l.fan, l.ring_light, l.fan_light, l.lights_together);
-        (self.screen, self.media, self.web, self.fill, self.area, self.overlay, self.brightness) = (l.screen, l.media, l.web, l.fill, l.area, l.overlay, l.brightness);
+        (self.screen, self.media, self.web, self.layout, self.fill, self.area, self.overlay, self.brightness) = (l.screen, l.media, l.web, l.layout, l.fill, l.area, l.overlay, l.brightness);
     }
 
     pub fn profile_index(&self, name: &str) -> Option<usize> { self.profiles.iter().position(|p| p.name == name) }
@@ -224,6 +229,7 @@ impl Settings {
                 "MediaPath" => s.media = n.text.clone(),
                 "WebPage" => { s.web = n.text.clone(); if n.attribute("show") == Some("true") && !s.web.is_empty() { s.screen = LcdKind::Web; } }
                 "CustomWebPage" => s.web_custom = n.text.clone(),
+                "Layout" => s.layout = n.text.clone(),
                 "WebFrameRate" => s.web_fps = match n.text.parse().unwrap_or(15) { ..=22 => 15, 23..=45 => 30, _ => 60 },
                 "Fill" => s.fill = n.text == "true",
                 "Area" => s.area = (|| Some(Area { x: n.number("X")?, y: n.number("Y")?, size: n.number("Size")? }))(),
@@ -276,6 +282,7 @@ fn look_text(s: &mut String, l: &Look, ind: &str) {
     let _ = write!(s, "{ind}<LightsTogether>{}</LightsTogether>\r\n{ind}<Screen>{:?}</Screen>\r\n{ind}<MediaPath>{}</MediaPath>\r\n{ind}<Fill>{}</Fill>\r\n", l.lights_together,
         if l.screen == LcdKind::Web { LcdKind::None } else { l.screen }, escape(&l.media), l.fill); // so version 1.3 can still read it
     if !l.web.is_empty() { let _ = write!(s, "{ind}<WebPage show=\"{}\">{}</WebPage>\r\n", l.screen == LcdKind::Web, escape(&l.web)); }
+    if !l.layout.is_empty() { let _ = write!(s, "{ind}<Layout>{}</Layout>\r\n", escape(&l.layout)); }
     if let Some(a) = l.area { let _ = write!(s, "{ind}<Area>\r\n{ind}  <X>{}</X>\r\n{ind}  <Y>{}</Y>\r\n{ind}  <Size>{}</Size>\r\n{ind}</Area>\r\n", a.x, a.y, a.size); }
     if l.overlay { let _ = write!(s, "{ind}<Overlay>true</Overlay>\r\n"); }
     let _ = write!(s, "{ind}<Brightness>{}</Brightness>\r\n", l.brightness);

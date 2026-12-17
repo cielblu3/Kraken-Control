@@ -248,6 +248,8 @@ extern "system" {
     pub fn GetDeviceCaps(dc: H, i: i32) -> i32;
     pub fn SetBkColor(dc: H, c: u32) -> u32;
     pub fn CreateSolidBrush(c: u32) -> H;
+    /// `lf` is a LOGFONTW (92 bytes); `f` gets an ENUMLOGFONTEXW, which starts with one.
+    pub fn EnumFontFamiliesExW(dc: H, lf: *const u8, f: unsafe extern "system" fn(*const u8, *const u8, u32, isize) -> i32, l: isize, flags: u32) -> i32;
 }
 
 #[link(name = "shell32")]

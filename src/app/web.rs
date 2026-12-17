@@ -171,6 +171,8 @@ struct State {
     designer: Option<DesignerWindow>,
     designer_view: Option<View>,
     designer_canvas: Option<Canvas>,
+    /// The designer's page has changes that are not saved.
+    designer_dirty: bool,
     /// Pump and fan speeds in rpm.
     pump: Option<f64>,
     fan: Option<f64>,
@@ -1006,7 +1008,36 @@ fn designer_message(args: usize) {
     with(|s| tell(s, Msg::Designer(text)));
 }
 
+/// Whether the designer's page has changes that are not saved.
+pub fn designer_dirty(dirty: bool) { with(|s| s.designer_dirty = dirty); }
+
+/// Closes the designer, after its page saved the layout.
+pub fn close_designer_now() { close_designer(); }
+
+/// The font families on this PC, for the designer's font list. Vertical (@) fonts are left out.
+pub fn font_names() -> Vec<String> {
+    unsafe extern "system" fn each(lf: *const u8, _metrics: *const u8, _kind: u32, out: isize) -> i32 {
+        let out = &mut *(out as *mut Vec<String>);
+        let face = lf.add(28) as *const u16; // LOGFONTW.lfFaceName
+        let n = (0..32).take_while(|&i| *face.add(i) != 0).count();
+        let name = String::from_utf16_lossy(std::slice::from_raw_parts(face, n));
+        if !name.is_empty() && !name.starts_with('@') && !out.contains(&name) { out.push(name); }
+        (out.len() < 2000) as i32
+    }
+    let mut out: Vec<String> = vec![];
+    unsafe {
+        let dc = GetDC(0);
+        let mut lf = [0u8; 92];
+        lf[23] = 1; // DEFAULT_CHARSET: every family once per script, joined above
+        EnumFontFamiliesExW(dc, lf.as_ptr(), each, &mut out as *mut Vec<String> as isize, 0);
+        ReleaseDC(0, dc);
+    }
+    out.sort_by_key(|s| s.to_lowercase());
+    out
+}
+
 fn close_designer() {
+    with(|s| s.designer_dirty = false);
     let (v, w) = with(|s| (s.designer_view.take(), s.designer.take()));
     close(v);
     if let Some(w) = w { unsafe { DestroyWindow(w.hwnd); } }
@@ -1015,11 +1046,19 @@ fn close_designer() {
 }
 
 unsafe extern "system" fn designer_proc(h: H, msg: u32, wp: usize, l: isize) -> isize {
-    const WM_SETFOCUS: u32 = 7;
+    const WM_ACTIVATE: u32 = 6;
     match msg {
         WM_SIZE => with(|s| { if let (Some(w), Some(v)) = (&s.designer, &s.designer_view) { w.fit(v); } }),
         WM_MOVE => with(|s| { if let Some(v) = &s.designer_view { call!(v.controller.0, 23); } }),
-        WM_SETFOCUS => with(|s| { if let Some(v) = &s.designer_view { call!(v.controller.0, 12, i32 = 0); } }),
+        // Keys go to the page when the window is switched to. This was done on every WM_SETFOCUS,
+        // which also comes while the page's own pop-ups (drop-down lists, colour windows) open, and
+        // pulling focus back closed them at once. Now it happens only when the window itself is
+        // activated, and outside the state, as the page may call back.
+        WM_ACTIVATE if wp & 0xFFFF != 0 && (wp >> 16) & 0xFFFF == 0 => {
+            let c = with(|s| s.designer_view.as_ref().map(|v| v.controller.0 as usize));
+            if let Some(c) = c { call!(c as Ptr, 12, i32 = 0); }
+            return DefWindowProcW(h, msg, wp, l);
+        }
         WM_TIMER if wp == DATA_TIMER => { if with(|s| s.screen.is_none()) { send_readings(); } }
         WM_ERASEBKGND => {
             let mut r = RECT::default();
@@ -1029,7 +1068,15 @@ unsafe extern "system" fn designer_proc(h: H, msg: u32, wp: usize, l: isize) -> 
             DeleteObject(b);
             return 1;
         }
-        WM_CLOSE => close_designer(),
+        WM_CLOSE => {
+            if !with(|s| s.designer_dirty) { close_designer(); return 0; }
+            const YES_NO_CANCEL_WARN: u32 = 3 | 0x30;
+            match MessageBoxW(h, wide("The layout has changes that are not saved. Save them before closing?").as_ptr(), wide("LCD Designer").as_ptr(), YES_NO_CANCEL_WARN) {
+                6 => designer_reply("save-close", ""), // Yes: the page saves, then the app closes the window
+                7 => close_designer(),                 // No
+                _ => {}                                // Cancel
+            }
+        }
         _ => return DefWindowProcW(h, msg, wp, l),
     }
     0

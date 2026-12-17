@@ -692,6 +692,11 @@ fn profiles_and_rules_round_trip() {
     l.screen = LcdKind::Gif;
     l.fill = false;
     l.area = Some(Area { x: 0.25, y: 0.5, size: 0.75 });
+    let mut designed = s.look();
+    designed.screen = LcdKind::Web;
+    designed.web = crate::layout::URL.into();
+    designed.layout = "{\"name\":\"A <b> & \\\"c\\\"\",\n \"elements\":[]}".into();
+    s.profiles.push(Profile { name: "Designed".into(), look: designed });
     s.profiles.push(Profile { name: "Quiet".into(), look: s.look() });
     s.profiles.push(Profile { name: "Game \"Mode\"".into(), look: l.clone() });
     s.profile = "Quiet".into();
@@ -706,7 +711,7 @@ fn profiles_and_rules_round_trip() {
     let mut t = s.clone();
     t.set_look(&l);
     assert_eq!(t.look(), l);
-    assert_eq!(t.profile_index("Game \"Mode\""), Some(1));
+    assert_eq!(t.profile_index("Game \"Mode\""), Some(2));
 }
 
 #[test]
@@ -762,6 +767,27 @@ fn designer_files() {
     std::fs::create_dir_all(other.parent().unwrap()).unwrap();
     std::fs::write(&other, b"GIF89a two!").unwrap();
     assert_eq!(layout::copy_media(&other).unwrap(), "media/designer cat 1.gif");
+    // Bundles: the layout and the pictures it uses, in one zip; taken back in with names kept apart.
+    assert_eq!(layout::media_refs("{\"a\":\"media/x.png\",\"b\":[\"media/x.png\",\"media/../y.png\",\"media/y z.gif\"],\"c\":\"https://media/q\"}"), vec!["media/x.png", "media/y z.gif"]);
+    let uses = "{\"name\": \"My \\\"Neon\\\" one\", \"background\":{\"media\":\"media/designer cat.gif\",\"slides\":[\"media/designer cat 1.gif\",\"media/gone.png\"]}}";
+    assert_eq!(layout::name_of(uses), "My ");
+    assert_eq!(layout::name_of("{\"name\":\"Neon Glow\"}"), "Neon Glow");
+    assert_eq!(layout::name_of("{}"), "");
+    let z = layout::bundle(uses).unwrap();
+    let files = layout::unzip(&z).unwrap();
+    assert_eq!(files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["layout.json", "media/designer cat.gif", "media/designer cat 1.gif"]);
+    assert_eq!(files[1].1, b"GIF89a one");
+    // Read back where both names are taken by other pictures: they get new names, and the layout follows.
+    std::fs::write(d.join("media").join("designer cat.gif"), b"something else").unwrap();
+    let back = layout::unbundle(&z).unwrap();
+    assert!(back.contains("\"media/designer cat 2.gif\"") && back.contains("\"media/designer cat 1.gif\"") && back.contains("\"media/gone.png\""), "{back}");
+    assert_eq!(std::fs::read(d.join("media").join("designer cat 2.gif")).unwrap(), b"GIF89a one");
+    assert_eq!(layout::unbundle(&z).unwrap(), back, "the same bundle again adds nothing");
+    let mut broken = z.clone();
+    let i = broken.windows(10).position(|w| w == b"GIF89a one").unwrap();
+    broken[i] = b'X';
+    assert!(layout::unbundle(&broken).is_err(), "a damaged bundle is refused");
+    assert!(layout::unzip(b"PK not a zip").is_err() && layout::unbundle(&layout::zip(&[("x.txt".into(), b"hi".to_vec())])).is_err());
     let _ = std::fs::remove_dir_all(d.join("media"));
     assert_eq!(layout::split("save\n{}\nx"), ("save", "{}\nx"));
     assert_eq!(layout::split("import"), ("import", ""));

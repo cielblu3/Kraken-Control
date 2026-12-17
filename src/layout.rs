@@ -125,3 +125,144 @@ pub fn json(r: &Readings) -> String {
 
 /// Text for the page's message channel: a name, a line break, then what goes with it.
 pub fn split(message: &str) -> (&str, &str) { message.split_once('\n').unwrap_or((message, "")) }
+
+// ---- layouts with their pictures, as one .zip file ----------------------------------------------
+// The zip is written "stored" (not packed): pictures and videos are packed already, and that
+// needs no code beyond this. Such zips are read back; packed ones get a clear message.
+
+/// The largest bundle read, all files together.
+pub const MAX_BUNDLE: usize = 768 << 20;
+
+fn crc32(data: &[u8]) -> u32 {
+    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+    let t = TABLE.get_or_init(|| {
+        let mut t = [0u32; 256];
+        for (i, v) in t.iter_mut().enumerate() {
+            let mut c = i as u32;
+            for _ in 0..8 { c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }; }
+            *v = c;
+        }
+        t
+    });
+    !data.iter().fold(!0u32, |c, &b| t[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8))
+}
+
+/// A zip file holding these files, unpacked.
+pub fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let (mut out, mut dir) = (vec![], vec![]);
+    let le16 = |v: &mut Vec<u8>, n: u16| v.extend_from_slice(&n.to_le_bytes());
+    let le32 = |v: &mut Vec<u8>, n: u32| v.extend_from_slice(&n.to_le_bytes());
+    for (name, data) in files {
+        let (crc, size, at) = (crc32(data), data.len() as u32, out.len() as u32);
+        // Local header: signature, version, UTF-8 names, stored, time and date (1 Jan 2025), crc, sizes, name.
+        le32(&mut out, 0x0403_4b50); le16(&mut out, 20); le16(&mut out, 0x0800); le16(&mut out, 0); le16(&mut out, 0); le16(&mut out, 0x5A21);
+        le32(&mut out, crc); le32(&mut out, size); le32(&mut out, size); le16(&mut out, name.len() as u16); le16(&mut out, 0);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        le32(&mut dir, 0x0201_4b50); le16(&mut dir, 20); le16(&mut dir, 20); le16(&mut dir, 0x0800); le16(&mut dir, 0); le16(&mut dir, 0); le16(&mut dir, 0x5A21);
+        le32(&mut dir, crc); le32(&mut dir, size); le32(&mut dir, size); le16(&mut dir, name.len() as u16);
+        le16(&mut dir, 0); le16(&mut dir, 0); le16(&mut dir, 0); le16(&mut dir, 0); le32(&mut dir, 0); le32(&mut dir, at);
+        dir.extend_from_slice(name.as_bytes());
+    }
+    let (start, len) = (out.len() as u32, dir.len() as u32);
+    out.extend_from_slice(&dir);
+    le32(&mut out, 0x0605_4b50); le16(&mut out, 0); le16(&mut out, 0);
+    le16(&mut out, files.len() as u16); le16(&mut out, files.len() as u16); le32(&mut out, len); le32(&mut out, start); le16(&mut out, 0);
+    out
+}
+
+/// The files in a zip made by `zip` or another program that stores files unpacked.
+pub fn unzip(z: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let bad = || "That file is not a layout bundle.".to_string();
+    let u16at = |i: usize| z.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).ok_or_else(bad);
+    let u32at = |i: usize| z.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or_else(bad);
+    if z.len() < 22 { return Err(bad()); }
+    let end = (z.len().saturating_sub(22 + 65535)..=z.len() - 22).rev().find(|&i| z[i..i + 4] == [0x50, 0x4b, 5, 6]).ok_or_else(bad)?;
+    let (count, mut at) = (u16at(end + 10)?, u32at(end + 16)?);
+    let (mut files, mut total) = (vec![], 0usize);
+    for _ in 0..count {
+        if u32at(at)? != 0x0201_4b50 { return Err(bad()); }
+        let (method, crc, size, nlen, xlen, clen, local) = (u16at(at + 10)?, u32at(at + 16)?, u32at(at + 24)?, u16at(at + 28)?, u16at(at + 30)?, u16at(at + 32)?, u32at(at + 42)?);
+        let name = String::from_utf8_lossy(z.get(at + 46..at + 46 + nlen).ok_or_else(bad)?).replace('\\', "/");
+        at += 46 + nlen + xlen + clen;
+        if name.ends_with('/') { continue; }
+        if method != 0 { return Err("This zip is packed. Use Export ▸ Layout With Its Pictures in Kraken Control to make one it can open.".into()); }
+        total += size;
+        if total > MAX_BUNDLE { return Err("The bundle is too big.".into()); }
+        if u32at(local)? != 0x0403_4b50 { return Err(bad()); }
+        let data_at = local + 30 + u16at(local + 26)? + u16at(local + 28)?;
+        let data = z.get(data_at..data_at + size).ok_or_else(bad)?;
+        if crc32(data) as usize != crc { return Err("The bundle is damaged.".into()); }
+        files.push((name, data.to_vec()));
+    }
+    Ok(files)
+}
+
+/// The pictures a layout uses, such as "media/cat.gif", each once.
+pub fn media_refs(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for (i, _) in text.match_indices("\"media/") {
+        let rest = &text[i + 1..];
+        let Some(end) = rest.find('"') else { continue };
+        let r = &rest[..end];
+        let name = &r[6..];
+        let ok = (1..=120).contains(&name.len()) && !name.contains("..") && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' '));
+        if ok && !out.iter().any(|o| o == r) { out.push(r.to_string()); }
+    }
+    out
+}
+
+/// The layout and the pictures it uses, as a zip file.
+pub fn bundle(text: &str) -> Result<Vec<u8>, String> {
+    check(text)?;
+    let mut files = vec![("layout.json".to_string(), text.as_bytes().to_vec())];
+    let mut total = text.len();
+    for r in media_refs(text) {
+        let Ok(data) = std::fs::read(dir().join(&r)) else { continue };
+        total += data.len();
+        if total > MAX_BUNDLE { return Err("The pictures are too big to bundle together.".into()); }
+        files.push((r, data));
+    }
+    Ok(zip(&files))
+}
+
+/// Takes in a bundle: its pictures go into the designer's folder (renamed if a different one has
+/// the name already) and the layout's text, pointing at them, is returned.
+pub fn unbundle(z: &[u8]) -> Result<String, String> {
+    let files = unzip(z)?;
+    let (_, layout) = files.iter().find(|(n, _)| n == "layout.json" || n.ends_with("/layout.json")).ok_or("The bundle has no layout.json in it.")?;
+    let mut text = String::from_utf8(layout.clone()).map_err(|_| "The bundle's layout is not text.".to_string())?.trim_start_matches('\u{feff}').to_string();
+    check(&text)?;
+    for r in media_refs(&text) {
+        let Some((_, data)) = files.iter().find(|(n, _)| *n == r || n.ends_with(&format!("/{r}"))) else { continue };
+        let now = place_media(&r[6..], data)?;
+        if now != r { text = text.replace(&format!("\"{r}\""), &format!("\"{now}\"")); }
+    }
+    Ok(text)
+}
+
+/// Puts a picture in the designer's folder under this name, or the next free one, unless the same
+/// picture is there already. Returns its name for the page.
+fn place_media(name: &str, data: &[u8]) -> Result<String, String> {
+    let media = prepare().map_err(|e| e.to_string())?.join("media");
+    let name = media_name(Path::new(name));
+    let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), ""), |(a, b)| (a, b));
+    for n in 0..1000 {
+        let candidate = if n == 0 { name.clone() } else if ext.is_empty() { format!("{stem} {n}") } else { format!("{stem} {n}.{ext}") };
+        let to = media.join(&candidate);
+        match std::fs::read(&to) {
+            Ok(old) if old == data => return Ok(format!("media/{candidate}")),
+            Ok(_) => continue,
+            Err(_) => { std::fs::write(&to, data).map_err(|e| format!("A picture could not be saved: {e}"))?; return Ok(format!("media/{candidate}")); }
+        }
+    }
+    Err("Too many files of that name.".into())
+}
+
+/// The layout's name, from its text, for a file name. Empty if it has none.
+pub fn name_of(text: &str) -> String {
+    let Some(i) = text.find("\"name\"") else { return String::new() };
+    let rest = text[i + 6..].trim_start().strip_prefix(':').unwrap_or("").trim_start();
+    let Some(rest) = rest.strip_prefix('"') else { return String::new() };
+    rest.split('"').next().unwrap_or("").chars().filter(|c| !c.is_control() && *c != '\\').take(60).collect()
+}
