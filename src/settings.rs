@@ -12,6 +12,8 @@ use std::path::PathBuf;
 pub struct Settings {
     pub pump: Speed,
     pub fan: Speed,
+    /// The fans are on a Lian Li UNI FAN hub rather than on the Kraken. Not part of profiles.
+    pub lian_li: bool,
     pub ring_light: Light,
     pub fan_light: Light,
     /// The fans use the pump ring's lighting.
@@ -109,7 +111,7 @@ pub const MAX_SAVED: usize = 12;
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            pump: Speed::default(), fan: Speed::default(), ring_light: Light::default(), fan_light: Light::default(), lights_together: true,
+            pump: Speed::default(), fan: Speed::default(), lian_li: false, ring_light: Light::default(), fan_light: Light::default(), lights_together: true,
             screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
             overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, check_updates: true, update_skipped: String::new(),
@@ -163,6 +165,7 @@ impl Settings {
         look_text(&mut s, &self.look(), "  ");
         let _ = write!(s, "  <WebFrameRate>{}</WebFrameRate>\r\n", self.web_fps);
         if !self.web_custom.is_empty() { let _ = write!(s, "  <CustomWebPage>{}</CustomWebPage>\r\n", escape(&self.web_custom)); }
+        if self.lian_li { s.push_str("  <FanController>LianLi</FanController>\r\n"); }
         if !self.saved.is_empty() {
             s.push_str("  <Saved>\r\n");
             for p in &self.saved {
@@ -215,6 +218,7 @@ impl Settings {
                 "Fan" => s.fan = speed(n),
                 "RingLight" => s.ring_light = light(n),
                 "FanLight" => s.fan_light = light(n),
+                "FanController" => s.lian_li = n.text == "LianLi",
                 "LightsTogether" => s.lights_together = n.text == "true",
                 "Screen" => s.screen = pick(&n.text, &[LcdKind::None, LcdKind::Temperature, LcdKind::Static, LcdKind::Gif], s.screen),
                 "MediaPath" => s.media = n.text.clone(),

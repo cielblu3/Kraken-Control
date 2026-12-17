@@ -343,6 +343,8 @@ on_demand! { "hid.dll";
     fn HidD_GetPreparsedData(h: H, data: *mut Ptr) -> u8;
     fn HidD_FreePreparsedData(data: Ptr) -> u8;
     fn HidP_GetCaps(data: Ptr, caps: *mut HIDP_CAPS) -> i32;
+    fn HidD_SetFeature(h: H, buf: *mut u8, len: u32) -> u8;
+    fn HidD_GetInputReport(h: H, buf: *mut u8, len: u32) -> u8;
 }
 
 #[repr(C)]

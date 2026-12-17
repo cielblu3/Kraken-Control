@@ -50,6 +50,9 @@ pub fn report() -> String {
     let _ = writeln!(s, "Kraken Control diagnostic report\nVersion: {}\nWindows: {}", crate::VERSION, windows_version());
     let _ = writeln!(s, "NZXT CAM running: {}", if cam_running() { "yes" } else { "no" });
     let _ = writeln!(s, "NZXT USB devices: {}  (this app needs 1e71:3012)", if ids.is_empty() { "none".into() } else { ids.join(", ") });
+    let lian: Vec<String> = crate::lianli::products().iter().map(|i| format!("0cf2:{i}")).collect();
+    let lconnect = processes().iter().any(|p| p.1.to_lowercase().starts_with("l-connect"));
+    let _ = writeln!(s, "Lian Li USB devices: {}  (UNI HUB SL-INF is 0cf2:a102), L-Connect running: {}", if lian.is_empty() { "none".into() } else { lian.join(", ") }, if lconnect { "yes" } else { "no" });
     let _ = writeln!(s, "CPU temperature: {}{}\n\nLog:", cpu.temp.map_or("none. ".into(), |t| format!("{t:.1} °C, ")), cpu.detail);
     match std::fs::read(log_path()) {
         Ok(b) => {
