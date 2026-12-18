@@ -238,6 +238,8 @@ thread_local! {
     static WEB: RefCell<State> = RefCell::new(State::default());
     static CAPTURING: Cell<bool> = const { Cell::new(false) };
     static FPS: Cell<u32> = const { Cell::new(15) };
+    /// The designer's layout on the screen says nothing on it moves: then twice a second is enough.
+    static STILL: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Runs something with the state. WebView2 calls back only from the message loop, so the state is
@@ -255,7 +257,7 @@ const RESTART_TIMER: usize = 4;
 /// Pictures taken a second at most. The cooler side sends at most ten a second.
 /// Pictures a second, as chosen in the main window.
 pub const FRAME_RATES: [u32; 3] = [15, 30, 60];
-fn capture_ms() -> u32 { 1000 / FPS.get().clamp(1, 60) }
+fn capture_ms() -> u32 { let ms = 1000 / FPS.get().clamp(1, 60); if STILL.get() { ms.max(500) } else { ms } }
 
 // ---- what the app calls ---------------------------------------------------------------------
 
@@ -573,6 +575,8 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
            handing(NEW_WINDOW, |_, args| { if args != 0 { call!(args as Ptr, 6, i32 = 1); } }, |h| call!(v.view.0, 44, Ptr = h, *mut i64 = &mut token));
         }
         if kind == Kind::Screen {
+            // The designer's layout says whether anything on it moves; other pages say nothing and are pictured as fast as chosen.
+            handing(MESSAGE, |_, args| screen_message(args), |h| call!(v.view.0, 34, Ptr = h, *mut i64 = &mut token));
             // The screen view is the cooler's screen at scale 1: 640 by 640 as NZXT CAM makes it, or the designer's canvas.
             if let Some(c3) = v.controller.query(&CONTROLLER3) { call!(c3.0, 31, i32 = 0); call!(c3.0, 29, f64 = 1.0); }
             let r = RECT { l: 0, t: 0, r: cw as i32, b: ch as i32 };
@@ -597,6 +601,7 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
         match kind {
             Kind::Screen if s.screen_url.is_some() && s.screen_host == host => {
                 navigate(&v, &screen_address(s.screen_url.as_deref().unwrap_or("")));
+                STILL.set(false); // until the page says otherwise
                 unsafe { SetTimer(host, CAPTURE_TIMER, capture_ms(), 0); SetTimer(host, DATA_TIMER, 1000, 0); }
                 s.screen = Some(v);
                 None
@@ -1038,6 +1043,26 @@ impl DesignerWindow {
 }
 
 /// A message from the designer's page, passed on to the app.
+fn screen_message(args: usize) {
+    let Some(text) = message_text(args) else { return };
+    let still = match text.as_str() { "pace\nstill" => true, "pace\nmoving" => false, _ => return };
+    if STILL.replace(still) == still { return; }
+    log(&format!("Screen: the layout {}, a picture every {} ms", if still { "is still" } else { "moves" }, capture_ms()));
+    with(|s| { if s.screen_host != 0 && s.screen.is_some() { unsafe { SetTimer(s.screen_host, CAPTURE_TIMER, capture_ms(), 0) }; } });
+}
+
+fn message_text(args: usize) -> Option<String> {
+    if args == 0 { return None; }
+    unsafe {
+        let mut p: *mut u16 = null_mut();
+        if call!(args as Ptr, 5, *mut *mut u16 = &mut p) < 0 || p.is_null() { return None; }
+        let n = (0..).take_while(|&i| *p.add(i) != 0).count();
+        let t = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+        CoTaskMemFree(p as Ptr);
+        Some(t)
+    }
+}
+
 fn designer_message(args: usize) {
     if args == 0 { return; }
     let text = unsafe {

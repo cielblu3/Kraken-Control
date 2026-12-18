@@ -34,6 +34,16 @@ pub fn nzxt_products() -> Vec<String> {
     ids
 }
 
+/// Windows' build number, such as 26100.
+pub fn windows_build() -> u32 {
+    unsafe {
+        let mut v: OSVERSIONINFOW = std::mem::zeroed();
+        v.size = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+        RtlGetVersion(&mut v);
+        v.build
+    }
+}
+
 pub fn windows_version() -> String {
     unsafe {
         let mut v: OSVERSIONINFOW = std::mem::zeroed();

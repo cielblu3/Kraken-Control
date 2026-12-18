@@ -614,8 +614,10 @@ function remember(data) {
 
 let slideTimer = 0, uid = 0;
 /** Draws a layout into `stage` at W x H. Returns what updates it with readings. */
+let drawnMoving = false; // whether the layout last drawn has anything that moves by itself
 function draw(stage, L, W, H, editor) {
   clearInterval(slideTimer);
+  drawnMoving = false;
   // Pictures and videos already shown are used again: made anew they would flash and start over.
   const pool = new Map();
   for (const m of stage.querySelectorAll('img[data-src], video[data-src]')) { const k = m.tagName + m.dataset.src; if (!pool.has(k)) pool.set(k, []); pool.get(k).push(m); }
@@ -828,6 +830,7 @@ function draw(stage, L, W, H, editor) {
       // half a pixel (at most 30 times a second), so a graph of minutes costs a few drawings a second.
       if (e.flow) {
         const every = Math.max(33, e.seconds * 1000 / (w * 2));
+        if (every <= 500) drawnMoving = true;
         if (every > 50) { const go = () => { if (!d.isConnected) return; paintGraph(); setTimeout(go, every); }; setTimeout(go, every); }
         else { let last = 0; const go = t => { if (!d.isConnected && last) return; if (t - last >= every) { last = t; paintGraph(); } requestAnimationFrame(go); }; requestAnimationFrame(go); }
       }
@@ -955,6 +958,10 @@ async function runScreen() {
     const W = window.innerWidth || canvasNow().W, H = window.innerHeight || canvasNow().H;
     update = draw(stage, L, W, H, false);
     update(data);
+    // Kraken Control pictures a layout where nothing moves by itself only twice a second, which saves the graphics card.
+    const moving = drawnMoving || !!stage.querySelector('video, .slide + .slide, [style*="animation"]')
+      || [...stage.querySelectorAll('img')].some(i => /\.(gif|webp|apng)$/i.test(i.dataset.src || ''));
+    send('pace', moving ? 'moving' : 'still');
   };
   const reload = async () => {
     const id = params.get('layout');

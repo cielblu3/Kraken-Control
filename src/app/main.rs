@@ -172,6 +172,23 @@ pub fn with_app(f: impl FnOnce(&mut App) -> Act) { perform(ask(f)); }
 /// The same, leaving the window work to the caller.
 pub fn ask(f: impl FnOnce(&mut App) -> Act) -> Act { APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f))).unwrap_or(Act::None) }
 
+/// Drop-down and tray menus are Windows' own; this makes them dark, like the rest of the app.
+/// Windows has no documented way for menus, so this uses the one File Explorer and many apps use (uxtheme 135 and 136),
+/// and does nothing where it is not there.
+fn dark_menus() {
+    unsafe {
+        let dll = LoadLibraryExW(wide("uxtheme.dll").as_ptr(), 0, 0x800);
+        if dll == 0 || diag::windows_build() < 18362 { return; }
+        let (set, flush) = (GetProcAddress(dll, 135 as *const u8), GetProcAddress(dll, 136 as *const u8));
+        if set == 0 || flush == 0 { return; }
+        const FORCE_DARK: i32 = 2;
+        let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+        let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+        set(FORCE_DARK);
+        flush();
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |s: &str| args.iter().any(|a| a == s);
@@ -197,6 +214,7 @@ fn main() {
         }
         let quit = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("{}{suffix}", kraken::install::QUIT_EVENT)).as_ptr());
         log(&format!("Started, version {}, Windows {}{}", kraken::VERSION, diag::windows_version(), if demo { ", demo" } else { "" }));
+        dark_menus();
         start(demo, demo && has("--lt360"), demo && has("--no-kraken"));
         if demo && has("--update-test") { with_app(|a| { a.tell.send(Msg::Update("v9.9.9".into())); Act::None }); }
         if demo && has("--designer") { perform(Act::OpenDesigner); }
