@@ -561,7 +561,7 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
         if let Some(v8) = v.view.query(&WEBVIEW8) { call!(v8.0, 84, i32 = 1); }
         let mut token = 0i64;
         handing(NAVIGATED, move |_, args| navigated(kind, args), |h| call!(v.view.0, 15, Ptr = h, *mut i64 = &mut token));
-        handing(PROCESS_FAILED, move |_, _| failed(kind), |h| call!(v.view.0, 25, Ptr = h, *mut i64 = &mut token));
+        handing(PROCESS_FAILED, move |_, args| failed(kind, args), |h| call!(v.view.0, 25, Ptr = h, *mut i64 = &mut token));
         // Pages may not save files on this PC: every download is cancelled before it starts.
         if let Some(v4) = v.view.query(&WEBVIEW4) {
             handing(DOWNLOAD, |_, args| { if args != 0 { call!(args as Ptr, 5, i32 = 1); call!(args as Ptr, 9, i32 = 1); } }, |h| call!(v4.0, 75, Ptr = h, *mut i64 = &mut token));
@@ -643,11 +643,42 @@ fn navigated(kind: Kind, args: usize) {
     });
 }
 
-fn failed(kind: Kind) {
-    log(&format!("Web page: the browser part stopped ({})", if kind == Kind::Screen { "screen" } else { "setup" }));
-    with(|s| {
-        if kind == Kind::Screen { unsafe { SetTimer(s.screen_host, RESTART_TIMER, 3000, 0) }; }
+fn failed(kind: Kind, args: usize) {
+    // What stopped: 0 is WebView2 itself, with every view; 1 to 3 a page's own process; 6 the one that draws.
+    let mut what = -1i32;
+    if args != 0 { unsafe { call!(args as Ptr, 3, *mut i32 = &mut what); } }
+    log(&format!("Web page: the browser part stopped ({}, kind {what})", match kind { Kind::Screen => "screen", Kind::Setup => "setup", Kind::Designer => "designer" }));
+    // It was left black until the app was started again. Now it starts again by itself, after the event.
+    unsafe {
+        if what == 0 { SetTimer(0, 0, 500, restart_browser as *const () as usize); }
+        else if kind == Kind::Designer { SetTimer(0, 0, 300, reload_designer as *const () as usize); }
+        else if kind == Kind::Screen { with(|s| SetTimer(s.screen_host, RESTART_TIMER, 3000, 0)); }
+    }
+}
+
+/// WebView2 itself stopped, so all its views are gone: they are made again, from a new start.
+unsafe extern "system" fn restart_browser(_: H, _: u32, id: usize, _: u32) {
+    KillTimer(0, id);
+    let (screen, designer, setup, env, host) = with(|s| {
+        s.last.clear();
+        s.starting = false;
+        if let Some(w) = s.designer.as_mut() { w.creating = false; }
+        if let Some(w) = s.window.as_mut() { w.creating = false; }
+        (s.screen.take(), s.designer_view.take(), s.setup.take(), s.env.take(), std::mem::take(&mut s.screen_host))
     });
+    for v in [screen, designer, setup] { close(v); }
+    if host != 0 { DestroyWindow(host); }
+    CAPTURING.set(false);
+    drop(env);
+    log("Web page: starting WebView2 again");
+    start();
+}
+
+/// The designer's page stopped or hung: it is loaded again, with the layout last saved.
+unsafe extern "system" fn reload_designer(_: H, _: u32, id: usize, _: u32) {
+    KillTimer(0, id);
+    let view = with(|s| s.designer_view.as_ref().map(|v| v.view.0 as usize));
+    if let Some(v) = view { call!(v as Ptr, 31); }
 }
 
 /// Closes a view, outside of the state, as closing can call back.

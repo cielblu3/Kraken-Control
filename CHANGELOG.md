@@ -2,6 +2,7 @@
 
 ## 2.7.3
 
+- **The LCD Designer no longer stays black** after part of WebView2 stops: the designer's page loads again by itself, and if WebView2 as a whole stopped, it is started again with the screen and the designer, without restarting the app.
 - **Graphs:** can show as little as the last 5 seconds, draw curved lines with three levels of smoothing, and scroll smoothly between readings.
 - **Gauge units** can have their own colour and size.
 - **Yuji Syuku font** comes with the app for the LCD Designer, and shows on the cooler's screen too.
