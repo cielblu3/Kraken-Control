@@ -124,6 +124,9 @@ h3:first-child { margin-top: 0; }
 .el .track { position: relative; overflow: hidden; }
 .el .fill { position: absolute; left: 0; top: 0; bottom: 0; }
 .el img, .el video { display: block; }
+button, input, .pop .opt, #layers li, .sect > h3 { transition: background-color .15s, border-color .15s, color .15s, opacity .15s; }
+.pop { animation: kc-pop .14s ease-out; }
+@keyframes kc-pop { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes kc-pulse { 50% { scale: 1.08; } }
 @keyframes kc-breathe { 50% { opacity: .35; } }
 @keyframes kc-blink { 50% { opacity: 0; } }

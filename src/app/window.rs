@@ -50,6 +50,10 @@ const BAR: u32 = 900;
 const ANIMATION: usize = 1;
 const CAM_CHECK: usize = 2;
 const COPIED: usize = 3;
+/// Draws the next step of whatever is gliding.
+const SMOOTH: usize = 4;
+const SCROLL_KEY: u64 = EASE_OWN | 1;
+const PAGE_KEY: u64 = EASE_OWN | 2;
 
 const PICTURE: f32 = 244.0;
 /// The LT360 Vision's preview, in the screen's shape of 854 by 480.
@@ -71,6 +75,8 @@ pub struct Win {
     /// Places that show readings.
     pub live: Vec<Rc>,
     scroll: f32,
+    /// Where the wheel asked the scrolling part to go; `scroll` glides there.
+    scroll_to: f32,
     /// Height of everything in the scrolling part, and the part itself.
     content: f32,
     view: Rc,
@@ -107,11 +113,12 @@ impl Win {
             SetTimer(hwnd, CAM_CHECK, 5000, 0);
         }
         let mut ui = Ui::new(s);
+        ui.smooth = true;
         let mut r = RECT::default();
         unsafe { GetClientRect(hwnd, &mut r) };
         ui.c.resize(r.r, r.b);
         Win {
-            hwnd, page: Page::Home, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, content: 0.0, view: Rc::default(), bar_grab: 0.0,
+            hwnd, page: Page::Home, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, scroll_to: 0.0, content: 0.0, view: Rc::default(), bar_grab: 0.0,
             editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false,
             report_label: "Copy Diagnostic Report", test_note: "", autostart: false, overlay: false, rules_at: RECT::default(), icons, tracking: false,
         }
@@ -218,7 +225,9 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     let nav_x = 65.0 + u.c.measure("Kraken Control", Font::Title, None).0 + 28.0;
     if let Some(i) = u.segments(NAV, nav_x, 17.0, &["Home", "Devices", "Settings"], PAGES.iter().position(|p| *p == w.page)).0 {
         w.page = PAGES[i];
-        w.scroll = 0.0;
+        (w.scroll, w.scroll_to) = (0.0, 0.0);
+        u.ease_from(SCROLL_KEY, 0.0);
+        u.ease_from(PAGE_KEY, 0.0); // the new page fades in
         u.used = true;
     }
     if u.draws(rc(0.0, 0.0, width, 62.0)) {
@@ -265,8 +274,8 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     let view = rc(0.0, top, width, (y - top).max(0.0));
     w.view = view;
     let most = (w.content - view.h).max(0.0);
-    if let Ev::Wheel(d) = ev { if u.over(view) { w.scroll -= d * 70.0; } }
-    match u.key() { Some(VK_PRIOR) if u.focus == 0 => w.scroll -= view.h * 0.8, Some(VK_NEXT) if u.focus == 0 => w.scroll += view.h * 0.8, _ => {} }
+    if let Ev::Wheel(d) = ev { if u.over(view) { w.scroll_to = w.scroll_to.clamp(0.0, most) - d * 90.0; u.used = true; } }
+    match u.key() { Some(VK_PRIOR) if u.focus == 0 => w.scroll_to -= view.h * 0.8, Some(VK_NEXT) if u.focus == 0 => w.scroll_to += view.h * 0.8, _ => {} }
     if most > 0.0 {
         let track = rc(width - 14.0, top, 8.0, view.h);
         let th = (view.h * view.h / w.content).max(30.0);
@@ -274,11 +283,18 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         let thumb = rc(track.x, top + w.scroll.clamp(0.0, most) / most * space, 8.0, th);
         u.grab(BAR, track.grow(3.0), Cursor::Arrow);
         if u.active == BAR && matches!(ev, Ev::Down | Ev::Double) { w.bar_grab = if u.over(thumb.grow(3.0)) { u.mouse.1 - thumb.y } else { th / 2.0 }; }
-        if u.active == BAR && matches!(ev, Ev::Down | Ev::Double | Ev::Move) { w.scroll = (u.mouse.1 - w.bar_grab - top) / space.max(1.0) * most; }
+        if u.active == BAR && matches!(ev, Ev::Down | Ev::Double | Ev::Move) {
+            w.scroll = ((u.mouse.1 - w.bar_grab - top) / space.max(1.0) * most).clamp(0.0, most);
+            w.scroll_to = w.scroll;
+            u.ease_from(SCROLL_KEY, w.scroll);
+        }
         if u.draws(track) { let t = rc(thumb.x + 1.0, thumb.y, 6.0, th); u.c.round(t, 3.0, if u.hot == BAR || u.active == BAR { MUTED } else { CHOSEN }, 1.0); }
     }
-    w.scroll = w.scroll.clamp(0.0, most);
-    let origin = top - w.scroll;
+    w.scroll_to = w.scroll_to.clamp(0.0, most);
+    w.scroll = u.ease(SCROLL_KEY, w.scroll_to, 0.4).clamp(0.0, most);
+    // A page just picked slides up a little as it fades in.
+    let fade = u.ease(PAGE_KEY, 1.0, 0.01);
+    let origin = top - w.scroll + (1.0 - fade) * 14.0;
     w.ui.set_view(view);
     w.live.clear();
     w.overlay = a.overlay_wanted();
@@ -288,13 +304,19 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         Page::Settings => settings_page(a, &mut w, &mut act, origin, width),
     };
     w.content = bottom - origin;
+    if fade < 1.0 && w.ui.draws(view) { w.ui.c.round(view, 0.0, BACK, 1.0 - fade); }
 
     let redraw = w.ui.end();
+    if ev == Ev::Draw {
+        // Keep drawing while something glides; stop once a whole drawing finds everything still.
+        let whole = dirty.w >= width - 1.0 && dirty.h >= height - 1.0;
+        unsafe { if w.ui.moving { SetTimer(w.hwnd, SMOOTH, 15, 0); } else if whole { KillTimer(w.hwnd, SMOOTH); } }
+    }
     if ev == Ev::Key(VK_TAB) && w.ui.focus < FIXED {
         // Bring the control into view.
         if let Some(r) = w.ui.focus_place() {
-            if r.y < view.y + 8.0 { w.scroll -= view.y + 8.0 - r.y; }
-            if r.bottom() > view.bottom() - 8.0 { w.scroll += r.bottom() - view.bottom() + 8.0; }
+            if r.y < view.y + 8.0 { w.scroll_to -= view.y + 8.0 - r.y; }
+            if r.bottom() > view.bottom() - 8.0 { w.scroll_to += r.bottom() - view.bottom() + 8.0; }
         }
     }
     if redraw { unsafe { InvalidateRect(w.hwnd, std::ptr::null(), 0) }; }
@@ -1095,6 +1117,7 @@ unsafe extern "system" fn window_proc(h: H, msg: u32, wp: usize, l: isize) -> is
             match wp {
                 ANIMATION => if let Some(w) = &mut a.win { w.next_frame(); },
                 CAM_CHECK => a.check_cam(),
+                SMOOTH => { InvalidateRect(h, std::ptr::null(), 0); }
                 _ => { KillTimer(h, wp); if let Some(w) = &mut a.win { w.report_label = "Copy Diagnostic Report"; } a.redraw(); }
             }
             Act::None

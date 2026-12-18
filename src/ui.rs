@@ -3,6 +3,8 @@
 
 use crate::paint::{rc, Align, Canvas, Font, Rc};
 use crate::win::*;
+use std::collections::HashMap;
+use std::time::Instant;
 
 pub const BACK: u32 = 0x0D0F12;
 pub const CARD: u32 = 0x16191E;
@@ -60,13 +62,28 @@ pub struct Ui {
     pub used: bool,
     /// Controls drawn now cannot be used: they are greyed out.
     pub disabled: bool,
+    /// Changes glide instead of jumping. The window must then draw again while `moving` is set.
+    pub smooth: bool,
+    /// Something drawn in this pass has not reached where it is going yet.
+    pub moving: bool,
+    eased: HashMap<u64, (f32, Instant)>,
+}
+
+/// Keys for eased values that are not a control's hover.
+pub const EASE_GLIDE: u64 = 1 << 40;
+pub const EASE_OWN: u64 = 2 << 40;
+
+/// Blends two colours: t = 0 gives a, 1 gives b.
+pub fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    [16, 8, 0].iter().map(|s| { let (x, y) = ((a >> s & 255) as f32, (b >> s & 255) as f32); ((x + (y - x) * t).round() as u32) << s }).sum()
 }
 
 impl Ui {
     pub fn new(scale: f32) -> Ui {
         Ui {
             c: Canvas::new(scale), ev: Ev::Draw, mouse: (-1.0, -1.0), hot: 0, next_hot: 0, active: 0, focus: 0, keys: false, cursor: Cursor::Arrow,
-            stops: vec![], view: Rc::default(), dirty: Rc::default(), used: false, disabled: false,
+            stops: vec![], view: Rc::default(), dirty: Rc::default(), used: false, disabled: false, smooth: false, moving: false, eased: HashMap::new(),
         }
     }
 
@@ -79,6 +96,7 @@ impl Ui {
         self.stops.clear();
         self.used = false;
         self.disabled = false;
+        if ev == Ev::Draw { self.moving = false; }
         self.dirty = dirty;
         let (w, h) = self.size();
         self.set_view(rc(0.0, 0.0, w, h));
@@ -103,6 +121,28 @@ impl Ui {
         self.hot = self.next_hot;
         moved || self.ev != Ev::Move || self.active != 0
     }
+
+    /// Moves a value a step towards `target`, about 90% of the way in a tenth of a second, and gives it.
+    /// Only drawing passes move it; without `smooth` it is at the target at once.
+    pub fn ease(&mut self, key: u64, target: f32, eps: f32) -> f32 {
+        if !self.smooth { return target; }
+        let now = Instant::now();
+        let drawing = self.ev == Ev::Draw;
+        let e = self.eased.entry(key).or_insert((target, now));
+        if !drawing { return e.0; }
+        // After a pause the first step is as if one frame had passed.
+        let dt = now.duration_since(e.1).as_secs_f32().min(1.0 / 30.0);
+        e.1 = now;
+        e.0 += (target - e.0) * (1.0 - (-dt * 22.0).exp());
+        if (target - e.0).abs() <= eps { e.0 = target; } else { self.moving = true; }
+        e.0
+    }
+
+    /// Puts an eased value somewhere, to glide from there.
+    pub fn ease_from(&mut self, key: u64, v: f32) { self.eased.insert(key, (v, Instant::now())); }
+
+    /// How far a control's hover has faded in, from 0 to 1.
+    fn hover(&mut self, id: u32) -> f32 { let on = (self.hot == id) as u8 as f32; self.ease(id as u64, on, 0.02) }
 
     /// Place of the control with the focus.
     pub fn focus_place(&self) -> Option<Rc> { self.stops.iter().find(|s| s.0 == self.focus).map(|s| s.1) }
@@ -165,13 +205,13 @@ impl Ui {
     pub fn button(&mut self, id: u32, r: Rc, t: &str, back: Option<u32>) -> bool {
         let hit = self.press(id, r);
         if self.draws(r) {
-            let on = self.hot == id;
+            let on = self.hover(id);
             let primary = back == Some(PRIMARY);
             if let Some(b) = back {
-                self.c.round(r, 9.0, if on { lighter(b) } else { b }, 1.0);
-                if !primary { self.c.outline(r, 9.0, 1.0, if on { MUTED } else { CHOSEN }, 0.6); }
+                self.c.round(r, 9.0, mix(b, lighter(b), on), 1.0);
+                if !primary { self.c.outline(r, 9.0, 1.0, mix(CHOSEN, MUTED, on), 0.6); }
             }
-            let color = if back.is_none() { if on { TEXT } else { ACCENT } } else if primary { ON_PRIMARY } else { TEXT };
+            let color = if back.is_none() { mix(ACCENT, TEXT, on) } else if primary { ON_PRIMARY } else { TEXT };
             self.c.text(r, t, if primary { Font::Bold } else { Font::Normal }, color, Align::Center, false);
             self.ring(id, r, 9.0);
         }
@@ -185,12 +225,16 @@ impl Ui {
         if hit { *on = !*on; }
         if self.draws(r) {
             let b = rc(x, y + 3.0, 16.0, 16.0);
-            if *on {
-                self.c.round(b, 5.0, ACCENT, 1.0);
-                self.c.line((x + 4.2, y + 11.2), (x + 7.0, y + 14.0), 1.8, BACK);
-                self.c.line((x + 7.0, y + 14.0), (x + 12.0, y + 8.2), 1.8, BACK);
-            } else { self.c.outline(b, 5.0, 1.4, if self.hot == id { TEXT } else { MUTED }, 1.0); }
-            self.c.text(rc(x + 24.0, y, w, 22.0), t, Font::Normal, if self.hot == id { TEXT } else { SOFT }, Align::Left, false);
+            let lit = self.hover(id);
+            let k = self.ease(EASE_OWN | id as u64, *on as u8 as f32, 0.02);
+            if k < 1.0 { self.c.outline(b, 5.0, 1.4, mix(MUTED, TEXT, lit), 1.0 - k); }
+            if k > 0.0 {
+                self.c.round(b, 5.0, ACCENT, k);
+                let ink = mix(ACCENT, BACK, k);
+                self.c.line((x + 4.2, y + 11.2), (x + 7.0, y + 14.0), 1.8, ink);
+                self.c.line((x + 7.0, y + 14.0), (x + 12.0, y + 8.2), 1.8, ink);
+            }
+            self.c.text(rc(x + 24.0, y, w, 22.0), t, Font::Normal, mix(SOFT, TEXT, lit), Align::Left, false);
             self.ring(id, r, 4.0);
         }
         (hit, w)
@@ -201,7 +245,19 @@ impl Ui {
         const H: f32 = 32.0;
         let widths: Vec<f32> = options.iter().map(|t| self.c.measure(t, Font::Normal, None).0 + 22.0).collect();
         let all = rc(x, y, widths.iter().sum::<f32>() + 4.0, H);
-        if self.draws(all) { self.c.round(all, H / 2.0, BACK, 1.0); self.c.outline(all, H / 2.0, 1.0, BORDER, 1.0); }
+        if self.draws(all) {
+            self.c.round(all, H / 2.0, BACK, 1.0);
+            self.c.outline(all, H / 2.0, 1.0, BORDER, 1.0);
+            // The chosen option's pill slides to a new choice.
+            if let Some(c) = chosen.filter(|c| *c < widths.len()) {
+                let (tx, tw) = (x + 2.0 + widths[..c].iter().sum::<f32>(), widths[c]);
+                let px = self.ease(EASE_GLIDE | (id as u64) << 1, tx - x, 0.3) + x;
+                let pw = self.ease(EASE_GLIDE | (id as u64) << 1 | 1, tw, 0.3);
+                let r = rc(px, y + 2.0, pw, H - 4.0);
+                self.c.round(r, r.h / 2.0, ACCENT, 0.16);
+                self.c.outline(r, r.h / 2.0, 1.0, ACCENT, 0.55);
+            }
+        }
         let mut picked = None;
         let mut at = x + 2.0;
         for (i, (t, w)) in options.iter().zip(&widths).enumerate() {
@@ -210,9 +266,9 @@ impl Ui {
             if self.press(one, r) && chosen != Some(i) { picked = Some(i); }
             if self.draws(r) {
                 let on = chosen == Some(i);
-                if on { self.c.round(r, r.h / 2.0, ACCENT, 0.16); self.c.outline(r, r.h / 2.0, 1.0, ACCENT, 0.55); }
-                else if self.hot == one { self.c.round(r, r.h / 2.0, RAISED, 1.0); }
-                self.c.text(r, t, if on { Font::Bold } else { Font::Normal }, if on { 0xD8F7FC } else if self.hot == one { TEXT } else { SOFT }, Align::Center, false);
+                let lit = self.hover(one);
+                if !on && lit > 0.0 { self.c.round(r, r.h / 2.0, RAISED, lit); }
+                self.c.text(r, t, if on { Font::Bold } else { Font::Normal }, if on { 0xD8F7FC } else { mix(SOFT, TEXT, lit) }, Align::Center, false);
                 self.ring(one, r, r.h / 2.0);
             }
             at += w;
@@ -241,7 +297,8 @@ impl Ui {
             let y = r.y + r.h / 2.0;
             self.c.round(rc(r.x, y - 3.0, r.w, 6.0), 3.0, RAISED, 1.0);
             self.c.round(rc(r.x, y - 3.0, x - r.x, 6.0), 3.0, ACCENT, 1.0);
-            self.c.disc(x, y, THUMB + if self.hot == id || self.active == id { 1.0 } else { 0.0 }, 0xFFFFFF);
+            let grow = self.ease(id as u64, (self.hot == id || self.active == id) as u8 as f32, 0.02);
+            self.c.disc(x, y, THUMB + grow * 1.5, 0xFFFFFF);
             self.c.disc(x, y, 3.5, ACCENT);
             self.ring(id, r, 6.0);
         }

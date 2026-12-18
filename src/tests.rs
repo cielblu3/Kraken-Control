@@ -930,3 +930,21 @@ fn old_max_speed_folds_into_the_curves() {
     t.fold_max(Channel::Fan);
     assert_eq!(t.mode, SpeedMode::Balanced);
 }
+
+#[test]
+fn eased_values_glide_then_settle() {
+    use crate::ui::*;
+    let mut u = Ui::new(1.0);
+    u.smooth = true;
+    u.ease_from(EASE_OWN | 9, 0.0);
+    let mut seen = vec![];
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        u.begin(Ev::Draw, crate::paint::rc(0.0, 0.0, 10.0, 10.0));
+        seen.push((u.ease(EASE_OWN | 9, 1.0, 0.01), u.moving));
+    }
+    assert!(seen[0].0 > 0.0 && seen[0].0 < 0.6 && seen[0].1, "first step {:?}", seen[0]);
+    assert_eq!(*seen.last().unwrap(), (1.0, false));
+    u.begin(Ev::Move, crate::paint::rc(0.0, 0.0, 10.0, 10.0));
+    assert_eq!(u.ease(EASE_OWN | 9, 0.0, 0.01), 1.0, "only drawing moves it");
+}
