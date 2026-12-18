@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.4
+
+- **The PC can sleep again with a web page or LCD Designer layout on the screen:** a playing video and the pictures taken of the page for the cooler made WebView2 keep the display on, so Windows never turned it off or went to sleep. Now, 10 seconds before Windows would turn the display off or sleep (as the power plan says), the page is paused and the cooler keeps its last picture. Moving the mouse or pressing a key starts it again.
+
 ## 2.7.3
 
 - **Reading and Gauge are one element:** add a Reading and pick its Style: Number, Arc, Ring, Half Circle or Bar. Changing the style keeps its reading, label, colours and size.

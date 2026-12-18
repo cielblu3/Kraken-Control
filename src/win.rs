@@ -162,6 +162,8 @@ extern "system" {
     pub fn GetSystemTimes(idle: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     pub fn GlobalMemoryStatusEx(m: *mut MEMORYSTATUSEX) -> i32;
     pub fn GetTickCount() -> u32;
+    /// The first byte is 0 when running on battery, 1 on mains power.
+    pub fn GetSystemPowerStatus(s: *mut [u8; 12]) -> i32;
 }
 
 #[link(name = "user32")]
@@ -369,6 +371,12 @@ on_demand! { "winusb.dll";
     fn WinUsb_QueryPipe(usb: H, alt: u8, i: u8, p: *mut WINUSB_PIPE_INFORMATION) -> i32;
     fn WinUsb_SetPipePolicy(usb: H, pipe: u8, policy: u32, len: u32, v: *const u32) -> i32;
     fn WinUsb_WritePipe(usb: H, pipe: u8, buf: *const u8, len: u32, sent: *mut u32, ov: *mut OVERLAPPED) -> i32;
+}
+
+on_demand! { "powrprof.dll";
+    fn PowerGetActiveScheme(root: H, scheme: *mut *mut GUID) -> u32;
+    fn PowerReadACValueIndex(root: H, scheme: *const GUID, sub: *const GUID, setting: *const GUID, v: *mut u32) -> u32;
+    fn PowerReadDCValueIndex(root: H, scheme: *const GUID, sub: *const GUID, setting: *const GUID, v: *mut u32) -> u32;
 }
 
 on_demand! { "dwmapi.dll";

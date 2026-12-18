@@ -240,6 +240,8 @@ thread_local! {
     static FPS: Cell<u32> = const { Cell::new(15) };
     /// The designer's layout on the screen says nothing on it moves: then twice a second is enough.
     static STILL: Cell<bool> = const { Cell::new(false) };
+    /// Windows is about to turn the display off or sleep: the page is hidden and no pictures are taken.
+    static ASLEEP: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Runs something with the state. WebView2 calls back only from the message loop, so the state is
@@ -252,6 +254,7 @@ fn tell(s: &State, m: Msg) { if let Some(t) = &s.tell { t.send(m); } }
 
 const CAPTURE_TIMER: usize = 1;
 const DATA_TIMER: usize = 2;
+const IDLE_TIMER: usize = 5;
 const RETRY_TIMER: usize = 3;
 const RESTART_TIMER: usize = 4;
 /// Pictures taken a second at most. The cooler side sends at most ten a second.
@@ -602,7 +605,8 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
             Kind::Screen if s.screen_url.is_some() && s.screen_host == host => {
                 navigate(&v, &screen_address(s.screen_url.as_deref().unwrap_or("")));
                 STILL.set(false); // until the page says otherwise
-                unsafe { SetTimer(host, CAPTURE_TIMER, capture_ms(), 0); SetTimer(host, DATA_TIMER, 1000, 0); }
+                unsafe { SetTimer(host, CAPTURE_TIMER, capture_ms(), 0); SetTimer(host, DATA_TIMER, 1000, 0); SetTimer(host, IDLE_TIMER, 5000, 0); }
+                if ASLEEP.get() { unsafe { call!(v.controller.0, 4, i32 = 0); } }
                 s.screen = Some(v);
                 None
             }
@@ -732,6 +736,7 @@ unsafe extern "system" fn screen_proc(h: H, msg: u32, w: usize, l: isize) -> isi
     match w {
         CAPTURE_TIMER => capture(),
         DATA_TIMER => send_readings(),
+        IDLE_TIMER => check_idle(),
         RETRY_TIMER => { KillTimer(h, w); with(|s| { if let (Some(v), Some(u)) = (&s.screen, &s.screen_url) { navigate(v, &screen_address(u)); } }); }
         RESTART_TIMER => {
             KillTimer(h, w);
@@ -746,9 +751,48 @@ unsafe extern "system" fn screen_proc(h: H, msg: u32, w: usize, l: isize) -> isi
     0
 }
 
+/// Seconds without input after which Windows turns the display off or goes to sleep, whichever
+/// comes first, as the power plan in use says for mains or battery. 0 when it does neither.
+fn windows_idle_limit() -> u32 {
+    const VIDEO: GUID = GUID(0x7516b95f, 0xf776, 0x4464, [0x8c, 0x53, 0x06, 0x16, 0x7f, 0x40, 0xcc, 0x99]);
+    const VIDEO_OFF: GUID = GUID(0x3c0bc021, 0xc8a8, 0x4e07, [0xa9, 0x73, 0x6b, 0x14, 0xcb, 0xcb, 0x2b, 0x7e]);
+    const SLEEP: GUID = GUID(0x238c9fa8, 0x0aad, 0x41ed, [0x83, 0xf4, 0x97, 0xbe, 0x24, 0x2c, 0x8f, 0x20]);
+    const SLEEP_AFTER: GUID = GUID(0x29f6c1db, 0x86da, 0x48c5, [0x9f, 0xdb, 0xf2, 0xb6, 0x7b, 0x1f, 0x44, 0xda]);
+    unsafe {
+        let mut scheme: *mut GUID = null_mut();
+        if PowerGetActiveScheme(0, &mut scheme) != 0 || scheme.is_null() { return 0; }
+        let mut power = [1u8; 12];
+        let battery = GetSystemPowerStatus(&mut power) != 0 && power[0] == 0;
+        let read = |sub: &GUID, setting: &GUID| {
+            let mut v = 0u32;
+            let r = if battery { PowerReadDCValueIndex(0, scheme, sub, setting, &mut v) } else { PowerReadACValueIndex(0, scheme, sub, setting, &mut v) };
+            if r == 0 { v } else { 0 }
+        };
+        let limits = [read(&VIDEO, &VIDEO_OFF), read(&SLEEP, &SLEEP_AFTER)];
+        LocalFree(scheme as Ptr);
+        limits.into_iter().filter(|s| *s > 0).min().unwrap_or(0)
+    }
+}
+
+/// A playing video and the pictures taken of the page each make the browser keep the display on,
+/// which keeps Windows from sleeping too. So shortly before Windows would turn the display off or
+/// sleep, the page is hidden and left alone; the cooler keeps its last picture. Any input brings it back.
+fn check_idle() {
+    let limit = windows_idle_limit();
+    let mut info = [8u32, 0];
+    let idle = unsafe { if GetLastInputInfo(&mut info) != 0 { GetTickCount().wrapping_sub(info[1]) / 1000 } else { 0 } };
+    // Checked every 5 seconds: 10 early, so nothing is held when the time comes.
+    let asleep = limit > 0 && idle + 10 >= limit;
+    if asleep == ASLEEP.get() { return; }
+    ASLEEP.set(asleep);
+    log(if asleep { "Web page: paused, so Windows can turn the display off and sleep" } else { "Web page: going on" });
+    let c = with(|s| s.screen.as_ref().map(|v| v.controller.0 as usize));
+    if let Some(c) = c { unsafe { call!(c as Ptr, 4, i32 = !asleep as i32); } }
+}
+
 /// Takes a picture of the page when the cooler is ready for one.
 fn capture() {
-    if CAPTURING.get() { return; }
+    if CAPTURING.get() || ASLEEP.get() { return; }
     let view = with(|s| {
         if s.skip > 0 { s.skip -= 1; return None; }
         let wanted = s.frames.as_ref().is_some_and(|f| f.wanted());
