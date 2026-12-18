@@ -2,7 +2,7 @@
 
 ## 2.7.4
 
-- **The PC can sleep again with a web page or LCD Designer layout on the screen:** a playing video and the pictures taken of the page for the cooler made WebView2 keep the display on, so Windows never turned it off or went to sleep. Now, 10 seconds before Windows would turn the display off or sleep (as the power plan says), the page is paused and the cooler keeps its last picture. Moving the mouse or pressing a key starts it again.
+- **The PC can sleep again with a web page or LCD Designer layout on the screen:** a playing video and the pictures taken of the page for the cooler made WebView2 keep the display on, so Windows never turned it off or went to sleep. Now, 10 seconds before Windows would turn the display off or sleep (as the power plan says), the page is closed and the cooler keeps its last picture. Moving the mouse or pressing a key opens it again, which takes a second or so.
 
 ## 2.7.3
 

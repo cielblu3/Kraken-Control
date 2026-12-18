@@ -240,7 +240,7 @@ thread_local! {
     static FPS: Cell<u32> = const { Cell::new(15) };
     /// The designer's layout on the screen says nothing on it moves: then twice a second is enough.
     static STILL: Cell<bool> = const { Cell::new(false) };
-    /// Windows is about to turn the display off or sleep: the page is hidden and no pictures are taken.
+    /// Windows is about to turn the display off or sleep: the page is closed and no pictures are taken.
     static ASLEEP: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -603,10 +603,11 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
     let keep = with(|s| {
         match kind {
             Kind::Screen if s.screen_url.is_some() && s.screen_host == host => {
+                unsafe { SetTimer(host, IDLE_TIMER, 5000, 0); }
+                if ASLEEP.get() { return Some(v); } // paused while it was being made: made again on input
                 navigate(&v, &screen_address(s.screen_url.as_deref().unwrap_or("")));
                 STILL.set(false); // until the page says otherwise
-                unsafe { SetTimer(host, CAPTURE_TIMER, capture_ms(), 0); SetTimer(host, DATA_TIMER, 1000, 0); SetTimer(host, IDLE_TIMER, 5000, 0); }
-                if ASLEEP.get() { unsafe { call!(v.controller.0, 4, i32 = 0); } }
+                unsafe { SetTimer(host, CAPTURE_TIMER, capture_ms(), 0); SetTimer(host, DATA_TIMER, 1000, 0); }
                 s.screen = Some(v);
                 None
             }
@@ -775,8 +776,9 @@ fn windows_idle_limit() -> u32 {
 }
 
 /// A playing video and the pictures taken of the page each make the browser keep the display on,
-/// which keeps Windows from sleeping too. So shortly before Windows would turn the display off or
-/// sleep, the page is hidden and left alone; the cooler keeps its last picture. Any input brings it back.
+/// which keeps Windows from sleeping too. Hiding the page was not enough for either, so shortly
+/// before Windows would turn the display off or sleep, the page is closed; its window and timers stay,
+/// and the cooler keeps its last picture. Any input opens the page again.
 fn check_idle() {
     let limit = windows_idle_limit();
     let mut info = [8u32, 0];
@@ -785,9 +787,14 @@ fn check_idle() {
     let asleep = limit > 0 && idle + 10 >= limit;
     if asleep == ASLEEP.get() { return; }
     ASLEEP.set(asleep);
-    log(if asleep { "Web page: paused, so Windows can turn the display off and sleep" } else { "Web page: going on" });
-    let c = with(|s| s.screen.as_ref().map(|v| v.controller.0 as usize));
-    if let Some(c) = c { unsafe { call!(c as Ptr, 4, i32 = !asleep as i32); } }
+    log(if asleep { "Web page: closed until there is input, so Windows can turn the display off and sleep" } else { "Web page: opened again" });
+    if asleep {
+        let v = with(|s| s.screen.take());
+        close(v);
+        CAPTURING.set(false); // a picture being taken is never finished once its view is closed
+    } else {
+        rebuild_screen();
+    }
 }
 
 /// Takes a picture of the page when the cooler is ready for one.
