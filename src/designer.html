@@ -12,6 +12,8 @@
 :root { --back:#0d0f12; --card:#16191e; --border:#23282f; --raised:#232830; --chosen:#333a44; --text:#e9ecef; --soft:#b4bbc3; --muted:#8c959f; --accent:#4fd1e8; --primary:#3ec6de; --on-primary:#062027; --warn:#f6c892; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* Fonts that come with Kraken Control. */
+@font-face { font-family: 'Yuji Syuku'; src: url('fonts/YujiSyuku-Regular.ttf') format('truetype'); font-display: block; }
 html, body { margin: 0; height: 100%; background: var(--back); color: var(--text); font: 14px "Segoe UI", system-ui, sans-serif; overflow: hidden; }
 body.render { background: #000; }
 #screen { position: fixed; inset: 0; }
@@ -211,7 +213,9 @@ const SENSORS = [
 ];
 const SENSOR = Object.fromEntries(SENSORS.map(s => [s[0], { key: s[0], name: s[1], unit: s[2], decimals: s[3], min: s[4], max: s[5] }]));
 // Kraken Control sends the fonts installed on the PC; these are on every Windows PC.
-let FONTS = ['Bahnschrift', 'Bahnschrift Condensed', 'Segoe UI', 'Segoe UI Semibold', 'Segoe UI Black', 'Consolas', 'Arial', 'Arial Black', 'Georgia', 'Impact', 'Trebuchet MS', 'Verdana', 'Courier New', 'Times New Roman'];
+// Fonts that come with the app are listed too, as the screen gets them from the app's folder.
+const OWN_FONTS = ['Yuji Syuku'];
+let FONTS = [...OWN_FONTS, 'Bahnschrift', 'Bahnschrift Condensed', 'Segoe UI', 'Segoe UI Semibold', 'Segoe UI Black', 'Consolas', 'Arial', 'Arial Black', 'Georgia', 'Impact', 'Trebuchet MS', 'Verdana', 'Courier New', 'Times New Roman'];
 const NAMES = { sensor: 'Reading', gauge: 'Gauge', graph: 'Graph', text: 'Text', clock: 'Clock', shape: 'Shape', icon: 'Icon', image: 'Picture' };
 // Simple line icons, drawn for this program.
 const ICONS = {
@@ -566,25 +570,37 @@ let slideTimer = 0, uid = 0;
 /** Draws a layout into `stage` at W x H. Returns what updates it with readings. */
 function draw(stage, L, W, H, editor) {
   clearInterval(slideTimer);
+  // Pictures and videos already shown are used again: made anew they would flash and start over.
+  const pool = new Map();
+  for (const m of stage.querySelectorAll('img[data-src], video[data-src]')) { const k = m.tagName + m.dataset.src; if (!pool.has(k)) pool.set(k, []); pool.get(k).push(m); }
+  const media = (src, cls, parent) => {
+    const v = isVideo(src), old = (pool.get((v ? 'VIDEO' : 'IMG') + src) || []).shift();
+    const el = old || document.createElement(v ? 'video' : 'img');
+    el.removeAttribute('style'); el.className = cls || '';
+    parent.appendChild(el);
+    if (!old) { if (v) { el.muted = true; el.loop = true; el.autoplay = true; el.playsInline = true; } el.dataset.src = src; el.src = src; }
+    if (v && el.paused) el.play().catch(() => {});
+    return el;
+  };
   stage.textContent = '';
   stage.style.width = W + 'px';
   stage.style.height = H + 'px';
   const b = L.background, m = Math.min(W, H);
   stage.style.background = b.type === 'gradient' ? (b.radial ? `radial-gradient(circle, ${b.color2}, ${b.color})` : `linear-gradient(${b.angle}deg, ${b.color}, ${b.color2})`) : b.color;
   const picture = (src, cls) => {
-    const v = isVideo(src), el = make(v ? 'video' : 'img', 'bg ' + cls, stage);
-    if (v) { el.muted = true; el.loop = true; el.autoplay = true; el.playsInline = true; }
-    el.src = src;
+    const el = media(src, 'bg ' + cls, stage);
     el.style.objectFit = b.fit === 'stretch' ? 'fill' : b.fit;
     if (b.blur > 0) { el.style.filter = `blur(${b.blur * m * 0.04}px)`; el.style.transform = 'scale(1.06)'; }
-    if (v) el.play().catch(() => {});
     return el;
   };
   if (b.type === 'media' && b.media) picture(b.media, '');
   if (b.type === 'slides' && b.slides.length) {
-    const all = b.slides.map((s, i) => { const el = picture(s, 'slide'); el.style.opacity = i ? 0 : 1; return el; });
-    let at = 0;
-    if (all.length > 1) slideTimer = setInterval(() => { all[at].style.opacity = 0; at = (at + 1) % all.length; all[at].style.opacity = 1; }, b.interval * 1000);
+    // Which slide shows goes by the clock, so drawing the layout again keeps the same one.
+    const which = () => Math.floor(Date.now() / (b.interval * 1000)) % all.length;
+    const all = b.slides.map(s => picture(s, 'slide'));
+    let at = which();
+    all.forEach((el, i) => { el.style.opacity = i === at ? 1 : 0; });
+    if (all.length > 1) slideTimer = setInterval(() => { const n = which(); if (n !== at) { all[at].style.opacity = 0; at = n; all[at].style.opacity = 1; } }, 200);
   }
   if (b.dim > 0) make('div', 'dim', stage).style.opacity = b.dim;
   const updates = [];
@@ -775,9 +791,8 @@ function draw(stage, L, W, H, editor) {
       glow(g, px);
     } else if (e.type === 'image') {
       if (e.src) {
-        const v = isVideo(e.src), im = make(v ? 'video' : 'img', '', d);
-        if (v) { im.muted = true; im.loop = true; im.autoplay = true; im.play().catch(() => {}); }
-        im.src = e.src; im.style.width = px + 'px'; im.style.display = 'block';
+        const im = media(e.src, '', d);
+        im.style.width = px + 'px'; im.style.display = 'block';
         if (e.round) { im.style.height = px + 'px'; im.style.objectFit = 'cover'; im.style.borderRadius = '50%'; } else im.style.borderRadius = e.radius * px + 'px';
         if (e.border > 0) im.style.border = `${e.border * px}px solid ${e.borderColor}`;
         glow(im, px * 0.3);
@@ -794,7 +809,8 @@ function effects(d, e, px, editor, updates) {
   if (e.shadow) d.style.filter = `drop-shadow(${e.shadowX * px}px ${e.shadowY * px}px ${e.shadowBlur * px * 0.25}px ${e.shadowColor})`;
   if (e.flip && e.flip !== 'none') d.style.scale = { h: '-1 1', v: '1 -1', both: '-1 -1' }[e.flip];
   if (e.blend && e.blend !== 'normal') d.style.mixBlendMode = e.blend;
-  if (e.anim && e.anim !== 'none') d.style.animation = `kc-${e.anim} ${e.animTime}s ${e.anim === 'spin' ? 'linear' : 'ease-in-out'} infinite`;
+  // Started where the clock says, so drawing the layout again does not restart it.
+  if (e.anim && e.anim !== 'none') d.style.animation = `kc-${e.anim} ${e.animTime}s ${e.anim === 'spin' ? 'linear' : 'ease-in-out'} -${(performance.now() / 1000) % e.animTime}s infinite`;
   if (e.when && e.when !== 'always') updates.push(data => {
     const v = read(data, e.whenSensor), on = v != null && (e.when === 'above' ? v >= e.whenAt : v < e.whenAt);
     // The editor only fades it, so it can still be picked.
@@ -1368,7 +1384,7 @@ fromHost['exported'] = name => toast(`Exported to ${name}.`);
 fromHost['error'] = text => toast(text);
 fromHost['fonts'] = text => {
   const list = text.split('\n').map(s => s.trim()).filter(isFont);
-  if (list.length) { FONTS = [...new Set(list)].sort((a, b) => a.localeCompare(b)); props(); }
+  if (list.length) { FONTS = [...new Set([...list, ...OWN_FONTS])].sort((a, b) => a.localeCompare(b)); props(); }
 };
 fromHost['reload'] = async () => { const L = await loadSaved(); if (L) { ed.L = L; ed.saved = JSON.stringify(L); ed.sel = []; $('name').value = L.name; background(); render(); props(); } };
 fromHost['save-close'] = () => save('close');

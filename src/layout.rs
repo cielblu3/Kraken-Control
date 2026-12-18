@@ -20,12 +20,25 @@ pub fn is_designer(url: &str) -> bool { url == URL }
 pub fn dir() -> PathBuf { folder().join("Designer") }
 pub fn layout_path() -> PathBuf { dir().join("layout.json") }
 
-/// Puts the page in the folder, if it is not there as it is in this version.
+/// Fonts that come with the app, for layouts: the file, and the resource of the program that holds it.
+pub const FONTS: [(&str, usize); 1] = [("YujiSyuku-Regular.ttf", 101)];
+const FONT_LICENSE: &str = include_str!("../assets/fonts/OFL.txt");
+
+/// Puts the page, and the fonts that come with the app, in the folder, if they are not there as they are in this version.
 pub fn prepare() -> std::io::Result<PathBuf> {
     let d = dir();
     std::fs::create_dir_all(d.join("media"))?;
     let page = d.join("index.html");
     if std::fs::read_to_string(&page).ok().as_deref() != Some(PAGE) { std::fs::write(&page, PAGE)?; }
+    let fonts = d.join("fonts");
+    for (name, id) in FONTS {
+        let data = crate::util::resource(id);
+        let path = fonts.join(name);
+        if data.is_empty() || std::fs::metadata(&path).is_ok_and(|m| m.len() == data.len() as u64) { continue; }
+        std::fs::create_dir_all(&fonts)?;
+        std::fs::write(&path, data)?;
+        std::fs::write(fonts.join("OFL.txt"), FONT_LICENSE)?;
+    }
     Ok(d)
 }
 

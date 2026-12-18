@@ -115,5 +115,7 @@ The DeepCool LT360 Vision protocol comes from the notes of [deepcool-lt360-drive
 
 Kraken Control is under the [MIT license](LICENSE). The PawnIO files in `pawnio\` are not:
 the driver setup is GPL-2.0 and the two modules are LGPL-2.1. See [pawnio/THIRD-PARTY.txt](pawnio/THIRD-PARTY.txt).
+The Yuji Syuku font in `assets\fonts\`, offered in the LCD Designer, is by the Yuji Project Authors under the
+[SIL Open Font License 1.1](assets/fonts/OFL.txt).
 
 Not affiliated with or endorsed by NZXT. NZXT, Kraken and CAM are names of their owner. Use at your own risk.

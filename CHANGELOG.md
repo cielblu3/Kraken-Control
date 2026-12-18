@@ -2,6 +2,8 @@
 
 ## 2.7.3
 
+- **Yuji Syuku font** comes with the app for the LCD Designer, and shows on the cooler's screen too.
+- **The designer's preview no longer flashes** while you edit: pictures, videos and GIFs keep playing instead of loading again on every change, animations keep their place, and a slideshow stays on its slide.
 - **Smooth animations:** buttons, options, checkboxes and sliders fade in and out on hover, the chosen option slides to a new choice, pages fade in, and the wheel scrolls smoothly. Frames follow the screen's refresh rate, scrolling moves what is already drawn instead of drawing the whole window again, and a new page fades in from a picture of itself, so it stays smooth. The window only draws these while something moves, so it uses no more CPU when nothing does. The LCD Designer's buttons and lists fade as well.
 - **No more Max Speed slider on curves:** the highest point of a curve is the fastest the pump or fans run. A Max Speed you set before is folded into your curves once, so they keep running as they did (a preset with a cap becomes a Custom curve). Fixed keeps its own speed slider.
 - **LCD Designer, many more options:**

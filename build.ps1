@@ -73,7 +73,7 @@ function Add-Parts($name, $title, $files = @()) {
     Copy-Item "$env:CARGO_TARGET_DIR\release\$name.exe" "$out\$name.exe" -Force
     [Res]::Add("$out\$name.exe", "$root\assets\app.ico", "$root\assets\app.manifest", $version, $title, $files)
 }
-Add-Parts KrakenControl 'Kraken Control'
+Add-Parts KrakenControl 'Kraken Control' @("$root\assets\fonts\YujiSyuku-Regular.ttf") # the fonts in layout::FONTS, in order
 Add-Parts KrakenSensor 'Kraken Control CPU sensor'
 Add-Parts KrakenControlSetup 'Kraken Control Setup' @("$out\KrakenControl.exe", "$out\KrakenSensor.exe", "$root\pawnio\PawnIO_setup.exe", "$root\pawnio\THIRD-PARTY.txt")
 Copy-Item "$out\KrakenControl.exe", "$out\KrakenControlSetup.exe" $dist -Force
