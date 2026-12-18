@@ -779,8 +779,8 @@ fn windows_idle_limits() -> (u32, u32) {
 fn requested() -> u32 {
     let mut state = 0u32;
     const SYSTEM_EXECUTION_STATE: i32 = 16;
-    unsafe { CallNtPowerInformation(SYSTEM_EXECUTION_STATE, null_mut(), 0, &mut state as *mut u32 as Ptr, 4) };
-    state
+    let r = unsafe { CallNtPowerInformation(SYSTEM_EXECUTION_STATE, null_mut(), 0, &mut state as *mut u32 as Ptr, 4) };
+    if r != 0 { u32::MAX } else { state } // not known: everything counts as wanted
 }
 
 thread_local! {
