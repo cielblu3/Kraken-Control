@@ -789,8 +789,11 @@ function draw(stage, L, W, H, editor) {
       const s1 = svg('stop', { offset: 0, 'stop-color': e.color, 'stop-opacity': e.fillOpacity }, grad);
       if (e.grid) for (let k = 1; k < 4; k++) { svg('line', { x1: 0, x2: w, y1: h * k / 4, y2: h * k / 4, stroke: e.textColor, 'stroke-opacity': 0.12, 'stroke-width': 1 }, g); svg('line', { y1: 0, y2: h, x1: w * k / 4, x2: w * k / 4, stroke: e.textColor, 'stroke-opacity': 0.12, 'stroke-width': 1 }, g); }
       const s2 = svg('stop', { offset: 1, 'stop-color': e.color, 'stop-opacity': 0 }, grad);
-      const area = svg('path', { fill: `url(#${id})`, stroke: 'none' }, g);
-      const line = svg('path', { fill: 'none', stroke: e.color, 'stroke-width': sw, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, g);
+      // Old readings slide out at the left edge, cut off there smoothly rather than sticking out past the box.
+      const clip = svg('clipPath', { id: id + 'c' }, g.querySelector('defs'));
+      svg('rect', { x: 0, y: -sw * 2, width: w, height: h + sw * 4 }, clip);
+      const area = svg('path', { fill: `url(#${id})`, stroke: 'none', 'clip-path': `url(#${id}c)` }, g);
+      const line = svg('path', { fill: 'none', stroke: e.color, 'stroke-width': sw, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'clip-path': `url(#${id}c)` }, g);
       glow(g, h * 0.3);
       let num = null;
       if (e.value || e.label) {
