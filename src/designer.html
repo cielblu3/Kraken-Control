@@ -549,11 +549,15 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 const make = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; if (parent) parent.appendChild(e); return e; };
 const svg = (tag, attrs, parent) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
 
+const HELD = {};
 function read(data, key) {
-  if (!data) return null;
   let v = data;
-  for (const p of key.split('.')) { v = v == null ? null : v[p]; }
-  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+  if (v) for (const p of key.split('.')) { v = v == null ? null : v[p]; }
+  const now = Date.now();
+  if (typeof v === 'number' && Number.isFinite(v)) { HELD[key] = [now, v]; return v; }
+  // A reading missing for a moment (a graphics card's speed now and then) keeps its last value for up to 5 seconds, so it does not flash "--".
+  const h = HELD[key];
+  return h && now - h[0] < 5000 ? h[1] : null;
 }
 /** A reading as text, in the element's unit. */
 function shown(v, e, withUnit) {
@@ -799,8 +803,9 @@ function draw(stage, L, W, H, editor) {
       let shownLo = null, shownHi = null, paintedAt = 0;
       const paintGraph = () => {
         const all = HISTORY[e.sensor] || [], span = e.seconds * 1000;
-        // Gliding, the graph runs a reading behind: the newest reading is drawn in over a second, not all at once.
-        const now = Date.now() - (e.flow ? 1000 : 0);
+        // Gliding, the graph runs a reading and a half behind: the newest reading is drawn in over that time, not all
+        // at once, and a reading that comes a little late is there before the line needs it.
+        const now = Date.now() - (e.flow ? 1500 : 0);
         // Smoothing averages each reading with the ones around it, then draws curves through them.
         const calm = { soft: 1, calmest: 3 }[e.smooth] || 0;
         let pts = all.filter(p => now - p[0] <= span + 2000 * (calm + 1));
@@ -811,8 +816,8 @@ function draw(stage, L, W, H, editor) {
           // The line's head is where the reading was a second ago, between the two readings around that moment.
           const after = pts.findIndex(p => p[0] > now);
           if (after > 0) { const a = pts[after - 1], b = pts[after], k = (now - a[0]) / Math.max(1, b[0] - a[0]); pts = [...pts.slice(0, after), [now, a[1] + (b[1] - a[1]) * k]]; }
-          else if (after < 0 && pts.length) pts = [...pts, [now, pts[pts.length - 1][1]]];
           else if (after === 0) pts = [];
+          // Readings stopped coming: the line ends at the last one rather than growing a flat end.
         }
         const last = pts.length ? pts[pts.length - 1][1] : null;
         if (num) num.textContent = shown(last, e, true);
