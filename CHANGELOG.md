@@ -2,6 +2,8 @@
 
 ## 2.7.3
 
+- **Reading and Gauge are one element:** add a Reading and pick its Style: Number, Arc, Ring, Half Circle or Bar. Changing the style keeps its reading, label, colours and size.
+- **Sizes match:** Size is now how tall the digits are for every reading, so a Number and a gauge of the same size show the same digits. Saved layouts are converted and look as before.
 - **The LCD Designer no longer stays black** after part of WebView2 stops: the designer's page loads again by itself, and if WebView2 as a whole stopped, it is started again with the screen and the designer, without restarting the app.
 - **Graphs:** can show as little as the last 5 seconds, draw curved lines with three levels of smoothing, and scroll smoothly between readings.
 - **Gauge units** can have their own colour and size.
