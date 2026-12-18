@@ -64,8 +64,14 @@ pub struct Ui {
     pub disabled: bool,
     /// Changes glide instead of jumping. The window must then draw again while `moving` is set.
     pub smooth: bool,
-    /// Something drawn in this pass has not reached where it is going yet.
+    /// Something drawn in this pass has not reached where it is going yet: where, or everywhere.
     pub moving: bool,
+    pub moving_area: Rc,
+    pub moving_all: bool,
+    /// After an event, the only part that needs drawing again, when that is less than everything.
+    pub redraw_area: Option<Rc>,
+    hot_rect: Rc,
+    next_hot_rect: Rc,
     eased: HashMap<u64, (f32, Instant)>,
 }
 
@@ -83,7 +89,8 @@ impl Ui {
     pub fn new(scale: f32) -> Ui {
         Ui {
             c: Canvas::new(scale), ev: Ev::Draw, mouse: (-1.0, -1.0), hot: 0, next_hot: 0, active: 0, focus: 0, keys: false, cursor: Cursor::Arrow,
-            stops: vec![], view: Rc::default(), dirty: Rc::default(), used: false, disabled: false, smooth: false, moving: false, eased: HashMap::new(),
+            stops: vec![], view: Rc::default(), dirty: Rc::default(), used: false, disabled: false, smooth: false, moving: false, moving_area: Rc::default(), moving_all: false, redraw_area: None,
+            hot_rect: Rc::default(), next_hot_rect: Rc::default(), eased: HashMap::new(),
         }
     }
 
@@ -96,7 +103,9 @@ impl Ui {
         self.stops.clear();
         self.used = false;
         self.disabled = false;
-        if ev == Ev::Draw { self.moving = false; }
+        if ev == Ev::Draw { self.moving = false; self.moving_all = false; self.moving_area = Rc::default(); }
+        self.next_hot_rect = Rc::default();
+        self.redraw_area = None;
         self.dirty = dirty;
         let (w, h) = self.size();
         self.set_view(rc(0.0, 0.0, w, h));
@@ -118,20 +127,42 @@ impl Ui {
             _ => {}
         }
         let moved = self.hot != self.next_hot;
+        // Only the mouse went from one control to another: just those two are drawn again.
+        if moved && self.ev == Ev::Move && self.active == 0 && !self.used { self.redraw_area = Some(self.hot_rect.or(&self.next_hot_rect).grow(4.0)); }
         self.hot = self.next_hot;
+        self.hot_rect = self.next_hot_rect;
         moved || self.ev != Ev::Move || self.active != 0
     }
 
     /// Moves a value a step towards `target`, about 90% of the way in a tenth of a second, and gives it.
     /// Only drawing passes move it; without `smooth` it is at the target at once.
     pub fn ease(&mut self, key: u64, target: f32, eps: f32) -> f32 {
+        let before = self.moving;
+        self.moving = false;
+        let v = self.step(key, target, eps);
+        if self.moving { self.moving_all = true; }
+        self.moving |= before;
+        v
+    }
+
+    /// The same for something drawn inside `r`, so only that part has to be drawn again while it moves.
+    pub fn ease_in(&mut self, key: u64, target: f32, eps: f32, r: Rc) -> f32 {
+        let before = self.moving;
+        self.moving = false;
+        let v = self.step(key, target, eps);
+        if self.moving { self.moving_area = self.moving_area.or(&r); }
+        self.moving |= before;
+        v
+    }
+
+    fn step(&mut self, key: u64, target: f32, eps: f32) -> f32 {
         if !self.smooth { return target; }
         let now = Instant::now();
         let drawing = self.ev == Ev::Draw;
         let e = self.eased.entry(key).or_insert((target, now));
         if !drawing { return e.0; }
         // After a pause the first step is as if one frame had passed.
-        let dt = now.duration_since(e.1).as_secs_f32().min(1.0 / 30.0);
+        let dt = now.duration_since(e.1).as_secs_f32().min(1.0 / 20.0);
         e.1 = now;
         e.0 += (target - e.0) * (1.0 - (-dt * 22.0).exp());
         if (target - e.0).abs() <= eps { e.0 = target; } else { self.moving = true; }
@@ -142,7 +173,7 @@ impl Ui {
     pub fn ease_from(&mut self, key: u64, v: f32) { self.eased.insert(key, (v, Instant::now())); }
 
     /// How far a control's hover has faded in, from 0 to 1.
-    fn hover(&mut self, id: u32) -> f32 { let on = (self.hot == id) as u8 as f32; self.ease(id as u64, on, 0.02) }
+    fn hover(&mut self, id: u32, r: Rc) -> f32 { let on = (self.hot == id) as u8 as f32; self.ease_in(id as u64, on, 0.02, r) }
 
     /// Place of the control with the focus.
     pub fn focus_place(&self) -> Option<Rc> { self.stops.iter().find(|s| s.0 == self.focus).map(|s| s.1) }
@@ -168,7 +199,7 @@ impl Ui {
     /// The same for something only the mouse can use.
     pub fn grab(&mut self, id: u32, r: Rc, cursor: Cursor) -> bool {
         let over = !self.disabled && self.over(r) && (self.active == 0 || self.active == id);
-        if over { self.next_hot = id; self.cursor = cursor; }
+        if over { self.next_hot = id; self.next_hot_rect = r; self.cursor = cursor; }
         if over && matches!(self.ev, Ev::Down | Ev::Double) { self.active = id; self.focus = id; }
         over
     }
@@ -205,7 +236,7 @@ impl Ui {
     pub fn button(&mut self, id: u32, r: Rc, t: &str, back: Option<u32>) -> bool {
         let hit = self.press(id, r);
         if self.draws(r) {
-            let on = self.hover(id);
+            let on = self.hover(id, r);
             let primary = back == Some(PRIMARY);
             if let Some(b) = back {
                 self.c.round(r, 9.0, mix(b, lighter(b), on), 1.0);
@@ -225,8 +256,8 @@ impl Ui {
         if hit { *on = !*on; }
         if self.draws(r) {
             let b = rc(x, y + 3.0, 16.0, 16.0);
-            let lit = self.hover(id);
-            let k = self.ease(EASE_OWN | id as u64, *on as u8 as f32, 0.02);
+            let lit = self.hover(id, r);
+            let k = self.ease_in(EASE_OWN | id as u64, *on as u8 as f32, 0.02, r);
             if k < 1.0 { self.c.outline(b, 5.0, 1.4, mix(MUTED, TEXT, lit), 1.0 - k); }
             if k > 0.0 {
                 self.c.round(b, 5.0, ACCENT, k);
@@ -251,8 +282,8 @@ impl Ui {
             // The chosen option's pill slides to a new choice.
             if let Some(c) = chosen.filter(|c| *c < widths.len()) {
                 let (tx, tw) = (x + 2.0 + widths[..c].iter().sum::<f32>(), widths[c]);
-                let px = self.ease(EASE_GLIDE | (id as u64) << 1, tx - x, 0.3) + x;
-                let pw = self.ease(EASE_GLIDE | (id as u64) << 1 | 1, tw, 0.3);
+                let px = self.ease_in(EASE_GLIDE | (id as u64) << 1, tx - x, 0.3, all) + x;
+                let pw = self.ease_in(EASE_GLIDE | (id as u64) << 1 | 1, tw, 0.3, all);
                 let r = rc(px, y + 2.0, pw, H - 4.0);
                 self.c.round(r, r.h / 2.0, ACCENT, 0.16);
                 self.c.outline(r, r.h / 2.0, 1.0, ACCENT, 0.55);
@@ -266,7 +297,7 @@ impl Ui {
             if self.press(one, r) && chosen != Some(i) { picked = Some(i); }
             if self.draws(r) {
                 let on = chosen == Some(i);
-                let lit = self.hover(one);
+                let lit = self.hover(one, r);
                 if !on && lit > 0.0 { self.c.round(r, r.h / 2.0, RAISED, lit); }
                 self.c.text(r, t, if on { Font::Bold } else { Font::Normal }, if on { 0xD8F7FC } else { mix(SOFT, TEXT, lit) }, Align::Center, false);
                 self.ring(one, r, r.h / 2.0);
@@ -297,7 +328,7 @@ impl Ui {
             let y = r.y + r.h / 2.0;
             self.c.round(rc(r.x, y - 3.0, r.w, 6.0), 3.0, RAISED, 1.0);
             self.c.round(rc(r.x, y - 3.0, x - r.x, 6.0), 3.0, ACCENT, 1.0);
-            let grow = self.ease(id as u64, (self.hot == id || self.active == id) as u8 as f32, 0.02);
+            let grow = self.ease_in(id as u64, (self.hot == id || self.active == id) as u8 as f32, 0.02, r.grow(4.0));
             self.c.disc(x, y, THUMB + grow * 1.5, 0xFFFFFF);
             self.c.disc(x, y, 3.5, ACCENT);
             self.ring(id, r, 6.0);

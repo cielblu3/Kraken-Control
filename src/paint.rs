@@ -19,6 +19,14 @@ impl Rc {
         let (x, y) = (self.x.max(o.x), self.y.max(o.y));
         rc(x, y, (self.right().min(o.right()) - x).max(0.0), (self.bottom().min(o.bottom()) - y).max(0.0))
     }
+    /// The smallest rectangle holding both; an empty one counts as nothing.
+    pub fn or(&self, o: &Rc) -> Rc {
+        if self.w <= 0.0 || self.h <= 0.0 { return *o; }
+        if o.w <= 0.0 || o.h <= 0.0 { return *self; }
+        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
+        rc(x, y, self.right().max(o.right()) - x, self.bottom().max(o.bottom()) - y)
+    }
+    pub fn holds(&self, o: &Rc) -> bool { o.x >= self.x - 0.5 && o.y >= self.y - 0.5 && o.right() <= self.right() + 0.5 && o.bottom() <= self.bottom() + 0.5 }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -140,6 +148,45 @@ impl Canvas {
         if rr <= l { return; }
         for y in ((r.y * s).round() as i32).max(c.t)..((r.bottom() * s).round() as i32).min(c.b) {
             unsafe { std::slice::from_raw_parts_mut(self.px.add((y * self.w + l) as usize), (rr - l) as usize) }.fill(color);
+        }
+    }
+
+    /// Moves the pixels in a rectangle up by `dy` rows, or down when it is negative. The rows it leaves are as they were.
+    pub fn shift_rows(&mut self, r: RECT, dy: i32) {
+        unsafe { GdiFlush() };
+        let (l, rr) = (r.l.max(0), r.r.min(self.w));
+        let (t, b) = (r.t.max(0), r.b.min(self.h));
+        let n = (rr - l).max(0) as usize;
+        if n == 0 || dy == 0 || dy.abs() >= b - t { return; }
+        let rows: Box<dyn Iterator<Item = i32>> = if dy > 0 { Box::new(t..b - dy) } else { Box::new((t - dy..b).rev()) };
+        for y in rows { unsafe { std::ptr::copy(self.px.add(((y + dy) * self.w + l) as usize), self.px.add((y * self.w + l) as usize), n) }; }
+    }
+
+    /// The pixels of a rectangle, row by row.
+    pub fn copy_out(&self, r: RECT) -> Vec<u32> {
+        unsafe { GdiFlush() };
+        let mut v = Vec::with_capacity(((r.r - r.l) * (r.b - r.t)).max(0) as usize);
+        for y in r.t..r.b { v.extend_from_slice(unsafe { std::slice::from_raw_parts(self.px.add((y * self.w + r.l) as usize), (r.r - r.l) as usize) }); }
+        v
+    }
+
+    /// Puts pixels saved from `at` back, `dy` rows lower, over `back` at `alpha`; only within `only`.
+    pub fn fade_in(&mut self, at: RECT, saved: &[u32], dy: i32, back: u32, alpha: f32, only: RECT) {
+        unsafe { GdiFlush() };
+        let (l, r) = (at.l.max(only.l).max(0), at.r.min(only.r).min(self.w));
+        let (t, b) = (at.t.max(only.t).max(0), at.b.min(only.b).min(self.h));
+        if r <= l { return; }
+        let k = (alpha.clamp(0.0, 1.0) * 256.0) as u64;
+        let (br, bg) = ((back & 0xFF00FF) as u64 * (256 - k), (back & 0x00FF00) as u64 * (256 - k));
+        let sw = (at.r - at.l) as usize;
+        for y in t..b {
+            let row = unsafe { std::slice::from_raw_parts_mut(self.px.add((y * self.w + l) as usize), (r - l) as usize) };
+            let sy = y - dy;
+            if sy < at.t { row.fill(back); continue; }
+            let src = &saved[(sy - at.t) as usize * sw + (l - at.l) as usize..][..(r - l) as usize];
+            for (p, s) in row.iter_mut().zip(src) {
+                *p = (((((*s & 0xFF00FF) as u64 * k + br) >> 8) & 0xFF00FF) | ((((*s & 0x00FF00) as u64 * k + bg) >> 8) & 0x00FF00)) as u32;
+            }
         }
     }
 

@@ -50,10 +50,8 @@ const BAR: u32 = 900;
 const ANIMATION: usize = 1;
 const CAM_CHECK: usize = 2;
 const COPIED: usize = 3;
-/// Draws the next step of whatever is gliding.
-const SMOOTH: usize = 4;
-const SCROLL_KEY: u64 = EASE_OWN | 1;
-const PAGE_KEY: u64 = EASE_OWN | 2;
+/// Sent at each refresh of the screen while something glides.
+const FRAME: u32 = WM_APP + 20;
 
 const PICTURE: f32 = 244.0;
 /// The LT360 Vision's preview, in the screen's shape of 854 by 480.
@@ -77,6 +75,12 @@ pub struct Win {
     scroll: f32,
     /// Where the wheel asked the scrolling part to go; `scroll` glides there.
     scroll_to: f32,
+    /// What is gliding and has to be drawn again at the next frame.
+    gliding: Option<Rc>,
+    /// A page just picked, fading in from a picture of it: it costs a blend a frame, not a drawing.
+    fade: Option<Fade>,
+    fade_soon: bool,
+    last_frame: std::time::Instant,
     /// Height of everything in the scrolling part, and the part itself.
     content: f32,
     view: Rc,
@@ -118,7 +122,7 @@ impl Win {
         unsafe { GetClientRect(hwnd, &mut r) };
         ui.c.resize(r.r, r.b);
         Win {
-            hwnd, page: Page::Home, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, scroll_to: 0.0, content: 0.0, view: Rc::default(), bar_grab: 0.0,
+            hwnd, page: Page::Home, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, scroll_to: 0.0, gliding: None, fade: None, fade_soon: false, last_frame: std::time::Instant::now(), content: 0.0, view: Rc::default(), bar_grab: 0.0,
             editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false,
             report_label: "Copy Diagnostic Report", test_note: "", autostart: false, overlay: false, rules_at: RECT::default(), icons, tracking: false,
         }
@@ -153,7 +157,7 @@ impl Win {
     /// Draws only the picture, at once.
     pub fn draw_picture_now(&mut self) {
         // Only Home shows the screen; the other pages must not get it painted over them.
-        if self.page != Page::Home || self.preview.frames.is_empty() || unsafe { IsIconic(self.hwnd) } != 0 { return; }
+        if self.page != Page::Home || self.fade.is_some() || self.preview.frames.is_empty() || unsafe { IsIconic(self.hwnd) } != 0 { return; }
         let r = self.picture_rect().and(&self.view);
         if r.h <= 0.0 { return; }
         self.ui.c.set_clip(Some(r));
@@ -182,6 +186,87 @@ impl Win {
         self.report_label = if ok { "Copied" } else { "The clipboard is busy, try again" };
         unsafe { SetTimer(self.hwnd, COPIED, 2500, 0); InvalidateRect(self.hwnd, std::ptr::null(), 0); }
     }
+}
+
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+static RUN: AtomicBool = AtomicBool::new(false);
+static POSTED: AtomicBool = AtomicBool::new(false);
+static TARGET: AtomicIsize = AtomicIsize::new(0);
+static PACER: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
+
+/// Frames come at the screen's own refresh, from a thread that waits for it, rather than from a timer,
+/// which comes only every 15.6 ms and unevenly. The thread sleeps while nothing glides.
+fn pace(hwnd: H, on: bool) {
+    if RUN.load(Ordering::Acquire) == on { return; }
+    TARGET.store(hwnd as isize, Ordering::Release);
+    RUN.store(on, Ordering::Release);
+    if !on { return; }
+    let t = PACER.get_or_init(|| std::thread::spawn(|| loop {
+        if !RUN.load(Ordering::Acquire) { std::thread::park(); continue; }
+        let t0 = std::time::Instant::now();
+        // Waits for the next refresh. Without desktop composition it returns at once, so wait a frame's time.
+        let ok = unsafe { DwmFlush() } >= 0;
+        if !ok || t0.elapsed().as_millis() < 2 { std::thread::sleep(std::time::Duration::from_millis(7)); }
+        if !POSTED.swap(true, Ordering::AcqRel) { unsafe { PostMessageW(TARGET.load(Ordering::Acquire) as H, FRAME, 0, 0) }; }
+    }).thread().clone());
+    t.unpark();
+}
+
+struct Fade { start: std::time::Instant, px: Vec<u32>, at: RECT }
+
+impl Fade {
+    const TIME: f32 = 0.22;
+    fn done(&self) -> bool { self.start.elapsed().as_secs_f32() >= Self::TIME }
+    /// How far it has faded in, and how many pixels lower it still is.
+    fn level(&self, scale: f32) -> (f32, i32) {
+        let t = (self.start.elapsed().as_secs_f32() / Self::TIME).min(1.0);
+        let e = 1.0 - (1.0 - t).powi(3);
+        (e, ((1.0 - e) * 12.0 * scale).round() as i32)
+    }
+}
+
+/// One refresh of the screen while something moves.
+fn frame(a: &mut App) {
+    let Some(w) = a.win.as_mut() else { return };
+    let now = std::time::Instant::now();
+    let dt = now.duration_since(w.last_frame).as_secs_f32().min(1.0 / 20.0);
+    w.last_frame = now;
+    let (s, view, hwnd) = (w.ui.c.scale, w.view, w.hwnd);
+    let vp = w.ui.c.to_px(view);
+    let mut strips = vec![];
+    if let Some(f) = &w.fade {
+        if f.done() {
+            w.fade = None;
+            unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+        } else {
+            let (k, dy) = f.level(s);
+            w.ui.c.fade_in(f.at, &f.px, dy, BACK, k, vp);
+            strips.push(None);
+        }
+    } else if w.scroll != w.scroll_to {
+        // Moves what is already drawn and draws only the rows that come in.
+        let gap = (w.scroll_to - w.scroll) * s;
+        let mut dy = (gap * (1.0 - (-dt * 16.0).exp())).round() as i32;
+        if gap.abs() < 1.5 { dy = gap.round() as i32; }
+        if dy == 0 && gap.abs() >= 0.5 { dy = gap.signum() as i32; }
+        if dy == 0 { w.scroll_to = w.scroll; } else {
+            w.scroll += dy as f32 / s;
+            if (w.scroll_to - w.scroll).abs() * s < 0.5 { w.scroll_to = w.scroll; }
+            w.ui.c.shift_rows(vp, dy);
+            let n = dy.unsigned_abs() as f32 / s + 2.0;
+            strips.push(Some(if dy > 0 { rc(view.x, view.bottom() - n, view.w, n) } else { rc(view.x, view.y, view.w, n) }));
+            strips.push(Some(rc(view.right() - 18.0, view.y, 18.0, view.h)));
+        }
+    }
+    let gliding = w.gliding;
+    for r in strips.iter().flatten() { pass(a, Ev::Draw, r.and(&view)); }
+    let Some(w) = a.win.as_ref() else { return };
+    unsafe {
+        if !strips.is_empty() { let dc = GetDC(hwnd); w.ui.c.show(dc, vp); ReleaseDC(hwnd, dc); }
+        if let Some(g) = gliding { InvalidateRect(hwnd, &w.ui.c.to_px(g.grow(2.0)), 0); }
+    }
+    // Nothing left to move: let the next drawing decide whether to stop.
+    if w.fade.is_none() && w.scroll == w.scroll_to && gliding.is_none() { pace(hwnd, false); }
 }
 
 /// Draws a part of the window at once.
@@ -226,8 +311,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     if let Some(i) = u.segments(NAV, nav_x, 17.0, &["Home", "Devices", "Settings"], PAGES.iter().position(|p| *p == w.page)).0 {
         w.page = PAGES[i];
         (w.scroll, w.scroll_to) = (0.0, 0.0);
-        u.ease_from(SCROLL_KEY, 0.0);
-        u.ease_from(PAGE_KEY, 0.0); // the new page fades in
+        (w.fade, w.fade_soon) = (None, true);
         u.used = true;
     }
     if u.draws(rc(0.0, 0.0, width, 62.0)) {
@@ -274,7 +358,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     let view = rc(0.0, top, width, (y - top).max(0.0));
     w.view = view;
     let most = (w.content - view.h).max(0.0);
-    if let Ev::Wheel(d) = ev { if u.over(view) { w.scroll_to = w.scroll_to.clamp(0.0, most) - d * 90.0; u.used = true; } }
+    if let Ev::Wheel(d) = ev { if u.over(view) { w.scroll_to = w.scroll_to.clamp(0.0, most) - d * 90.0; } }
     match u.key() { Some(VK_PRIOR) if u.focus == 0 => w.scroll_to -= view.h * 0.8, Some(VK_NEXT) if u.focus == 0 => w.scroll_to += view.h * 0.8, _ => {} }
     if most > 0.0 {
         let track = rc(width - 14.0, top, 8.0, view.h);
@@ -286,15 +370,12 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         if u.active == BAR && matches!(ev, Ev::Down | Ev::Double | Ev::Move) {
             w.scroll = ((u.mouse.1 - w.bar_grab - top) / space.max(1.0) * most).clamp(0.0, most);
             w.scroll_to = w.scroll;
-            u.ease_from(SCROLL_KEY, w.scroll);
         }
         if u.draws(track) { let t = rc(thumb.x + 1.0, thumb.y, 6.0, th); u.c.round(t, 3.0, if u.hot == BAR || u.active == BAR { MUTED } else { CHOSEN }, 1.0); }
     }
     w.scroll_to = w.scroll_to.clamp(0.0, most);
-    w.scroll = u.ease(SCROLL_KEY, w.scroll_to, 0.4).clamp(0.0, most);
-    // A page just picked slides up a little as it fades in.
-    let fade = u.ease(PAGE_KEY, 1.0, 0.01);
-    let origin = top - w.scroll + (1.0 - fade) * 14.0;
+    w.scroll = w.scroll.clamp(0.0, most);
+    let origin = top - w.scroll;
     w.ui.set_view(view);
     w.live.clear();
     w.overlay = a.overlay_wanted();
@@ -304,13 +385,27 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         Page::Settings => settings_page(a, &mut w, &mut act, origin, width),
     };
     w.content = bottom - origin;
-    if fade < 1.0 && w.ui.draws(view) { w.ui.c.round(view, 0.0, BACK, 1.0 - fade); }
-
-    let redraw = w.ui.end();
     if ev == Ev::Draw {
-        // Keep drawing while something glides; stop once a whole drawing finds everything still.
-        let whole = dirty.w >= width - 1.0 && dirty.h >= height - 1.0;
-        unsafe { if w.ui.moving { SetTimer(w.hwnd, SMOOTH, 15, 0); } else if whole { KillTimer(w.hwnd, SMOOTH); } }
+        let vp = w.ui.c.to_px(view);
+        if w.fade_soon && dirty.holds(&view) {
+            w.fade_soon = false;
+            w.fade = Some(Fade { start: std::time::Instant::now(), px: w.ui.c.copy_out(vp), at: vp });
+        }
+        if let Some(f) = &w.fade { let (k, dy) = f.level(w.ui.c.scale); w.ui.c.fade_in(f.at, &f.px, dy, BACK, k, w.ui.c.to_px(dirty)); }
+    }
+
+    // The wheel only sets where to scroll to; the frames that follow draw it.
+    let redraw = w.ui.end() && !matches!(ev, Ev::Wheel(_));
+    if ev == Ev::Draw {
+        // Keep drawing what glides, frame by frame; stop once a drawing of all of it finds it still.
+        let covered = w.gliding.is_none_or(|g| dirty.holds(&g));
+        let now = if w.ui.moving_all { rc(0.0, 0.0, width, height) } else { w.ui.moving_area };
+        if w.ui.moving { w.gliding = Some(match w.gliding { Some(g) if !covered => g.or(&now), _ => now }); }
+        else if covered { w.gliding = None; }
+    }
+    if ev == Ev::Draw || w.scroll != w.scroll_to || w.fade_soon {
+        let busy = w.fade.is_some() || w.fade_soon || w.scroll != w.scroll_to;
+        if w.gliding.is_some() || busy { if !RUN.load(Ordering::Acquire) { w.last_frame = std::time::Instant::now(); } pace(w.hwnd, true); } else { pace(w.hwnd, false); }
     }
     if ev == Ev::Key(VK_TAB) && w.ui.focus < FIXED {
         // Bring the control into view.
@@ -319,7 +414,12 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
             if r.bottom() > view.bottom() - 8.0 { w.scroll_to += r.bottom() - view.bottom() + 8.0; }
         }
     }
-    if redraw { unsafe { InvalidateRect(w.hwnd, std::ptr::null(), 0) }; }
+    if redraw {
+        match w.ui.redraw_area {
+            Some(r) if ev == Ev::Move => unsafe { InvalidateRect(w.hwnd, &w.ui.c.to_px(r), 0); },
+            _ => unsafe { InvalidateRect(w.hwnd, std::ptr::null(), 0); },
+        }
+    }
     a.win = Some(w);
     act
 }
@@ -1077,6 +1177,11 @@ unsafe extern "system" fn window_proc(h: H, msg: u32, wp: usize, l: isize) -> is
             EndPaint(h, &p);
         }
         WM_ERASEBKGND => return 1,
+        FRAME => {
+            POSTED.store(false, Ordering::Release);
+            with_app(|a| { frame(a); Act::None });
+            UpdateWindow(h);
+        }
         WM_SIZE => with_app(|a| {
             if let Some(w) = a.win.as_mut().filter(|_| wp != 1) {
                 w.ui.c.resize(l as i16 as i32, (l >> 16) as i16 as i32);
@@ -1117,7 +1222,6 @@ unsafe extern "system" fn window_proc(h: H, msg: u32, wp: usize, l: isize) -> is
             match wp {
                 ANIMATION => if let Some(w) = &mut a.win { w.next_frame(); },
                 CAM_CHECK => a.check_cam(),
-                SMOOTH => { InvalidateRect(h, std::ptr::null(), 0); }
                 _ => { KillTimer(h, wp); if let Some(w) = &mut a.win { w.report_label = "Copy Diagnostic Report"; } a.redraw(); }
             }
             Act::None

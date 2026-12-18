@@ -184,6 +184,7 @@ extern "system" {
     pub fn SetWindowPos(h: H, after: H, x: i32, y: i32, w: i32, hh: i32, flags: u32) -> i32;
     pub fn FillRect(dc: H, r: *const RECT, brush: H) -> i32;
     pub fn InvalidateRect(h: H, r: *const RECT, erase: i32) -> i32;
+    pub fn UpdateWindow(h: H) -> i32;
     pub fn BeginPaint(h: H, p: *mut PAINTSTRUCT) -> H;
     pub fn EndPaint(h: H, p: *const PAINTSTRUCT) -> i32;
     pub fn GetDC(h: H) -> H;
@@ -364,6 +365,7 @@ on_demand! { "winusb.dll";
 
 on_demand! { "dwmapi.dll";
     fn DwmSetWindowAttribute(h: H, a: u32, v: *const i32, len: u32) -> i32;
+    fn DwmFlush() -> i32;
 }
 
 on_demand! { "comdlg32.dll";
