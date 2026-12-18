@@ -824,8 +824,13 @@ function draw(stage, L, W, H, editor) {
         area.setAttribute('d', e.fill ? `${path}L${f(xy[xy.length - 1][0])} ${h}L${f(xy[0][0])} ${h}Z` : '');
       };
       updates.push(paintGraph);
-      // Between readings the line glides left, about 30 times a second, while the graph is on the page.
-      if (e.flow) { let last = 0; const go = t => { if (!d.isConnected && last) return; if (t - last > 33) { last = t; paintGraph(); } requestAnimationFrame(go); }; requestAnimationFrame(go); }
+      // Between readings the line glides left while the graph is on the page, drawn again only once it has moved
+      // half a pixel (at most 30 times a second), so a graph of minutes costs a few drawings a second.
+      if (e.flow) {
+        const every = Math.max(33, e.seconds * 1000 / (w * 2));
+        if (every > 50) { const go = () => { if (!d.isConnected) return; paintGraph(); setTimeout(go, every); }; setTimeout(go, every); }
+        else { let last = 0; const go = t => { if (!d.isConnected && last) return; if (t - last >= every) { last = t; paintGraph(); } requestAnimationFrame(go); }; requestAnimationFrame(go); }
+      }
     } else if (e.type === 'text') {
       const c = make('span', 'c', d); c.textContent = e.text; c.style.textAlign = e.align; textStyle(c, px); paint(c, e.color);
       if (/\{[a-z.]+(:\d)?\}/.test(e.text)) updates.push(data => { c.textContent = withReadings(e.text, data); });

@@ -101,9 +101,10 @@ unsafe fn handing(iid: GUID, f: impl FnMut(usize, usize) + 'static, call: impl F
 // ---- environment options: only the browser's command line matters ----------------------------
 
 /// Pictures are taken of a window nobody sees, so the browser must not pause it for being hidden.
-/// Drawing runs inside the browser process, which saves a process and its memory.
+/// Drawing runs in a GPU process of its own: inside the browser process, as before 2.7.3, a graphics card that reset
+/// (on resizing a window, for one) left pictures and text black for good, as nothing could start drawing again.
 const BROWSER_ARGUMENTS: &str = "--disable-features=CalculateNativeWinOcclusion --disable-background-timer-throttling \
-    --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required --mute-audio --in-process-gpu";
+    --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required --mute-audio";
 
 type Text = unsafe extern "system" fn(Ptr, *mut *mut u16) -> HR;
 type Ignore = unsafe extern "system" fn(Ptr, usize) -> HR;
@@ -649,10 +650,12 @@ fn failed(kind: Kind, args: usize) {
     if args != 0 { unsafe { call!(args as Ptr, 3, *mut i32 = &mut what); } }
     log(&format!("Web page: the browser part stopped ({}, kind {what})", match kind { Kind::Screen => "screen", Kind::Setup => "setup", Kind::Designer => "designer" }));
     // It was left black until the app was started again. Now it starts again by itself, after the event.
+    // A GPU process or a helper that stops is started again by WebView2 itself, and the pages keep going.
+    let page = matches!(what, 1..=3);
     unsafe {
         if what == 0 { SetTimer(0, 0, 500, restart_browser as *const () as usize); }
-        else if kind == Kind::Designer { SetTimer(0, 0, 300, reload_designer as *const () as usize); }
-        else if kind == Kind::Screen { with(|s| SetTimer(s.screen_host, RESTART_TIMER, 3000, 0)); }
+        else if kind == Kind::Designer && page { SetTimer(0, 0, 300, reload_designer as *const () as usize); }
+        else if kind == Kind::Screen && page { with(|s| SetTimer(s.screen_host, RESTART_TIMER, 3000, 0)); }
     }
 }
 
@@ -1088,7 +1091,8 @@ fn close_designer() {
 unsafe extern "system" fn designer_proc(h: H, msg: u32, wp: usize, l: isize) -> isize {
     const WM_ACTIVATE: u32 = 6;
     match msg {
-        WM_SIZE => with(|s| { if let (Some(w), Some(v)) = (&s.designer, &s.designer_view) { w.fit(v); } }),
+        // Minimised, the page stops drawing; the app keeps every page drawing otherwise, for the cooler's screen.
+        WM_SIZE => with(|s| { if let (Some(w), Some(v)) = (&s.designer, &s.designer_view) { call!(v.controller.0, 4, i32 = (wp != 1) as i32); if wp != 1 { w.fit(v); } } }),
         WM_MOVE => with(|s| { if let Some(v) = &s.designer_view { call!(v.controller.0, 23); } }),
         // Keys go to the page when the window is switched to. This was done on every WM_SETFOCUS,
         // which also comes while the page's own pop-ups (drop-down lists, colour windows) open, and

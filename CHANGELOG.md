@@ -4,6 +4,8 @@
 
 - **Reading and Gauge are one element:** add a Reading and pick its Style: Number, Arc, Ring, Half Circle or Bar. Changing the style keeps its reading, label, colours and size.
 - **Sizes match:** Size is now how tall the digits are for every reading, so a Number and a gauge of the same size show the same digits. Saved layouts are converted and look as before.
+- **Backgrounds and text no longer turn black after resizing** the LCD Designer or Web Integration window. Web pages now draw in a GPU process of their own, which WebView2 starts again by itself if the graphics card resets, instead of inside its main process, where nothing could recover.
+- **Less GPU use in the LCD Designer:** a graph is drawn again only when its line has moved by half a pixel, so a graph of minutes redraws a few times a second instead of 30, and the designer stops drawing while it is minimised.
 - **The LCD Designer no longer stays black** after part of WebView2 stops: the designer's page loads again by itself, and if WebView2 as a whole stopped, it is started again with the screen and the designer, without restarting the app.
 - **Graphs:** can show as little as the last 5 seconds, draw curved lines with three levels of smoothing, and scroll smoothly between readings.
 - **Gauge units** can have their own colour and size.
