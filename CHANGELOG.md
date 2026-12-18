@@ -2,6 +2,8 @@
 
 ## 2.7.3
 
+- **Graphs:** can show as little as the last 5 seconds, draw curved lines with three levels of smoothing, and scroll smoothly between readings.
+- **Gauge units** can have their own colour and size.
 - **Yuji Syuku font** comes with the app for the LCD Designer, and shows on the cooler's screen too.
 - **The designer's preview no longer flashes** while you edit: pictures, videos and GIFs keep playing instead of loading again on every change, animations keep their place, and a slideshow stays on its slide.
 - **Smooth animations:** buttons, options, checkboxes and sliders fade in and out on hover, the chosen option slides to a new choice, pages fade in, and the wheel scrolls smoothly. Frames follow the screen's refresh rate, scrolling moves what is already drawn instead of drawing the whole window again, and a new page fades in from a picture of itself, so it stays smooth. The window only draws these while something moves, so it uses no more CPU when nothing does. The LCD Designer's buttons and lists fade as well.

@@ -319,6 +319,9 @@ const FIELDS = {
     F('value', 'bool', true, 'Show Value'), F('unit', 'bool', true, 'Show Unit', { show: e => e.value }), ...UNIT, F('decimals', 'int', 0, 'Decimals', { min: 0, max: 2 }),
     F('label', 'text', 'CPU', 'Label', { max: 40 }),
     F('labelPos', 'pick', 'below', 'Label Position', { opts: [['below', 'Below the Value'], ['above', 'Above the Value']], show: e => hasLabel(e) && e.style !== 'bar' }),
+    F('unitOwn', 'bool', false, 'Own Colour for the Unit', { group: 'Text', show: e => e.value && e.unit }),
+    F('unitColor', 'color', '#8c959f', 'Unit Colour', { group: 'Text', show: e => e.value && e.unit && e.unitOwn }),
+    num('unitSize', 1, 'Unit Size', 0.3, 2, 0.05, { group: 'Text', show: e => e.value && e.unit }),
     F('textColor', 'color', '#ffffff', 'Value Colour', { group: 'Text' }), F('font', 'font', 'Bahnschrift', 'Font', { group: 'Text' }),
     num('valueSize', 1, 'Value Size', 0.3, 3, 0.05, { group: 'Text', show: e => e.value }),
     F('valueWeight', 'pick', 700, 'Value Weight', { opts: WEIGHTS, group: 'Text', show: e => e.value }),
@@ -338,7 +341,9 @@ const FIELDS = {
     ...WARN, ...PANEL, ...MORE(true),
   ],
   graph: [
-    F('sensor', 'sensor', 'cpu.temp', 'Reading'), F('seconds', 'int', 120, 'Seconds Shown', { min: 30, max: 600 }),
+    F('sensor', 'sensor', 'cpu.temp', 'Reading'), F('seconds', 'int', 120, 'Seconds Shown', { min: 5, max: 600 }),
+    F('smooth', 'pick', 'curve', 'Smoothing', { opts: [['off', 'Off'], ['curve', 'Curved'], ['soft', 'Curved and Calm'], ['calmest', 'Calmest']] }),
+    F('flow', 'bool', true, 'Scroll Smoothly'),
     F('auto', 'bool', true, 'Fit to the Readings'), num('min', 0, 'Lowest', -1000, 100000, 1, { show: e => !e.auto }), num('max', 100, 'Highest', -1000, 100000, 1, { show: e => !e.auto }),
     F('value', 'bool', true, 'Show Value'), F('label', 'text', 'CPU', 'Label', { max: 40 }), ...UNIT, F('decimals', 'int', 0, 'Decimals', { min: 0, max: 2 }),
     F('color', 'color', '#4fd1e8', 'Line Colour', { group: 'Look' }), F('fill', 'bool', true, 'Fill Under the Line', { group: 'Look' }),
@@ -664,6 +669,15 @@ function draw(stage, L, W, H, editor) {
       };
       const valueEl = (parent, size) => { const n = make('span', '', parent); n.style.color = e.textColor; font(n, size * e.valueSize, e.valueWeight); return n; };
       const numColor = (n, v) => { if (n) n.style.color = e.warn && v != null && v >= e.warnAt ? e.warnColor : e.textColor; };
+      // The unit in a span of its own, so it can have its own colour and size.
+      const setValue = (n, v) => {
+        const all = valueText(v), bare = shown(v, e, false), u = all.slice(bare.length);
+        n.textContent = bare;
+        if (!u) return;
+        const us = make('span', '', n); us.textContent = u;
+        if (e.unitSize !== 1) us.style.fontSize = e.unitSize + 'em';
+        if (e.unitOwn) us.style.color = e.unitColor;
+      };
       if (e.style === 'none') {
         // Only the number and its label, without any gauge.
         const box = make('div', '', d); box.style.cssText = 'display:flex;flex-direction:column;align-items:center;text-align:center';
@@ -672,7 +686,7 @@ function draw(stage, L, W, H, editor) {
         if (e.value) num = valueEl(box, px * 0.27);
         if (e.label && e.labelPos !== 'above') labelEl(box, px * 0.09);
         glow(box, px * 0.3);
-        updates.push(data => { const v = read(data, e.sensor); if (num) { num.textContent = valueText(v); numColor(num, v); } });
+        updates.push(data => { const v = read(data, e.sensor); if (num) { setValue(num, v); numColor(num, v); } });
       } else if (e.style === 'bar') {
         const t = Math.max(2, px * e.thickness);
         let num = null;
@@ -686,7 +700,7 @@ function draw(stage, L, W, H, editor) {
         const f = make('div', 'fill', tr); f.style.borderRadius = e.round ? t / 2 + 'px' : '0';
         if (e.reverse) { f.style.position = 'absolute'; f.style.right = '0'; f.style.top = '0'; f.style.bottom = '0'; }
         glow(tr, t * 3);
-        updates.push(data => { const v = read(data, e.sensor), k = frac(v); f.style.width = k * 100 + '%'; f.style.background = tint(e, v, k); if (num) { num.textContent = valueText(v); numColor(num, v); } });
+        updates.push(data => { const v = read(data, e.sensor), k = frac(v); f.style.width = k * 100 + '%'; f.style.background = tint(e, v, k); if (num) { setValue(num, v); numColor(num, v); } });
       } else {
         const sw = Math.max(1, px * e.thickness), r = (px - sw) / 2, C = 2 * Math.PI * r;
         const sweep = e.style === 'ring' ? 360 : e.style === 'semi' ? 180 : e.sweep;
@@ -725,7 +739,7 @@ function draw(stage, L, W, H, editor) {
           arc.setAttribute('stroke-opacity', k > 0 ? 1 : 0);
           arc.setAttribute('stroke', tint(e, v, k));
           if (needle) needle.setAttribute('transform', `rotate(${turn + sweep * k} ${px / 2} ${px / 2})`);
-          if (num) num.textContent = valueText(v);
+          if (num) setValue(num, v);
         });
       }
     } else if (e.type === 'graph') {
@@ -747,9 +761,14 @@ function draw(stage, L, W, H, editor) {
         make('span', '', top).textContent = e.label;
         if (e.value) num = make('span', '', top);
       }
-      updates.push(() => {
+      const paintGraph = () => {
         const all = HISTORY[e.sensor] || [], now = Date.now(), span = e.seconds * 1000;
-        const pts = all.filter(p => now - p[0] <= span);
+        // Smoothing averages each reading with the ones around it, then draws curves through them.
+        const calm = { soft: 1, calmest: 3 }[e.smooth] || 0;
+        let pts = all.filter(p => now - p[0] <= span + 2000 * (calm + 1));
+        if (calm) pts = pts.map((p, i) => { const near = pts.slice(Math.max(0, i - calm), i + calm + 1); return [p[0], near.reduce((a, q) => a + q[1], 0) / near.length]; });
+        // The newest reading reaches the right edge, so the line moves on between readings.
+        if (pts.length && e.flow) pts = [...pts, [now, pts[pts.length - 1][1]]];
         const last = pts.length ? pts[pts.length - 1][1] : null;
         if (num) num.textContent = shown(last, e, true);
         const c = tint({ ...e, heat: false }, last, 0);
@@ -760,10 +779,21 @@ function draw(stage, L, W, H, editor) {
         if (hi <= lo) hi = lo + 1;
         const top = e.value || e.label ? Math.min(h * 0.6, h * 0.28 * e.textSize) : sw;
         const xy = pts.map(p => [w - (now - p[0]) / span * w, top + (1 - clamp((p[1] - lo) / (hi - lo), 0, 1)) * (h - top - sw)]);
-        const path = xy.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
+        const f = n => n.toFixed(1);
+        let path = 'M' + f(xy[0][0]) + ' ' + f(xy[0][1]);
+        for (let i = 1; i < xy.length; i++) {
+          if (e.smooth === 'off') { path += 'L' + f(xy[i][0]) + ' ' + f(xy[i][1]); continue; }
+          // Catmull-Rom through the points, as cubic curves; kept within the band so it never overshoots far.
+          const a = xy[Math.max(0, i - 2)], b = xy[i - 1], c = xy[i], d2 = xy[Math.min(xy.length - 1, i + 1)];
+          const lim = y => clamp(y, top, h - sw);
+          path += `C${f(b[0] + (c[0] - a[0]) / 6)} ${f(lim(b[1] + (c[1] - a[1]) / 6))} ${f(c[0] - (d2[0] - b[0]) / 6)} ${f(lim(c[1] - (d2[1] - b[1]) / 6))} ${f(c[0])} ${f(c[1])}`;
+        }
         line.setAttribute('d', path);
-        area.setAttribute('d', e.fill ? `${path}L${xy[xy.length - 1][0].toFixed(1)} ${h}L${xy[0][0].toFixed(1)} ${h}Z` : '');
-      });
+        area.setAttribute('d', e.fill ? `${path}L${f(xy[xy.length - 1][0])} ${h}L${f(xy[0][0])} ${h}Z` : '');
+      };
+      updates.push(paintGraph);
+      // Between readings the line glides left, about 30 times a second, while the graph is on the page.
+      if (e.flow) { let last = 0; const go = t => { if (!d.isConnected && last) return; if (t - last > 33) { last = t; paintGraph(); } requestAnimationFrame(go); }; requestAnimationFrame(go); }
     } else if (e.type === 'text') {
       const c = make('span', 'c', d); c.textContent = e.text; c.style.textAlign = e.align; textStyle(c, px); paint(c, e.color);
       if (/\{[a-z.]+(:\d)?\}/.test(e.text)) updates.push(data => { c.textContent = withReadings(e.text, data); });
