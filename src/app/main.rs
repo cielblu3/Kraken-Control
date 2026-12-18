@@ -5,6 +5,7 @@
 mod apps;
 mod picker;
 mod gpu;
+mod menu;
 mod overlay;
 mod prompt;
 mod update;
@@ -172,23 +173,6 @@ pub fn with_app(f: impl FnOnce(&mut App) -> Act) { perform(ask(f)); }
 /// The same, leaving the window work to the caller.
 pub fn ask(f: impl FnOnce(&mut App) -> Act) -> Act { APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f))).unwrap_or(Act::None) }
 
-/// Drop-down and tray menus are Windows' own; this makes them dark, like the rest of the app.
-/// Windows has no documented way for menus, so this uses the one File Explorer and many apps use (uxtheme 135 and 136),
-/// and does nothing where it is not there.
-fn dark_menus() {
-    unsafe {
-        let dll = LoadLibraryExW(wide("uxtheme.dll").as_ptr(), 0, 0x800);
-        if dll == 0 || diag::windows_build() < 18362 { return; }
-        let (set, flush) = (GetProcAddress(dll, 135 as *const u8), GetProcAddress(dll, 136 as *const u8));
-        if set == 0 || flush == 0 { return; }
-        const FORCE_DARK: i32 = 2;
-        let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
-        let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
-        set(FORCE_DARK);
-        flush();
-    }
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |s: &str| args.iter().any(|a| a == s);
@@ -214,7 +198,6 @@ fn main() {
         }
         let quit = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("{}{suffix}", kraken::install::QUIT_EVENT)).as_ptr());
         log(&format!("Started, version {}, Windows {}{}", kraken::VERSION, diag::windows_version(), if demo { ", demo" } else { "" }));
-        dark_menus();
         start(demo, demo && has("--lt360"), demo && has("--no-kraken"));
         if demo && has("--update-test") { with_app(|a| { a.tell.send(Msg::Update("v9.9.9".into())); Act::None }); }
         if demo && has("--designer") { perform(Act::OpenDesigner); }
@@ -1205,24 +1188,19 @@ unsafe extern "system" fn host_proc(h: H, msg: u32, w: usize, l: isize) -> isize
 }
 
 unsafe fn tray_menu(h: H) {
-    const CHECKED: u32 = 8;
-    const SEPARATOR: u32 = 0x800;
+    use menu::{check, item, Entry};
     let (names, active) = APP.with(|a| a.borrow().as_ref().map(|a| (a.settings.profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), a.settings.profile.clone()))).unwrap_or_default();
-    let m = CreatePopupMenu();
-    AppendMenuW(m, 0, 1, wide("Open").as_ptr());
+    let mut m = vec![item(1, "Open")];
     if !names.is_empty() {
-        AppendMenuW(m, SEPARATOR, 0, std::ptr::null());
-        for (i, n) in names.iter().enumerate() { AppendMenuW(m, if *n == active { CHECKED } else { 0 }, 100 + i, wide(&n.replace('&', "&&")).as_ptr()); }
-        AppendMenuW(m, SEPARATOR, 0, std::ptr::null());
+        m.push(Entry::Sep);
+        m.extend(names.iter().enumerate().map(|(i, n)| check(100 + i, n.clone(), *n == active)));
+        m.push(Entry::Sep);
     }
-    AppendMenuW(m, 0, 2, wide("Quit").as_ptr());
+    m.push(item(2, "Quit"));
     let mut p = POINT::default();
     GetCursorPos(&mut p);
     SetForegroundWindow(h); // so the menu closes when clicking elsewhere
-    const RETURN_CHOICE: u32 = 0x100;
-    let choice = TrackPopupMenu(m, RETURN_CHOICE, p.x, p.y, 0, h, std::ptr::null());
-    DestroyMenu(m);
-    match choice { 1 => open_window(), 2 => perform(Act::Quit), n if n >= 100 => perform(Act::UseProfile(n as usize - 100)), _ => {} }
+    match menu::pick(h, RECT { l: p.x, t: p.y, r: p.x, b: p.y }, m) { 1 => open_window(), 2 => perform(Act::Quit), n if n >= 100 => perform(Act::UseProfile(n - 100)), _ => {} }
 }
 
 /// `--pick <window> <folder>`: shows the file window and prints the chosen path.

@@ -1376,7 +1376,7 @@ function field(parent, f, obj, set) {
     case 'pick': row.appendChild(dropdown(f.opts, value, v => set(v, true))); return;
     case 'media': {
       const pair = make('div', 'pair', row);
-      const b = make('button', '', pair); b.type = 'button'; b.textContent = value ? 'Change…' : 'Choose…';
+      const b = make('button', '', pair); b.type = 'button'; b.textContent = value ? 'Change' : 'Choose';
       b.onclick = () => pickMedia(path => set(path, true));
       if (value) { const c = make('button', 'danger', pair); c.type = 'button'; c.textContent = 'Clear'; c.onclick = () => set('', true); make('div', 'note', parent).textContent = value.slice(6); }
       return;

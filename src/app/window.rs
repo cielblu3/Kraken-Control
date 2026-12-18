@@ -7,7 +7,7 @@ use kraken::light::{self, Light, Mode, Pace};
 use kraken::paint::{rc, Align, Font, Rc};
 use kraken::settings::NightMode;
 use kraken::ui::*;
-use kraken::util::{autostart, narrow, wide};
+use kraken::util::{autostart, narrow};
 use kraken::win::*;
 use kraken::worker::Link;
 
@@ -817,36 +817,25 @@ fn profiles_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     card.bottom()
 }
 
-const CHECKED: u32 = 8;
-const GREYED: u32 = 1;
-const SEPARATOR: u32 = 0x800;
-const POPUP: u32 = 0x10;
+use crate::menu::{self, check, grey, item, Entry};
 
 /// Shows a menu under a place in the window and returns the number of the item picked, or 0.
-fn menu_at(owner: H, m: H, at: RECT) -> usize {
-    unsafe {
-        let mut p = POINT { x: at.l, y: at.b };
-        ClientToScreen(owner, &mut p);
-        const RETURN_CHOICE: u32 = 0x100;
-        let choice = TrackPopupMenu(m, RETURN_CHOICE, p.x, p.y, 0, owner, std::ptr::null()) as usize;
-        DestroyMenu(m); // and its submenus with it
-        choice
-    }
+fn menu_at(owner: H, entries: Vec<Entry>, at: RECT) -> usize {
+    let (mut a, mut b) = (POINT { x: at.l, y: at.t }, POINT { x: at.r, y: at.b });
+    unsafe { ClientToScreen(owner, &mut a); ClientToScreen(owner, &mut b); }
+    menu::pick(owner, RECT { l: a.x, t: a.y, r: b.x, b: b.y }, entries)
 }
-
-fn item(m: H, flags: u32, id: usize, text: &str) { unsafe { AppendMenuW(m, flags, id, wide(&text.replace('&', "&&")).as_ptr()) }; }
 
 pub enum ProfileChoice { Use(usize), New, Update, Rename, Delete }
 
 pub fn profile_menu(owner: H, at: RECT, names: &[String], active: &str) -> Option<ProfileChoice> {
-    let m = unsafe { CreatePopupMenu() };
-    for (i, n) in names.iter().enumerate() { item(m, if n == active { CHECKED } else { 0 }, 100 + i, n); }
-    if !names.is_empty() { item(m, SEPARATOR, 0, ""); }
-    item(m, 0, 1, "Save Current as New Profile…");
+    let mut m: Vec<Entry> = names.iter().enumerate().map(|(i, n)| check(100 + i, n.clone(), n == active)).collect();
+    if !names.is_empty() { m.push(Entry::Sep); }
+    m.push(item(1, "Save Current as New Profile…"));
     if !active.is_empty() {
-        item(m, 0, 2, &format!("Update \"{active}\" to Current"));
-        item(m, 0, 3, &format!("Rename \"{active}\"…"));
-        item(m, 0, 4, &format!("Delete \"{active}\""));
+        m.push(item(2, format!("Update \"{active}\" to Current")));
+        m.push(item(3, format!("Rename \"{active}\"…")));
+        m.push(item(4, format!("Delete \"{active}\"")));
     }
     match menu_at(owner, m, at) { 0 => None, 1 => Some(ProfileChoice::New), 2 => Some(ProfileChoice::Update), 3 => Some(ProfileChoice::Rename), 4 => Some(ProfileChoice::Delete), n => Some(ProfileChoice::Use(n - 100)) }
 }
@@ -856,19 +845,16 @@ pub enum RuleChoice { Remove(usize), Add(String), Browse }
 /// The apps that switch, each with a way to remove it, and the running apps to add.
 pub fn rules_menu(owner: H, at: RECT, rules: &[kraken::settings::Rule], running: &[String]) -> Option<RuleChoice> {
     use kraken::settings::Target;
-    let m = unsafe { CreatePopupMenu() };
+    let mut m = vec![];
     for (i, r) in rules.iter().enumerate() {
         let to = match &r.target { Target::Profile(p) => p.clone(), Target::Picture(p) => p.rsplit(['\\', '/']).next().unwrap_or(p).to_string() };
-        let sub = unsafe { CreatePopupMenu() };
-        item(sub, 0, 100 + i, "Remove");
-        unsafe { AppendMenuW(m, POPUP, sub as usize, wide(&format!("{}  →  {}", r.app, to).replace('&', "&&")).as_ptr()) };
+        m.push(Entry::Sub(format!("{}  →  {}", r.app, to), vec![item(100 + i, "Remove")]));
     }
-    if !rules.is_empty() { item(m, SEPARATOR, 0, ""); }
-    let add = unsafe { CreatePopupMenu() };
-    for (i, n) in running.iter().take(40).enumerate() { item(add, 0, 1000 + i, n); }
-    if !running.is_empty() { item(add, SEPARATOR, 0, ""); }
-    item(add, 0, 1, "Browse…");
-    unsafe { AppendMenuW(m, POPUP, add as usize, wide("Add App").as_ptr()) };
+    if !rules.is_empty() { m.push(Entry::Sep); }
+    let mut add: Vec<Entry> = running.iter().take(40).enumerate().map(|(i, n)| item(1000 + i, n.clone())).collect();
+    if !running.is_empty() { add.push(Entry::Sep); }
+    add.push(item(1, "Browse…"));
+    m.push(Entry::Sub("Add App".into(), add));
     match menu_at(owner, m, at) {
         0 => None,
         1 => Some(RuleChoice::Browse),
@@ -880,11 +866,10 @@ pub fn rules_menu(owner: H, at: RECT, rules: &[kraken::settings::Rule], running:
 /// What an app switches to: a profile or a saved picture.
 pub fn target_menu(owner: H, at: RECT, app: &str, profiles: &[String], saved: &[kraken::settings::Saved]) -> Option<kraken::settings::Target> {
     use kraken::settings::Target;
-    let m = unsafe { CreatePopupMenu() };
-    item(m, GREYED, 0, &format!("While {app} runs, switch to:"));
-    for (i, p) in profiles.iter().enumerate() { item(m, 0, 100 + i, &format!("Profile: {p}")); }
-    if !profiles.is_empty() && !saved.is_empty() { item(m, SEPARATOR, 0, ""); }
-    for (i, s) in saved.iter().enumerate() { item(m, 0, 1000 + i, &format!("Picture: {}", s.path.rsplit(['\\', '/']).next().unwrap_or(&s.path))); }
+    let mut m = vec![grey(format!("While {app} runs, switch to:"))];
+    m.extend(profiles.iter().enumerate().map(|(i, p)| item(100 + i, format!("Profile: {p}"))));
+    if !profiles.is_empty() && !saved.is_empty() { m.push(Entry::Sep); }
+    m.extend(saved.iter().enumerate().map(|(i, s)| item(1000 + i, format!("Picture: {}", s.path.rsplit(['\\', '/']).next().unwrap_or(&s.path)))));
     match menu_at(owner, m, at) {
         0 => None,
         n if n >= 1000 => saved.get(n - 1000).map(|s| Target::Picture(s.path.clone())),
@@ -894,55 +879,35 @@ pub fn target_menu(owner: H, at: RECT, app: &str, profiles: &[String], saved: &[
 
 /// An hour of the day, for the night.
 pub fn hour_menu(owner: H, at: RECT, now: u32) -> Option<u32> {
-    let m = unsafe { CreatePopupMenu() };
-    for h in 0..24u32 { item(m, if h == now { CHECKED } else { 0 } | if h == 12 { 0x20 } else { 0 }, 100 + h as usize, &format!("{h:02}:00")); } // two columns
+    let mut m = vec![];
+    for h in 0..24u32 {
+        if h == 12 { m.push(Entry::Column); } // two columns
+        m.push(check(100 + h as usize, format!("{h:02}:00"), h == now));
+    }
     match menu_at(owner, m, at) { 0 => None, n => Some((n - 100) as u32) }
 }
 
 /// Opens the drop-down's menu under it and returns the choice.
 pub fn show_menu(owner: H, at: RECT, now: Show, deep_only: bool) -> Option<Show> {
-    unsafe {
-        let m = CreatePopupMenu();
-        for (i, n) in show_names(deep_only).iter().enumerate() {
-            const CHECKED: u32 = 8;
-            AppendMenuW(m, if i == now as usize { CHECKED } else { 0 }, i + 1, wide(n).as_ptr());
-        }
-        let mut p = POINT { x: at.l, y: at.b };
-        ClientToScreen(owner, &mut p);
-        const RETURN_CHOICE: u32 = 0x100;
-        let choice = TrackPopupMenu(m, RETURN_CHOICE, p.x, p.y, 0, owner, std::ptr::null());
-        DestroyMenu(m);
-        [Show::Picture, Show::Web, Show::Designer, Show::Temperature].get((choice as usize).wrapping_sub(1)).copied()
-    }
+    let m = show_names(deep_only).iter().enumerate().map(|(i, n)| check(i + 1, n.to_string(), i == now as usize)).collect();
+    [Show::Picture, Show::Web, Show::Designer, Show::Temperature].get(menu_at(owner, m, at).wrapping_sub(1)).copied()
 }
 /// What was picked in the menu of saved pictures.
 pub enum SavedChoice { Show(usize), Forget(usize) }
 
 /// Opens the menu of saved pictures under its button and returns the choice.
 pub fn saved_menu(owner: H, at: RECT, saved: &[kraken::settings::Saved], now: &str) -> Option<SavedChoice> {
-    const CHECKED: u32 = 8;
-    const GREYED: u32 = 1;
-    const SEPARATOR: u32 = 0x800;
-    const POPUP: u32 = 0x10;
-    unsafe {
-        let m = CreatePopupMenu();
-        let forget = CreatePopupMenu();
-        for (i, s) in saved.iter().enumerate() {
-            let name = s.path.rsplit(['\\', '/']).next().unwrap_or(&s.path).replace('&', "&&");
-            let gone = !std::path::Path::new(&s.path).is_file();
-            let flags = if s.path.eq_ignore_ascii_case(now) { CHECKED } else { 0 } | if gone { GREYED } else { 0 };
-            AppendMenuW(m, flags, i + 1, wide(&if gone { format!("{name} (missing)") } else { name.clone() }).as_ptr());
-            AppendMenuW(forget, 0, 100 + i, wide(&name).as_ptr());
-        }
-        AppendMenuW(m, SEPARATOR, 0, std::ptr::null());
-        AppendMenuW(m, POPUP, forget as usize, wide("Remove From Saved").as_ptr());
-        let mut p = POINT { x: at.l, y: at.b };
-        ClientToScreen(owner, &mut p);
-        const RETURN_CHOICE: u32 = 0x100;
-        let choice = TrackPopupMenu(m, RETURN_CHOICE, p.x, p.y, 0, owner, std::ptr::null()) as usize;
-        DestroyMenu(m); // and the submenu with it
-        match choice { 0 => None, 1..100 => Some(SavedChoice::Show(choice - 1)), _ => Some(SavedChoice::Forget(choice - 100)) }
+    let mut m = vec![];
+    let mut forget = vec![];
+    for (i, s) in saved.iter().enumerate() {
+        let name = s.path.rsplit(['\\', '/']).next().unwrap_or(&s.path).to_string();
+        let gone = !std::path::Path::new(&s.path).is_file();
+        m.push(if gone { grey(format!("{name} (missing)")) } else { check(i + 1, name.clone(), s.path.eq_ignore_ascii_case(now)) });
+        forget.push(item(100 + i, name));
     }
+    m.push(Entry::Sep);
+    m.push(Entry::Sub("Remove From Saved".into(), forget));
+    match menu_at(owner, m, at) { 0 => None, c @ 1..100 => Some(SavedChoice::Show(c - 1)), c => Some(SavedChoice::Forget(c - 100)) }
 }
 
 fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channel, s: &mut Speed, now: &str, temp: Option<f64>) -> (f32, bool) {

@@ -33,6 +33,10 @@ pub struct WNDCLASSW {
 }
 
 #[repr(C)]
+#[derive(Default)]
+pub struct MONITORINFO { pub size: u32, pub monitor: RECT, pub work: RECT, pub flags: u32 }
+
+#[repr(C)]
 pub struct PAINTSTRUCT { pub hdc: H, pub erase: i32, pub rc: RECT, pub restore: i32, pub inc: i32, pub reserved: [u8; 32] }
 
 #[repr(C)]
@@ -221,6 +225,10 @@ extern "system" {
     pub fn GetWindowTextLengthW(h: H) -> i32;
     pub fn SetFocus(h: H) -> H;
     pub fn IsWindow(h: H) -> i32;
+    pub fn GetForegroundWindow() -> H;
+    pub fn GetCapture() -> H;
+    pub fn MonitorFromPoint(p: POINT, flags: u32) -> H;
+    pub fn GetMonitorInfoW(m: H, info: *mut MONITORINFO) -> i32;
     pub fn GetLastInputInfo(i: *mut [u32; 2]) -> i32;
     pub fn EnumWindows(f: unsafe extern "system" fn(H, isize) -> i32, l: isize) -> i32;
     pub fn IsWindowVisible(h: H) -> i32;
