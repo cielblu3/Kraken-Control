@@ -28,7 +28,7 @@ It also runs the screen of the **DeepCool LT360 Vision**, and fans and lighting 
 - **Runs in the background:** starts with Windows if you like, with or without a tray icon.
 - **Screen schedule:** dim the screen or turn it off at night, or turn it off when the PC is idle.
 - **Update check:** once a day, the app asks GitHub whether a newer version is out and offers to open its download page. It can be turned off in Settings.
-- **Light:** 3 to 5 MB of memory in the background, measured in demo mode.
+- **Light:** in the background, about 5 to 15 MB of memory with a GIF, image or video on the screen, the liquid temperature or nothing. A web page or LCD Designer layout needs Microsoft Edge WebView2, which brings it to about 110 to 120 MB, and more while the Designer itself is open. Measured in demo mode (private memory of the app and its WebView2 processes), version 2.7.3.
 - **No account:** the only connection the app makes of its own is the update check, which sends nothing but its version. A web page you choose loads from the internet.
 
 ![The LCD Designer with a clock and gauges over a picture](screenshots/designer.png)
