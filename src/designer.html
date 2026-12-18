@@ -795,21 +795,39 @@ function draw(stage, L, W, H, editor) {
         make('span', '', top).textContent = e.label;
         if (e.value) num = make('span', '', top);
       }
+      // The range the line is fitted to, eased towards the readings' so the line does not jump when it changes.
+      let shownLo = null, shownHi = null, paintedAt = 0;
       const paintGraph = () => {
-        const all = HISTORY[e.sensor] || [], now = Date.now(), span = e.seconds * 1000;
+        const all = HISTORY[e.sensor] || [], span = e.seconds * 1000;
+        // Gliding, the graph runs a reading behind: the newest reading is drawn in over a second, not all at once.
+        const now = Date.now() - (e.flow ? 1000 : 0);
         // Smoothing averages each reading with the ones around it, then draws curves through them.
         const calm = { soft: 1, calmest: 3 }[e.smooth] || 0;
         let pts = all.filter(p => now - p[0] <= span + 2000 * (calm + 1));
         if (calm) pts = pts.map((p, i) => { const near = pts.slice(Math.max(0, i - calm), i + calm + 1); return [p[0], near.reduce((a, q) => a + q[1], 0) / near.length]; });
-        // The newest reading reaches the right edge, so the line moves on between readings.
-        if (pts.length && e.flow) pts = [...pts, [now, pts[pts.length - 1][1]]];
+        // Readings the head has not reached yet count for the range already, so it widens before the line gets there.
+        const ahead = pts.filter(p => p[0] > now).map(p => p[1]);
+        if (e.flow) {
+          // The line's head is where the reading was a second ago, between the two readings around that moment.
+          const after = pts.findIndex(p => p[0] > now);
+          if (after > 0) { const a = pts[after - 1], b = pts[after], k = (now - a[0]) / Math.max(1, b[0] - a[0]); pts = [...pts.slice(0, after), [now, a[1] + (b[1] - a[1]) * k]]; }
+          else if (after < 0 && pts.length) pts = [...pts, [now, pts[pts.length - 1][1]]];
+          else if (after === 0) pts = [];
+        }
         const last = pts.length ? pts[pts.length - 1][1] : null;
         if (num) num.textContent = shown(last, e, true);
         const c = tint({ ...e, heat: false }, last, 0);
         line.setAttribute('stroke', c); s1.setAttribute('stop-color', c); s2.setAttribute('stop-color', c);
         if (pts.length < 2) { line.setAttribute('d', ''); area.setAttribute('d', ''); return; }
         let lo = e.min, hi = e.max;
-        if (e.auto) { lo = Math.min(...pts.map(p => p[1])); hi = Math.max(...pts.map(p => p[1])); const pad = Math.max(1, (hi - lo) * 0.15); lo -= pad; hi += pad; }
+        if (e.auto) {
+          const seen = [...pts.filter(p => now - p[0] <= span).map(p => p[1]), ...ahead];
+          lo = Math.min(...seen); hi = Math.max(...seen); const pad = Math.max(1, (hi - lo) * 0.15); lo -= pad; hi += pad;
+          const t = performance.now(), k = shownLo === null ? 1 : 1 - Math.exp(-(t - paintedAt) / 350);
+          paintedAt = t;
+          shownLo = shownLo === null ? lo : shownLo + (lo - shownLo) * k; shownHi = shownHi === null ? hi : shownHi + (hi - shownHi) * k;
+          lo = shownLo; hi = shownHi;
+        }
         if (hi <= lo) hi = lo + 1;
         const top = e.value || e.label ? Math.min(h * 0.6, h * 0.28 * e.textSize) : sw;
         const xy = pts.map(p => [w - (now - p[0]) / span * w, top + (1 - clamp((p[1] - lo) / (hi - lo), 0, 1)) * (h - top - sw)]);
@@ -829,8 +847,9 @@ function draw(stage, L, W, H, editor) {
       // Between readings the line glides left while the graph is on the page, drawn again only once it has moved
       // half a pixel (at most 30 times a second), so a graph of minutes costs a few drawings a second.
       if (e.flow) {
-        const every = Math.max(33, e.seconds * 1000 / (w * 2));
-        if (every <= 500) drawnMoving = true;
+        // Up and down it moves as readings come in too, so at least 10 times a second.
+        const every = Math.max(33, Math.min(100, e.seconds * 1000 / (w * 2)));
+        drawnMoving = true;
         if (every > 50) { const go = () => { if (!d.isConnected) return; paintGraph(); setTimeout(go, every); }; setTimeout(go, every); }
         else { let last = 0; const go = t => { if (!d.isConnected && last) return; if (t - last >= every) { last = t; paintGraph(); } requestAnimationFrame(go); }; requestAnimationFrame(go); }
       }

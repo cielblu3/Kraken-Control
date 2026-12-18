@@ -9,6 +9,7 @@
 - **Dark menus:** the Show, Profile and tray menus are dark like the rest of the app.
 - **Less GPU use in the LCD Designer:** a graph is drawn again only when its line has moved by half a pixel, so a graph of minutes redraws a few times a second instead of 30, and the designer stops drawing while it is minimised.
 - **The LCD Designer no longer stays black** after part of WebView2 stops: the designer's page loads again by itself, and if WebView2 as a whole stopped, it is started again with the screen and the designer, without restarting the app.
+- **Graphs glide instead of jumping:** with Scroll Smoothly on, a graph runs a second behind and draws each new reading in over that second, and its range widens and narrows gradually instead of jumping. Such a graph keeps the cooler's screen at the chosen frame rate; turn Scroll Smoothly off to save the graphics card.
 - **Graphs:** can show as little as the last 5 seconds, draw curved lines with three levels of smoothing, and scroll smoothly between readings.
 - **Gauge units** can have their own colour and size.
 - **Yuji Syuku font** comes with the app for the LCD Designer, and shows on the cooler's screen too.
