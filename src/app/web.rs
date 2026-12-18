@@ -752,16 +752,16 @@ unsafe extern "system" fn screen_proc(h: H, msg: u32, w: usize, l: isize) -> isi
     0
 }
 
-/// Seconds without input after which Windows turns the display off or goes to sleep, whichever
-/// comes first, as the power plan in use says for mains or battery. 0 when it does neither.
-fn windows_idle_limit() -> u32 {
+/// Seconds without input after which Windows turns the display off, and after which it sleeps,
+/// as the power plan in use says for mains or battery. 0 for never.
+fn windows_idle_limits() -> (u32, u32) {
     const VIDEO: GUID = GUID(0x7516b95f, 0xf776, 0x4464, [0x8c, 0x53, 0x06, 0x16, 0x7f, 0x40, 0xcc, 0x99]);
     const VIDEO_OFF: GUID = GUID(0x3c0bc021, 0xc8a8, 0x4e07, [0xa9, 0x73, 0x6b, 0x14, 0xcb, 0xcb, 0x2b, 0x7e]);
     const SLEEP: GUID = GUID(0x238c9fa8, 0x0aad, 0x41ed, [0x83, 0xf4, 0x97, 0xbe, 0x24, 0x2c, 0x8f, 0x20]);
     const SLEEP_AFTER: GUID = GUID(0x29f6c1db, 0x86da, 0x48c5, [0x9f, 0xdb, 0xf2, 0xb6, 0x7b, 0x1f, 0x44, 0xda]);
     unsafe {
         let mut scheme: *mut GUID = null_mut();
-        if PowerGetActiveScheme(0, &mut scheme) != 0 || scheme.is_null() { return 0; }
+        if PowerGetActiveScheme(0, &mut scheme) != 0 || scheme.is_null() { return (0, 0); }
         let mut power = [1u8; 12];
         let battery = GetSystemPowerStatus(&mut power) != 0 && power[0] == 0;
         let read = |sub: &GUID, setting: &GUID| {
@@ -769,32 +769,79 @@ fn windows_idle_limit() -> u32 {
             let r = if battery { PowerReadDCValueIndex(0, scheme, sub, setting, &mut v) } else { PowerReadACValueIndex(0, scheme, sub, setting, &mut v) };
             if r == 0 { v } else { 0 }
         };
-        let limits = [read(&VIDEO, &VIDEO_OFF), read(&SLEEP, &SLEEP_AFTER)];
+        let limits = (read(&VIDEO, &VIDEO_OFF), read(&SLEEP, &SLEEP_AFTER));
         LocalFree(scheme as Ptr);
-        limits.into_iter().filter(|s| *s > 0).min().unwrap_or(0)
+        limits
     }
+}
+
+/// What every program together asks of Windows now: 1 keep running, 2 keep the display on, 0x40 away mode.
+fn requested() -> u32 {
+    let mut state = 0u32;
+    const SYSTEM_EXECUTION_STATE: i32 = 16;
+    unsafe { CallNtPowerInformation(SYSTEM_EXECUTION_STATE, null_mut(), 0, &mut state as *mut u32 as Ptr, 4) };
+    state
+}
+
+thread_local! {
+    /// While the page is closed: the display was turned off, and sleep was asked for.
+    static DONE: Cell<(bool, bool)> = const { Cell::new((false, false)) };
 }
 
 /// A playing video and the pictures taken of the page each make the browser keep the display on,
 /// which keeps Windows from sleeping too. Hiding the page was not enough for either, so shortly
 /// before Windows would turn the display off or sleep, the page is closed; its window and timers stay,
 /// and the cooler keeps its last picture. Any input opens the page again.
+/// Windows starts counting again from when the page lets go, which would make the display go off
+/// and the PC sleep at about twice the time set. So when the time set has passed with no input and
+/// no other program keeps the display on (or the PC awake), the app turns the display off (or puts
+/// the PC to sleep) itself, as Windows would have.
 fn check_idle() {
-    let limit = windows_idle_limit();
+    let (display, sleep) = windows_idle_limits();
+    let first = [display, sleep].into_iter().filter(|s| *s > 0).min().unwrap_or(0);
     let mut info = [8u32, 0];
     let idle = unsafe { if GetLastInputInfo(&mut info) != 0 { GetTickCount().wrapping_sub(info[1]) / 1000 } else { 0 } };
     // Checked every 5 seconds: 10 early, so nothing is held when the time comes.
-    let asleep = limit > 0 && idle + 10 >= limit;
-    if asleep == ASLEEP.get() { return; }
-    ASLEEP.set(asleep);
-    log(if asleep { "Web page: closed until there is input, so Windows can turn the display off and sleep" } else { "Web page: opened again" });
-    if asleep {
-        let v = with(|s| s.screen.take());
-        close(v);
-        CAPTURING.set(false); // a picture being taken is never finished once its view is closed
-    } else {
-        rebuild_screen();
+    let asleep = first > 0 && idle + 10 >= first;
+    if asleep != ASLEEP.get() {
+        ASLEEP.set(asleep);
+        DONE.set((false, false));
+        log(&if asleep { format!("Web page: closed after {idle} s without input, so Windows can turn the display off ({display} s) and sleep ({sleep} s)") }
+            else { format!("Web page: opened again, input {idle} s ago") });
+        if asleep {
+            let v = with(|s| s.screen.take());
+            close(v);
+            CAPTURING.set(false); // a picture being taken is never finished once its view is closed
+        } else {
+            rebuild_screen();
+            return;
+        }
     }
+    if !asleep { return; }
+    let (mut off, mut slept) = DONE.get();
+    if display > 0 && idle >= display && !off {
+        off = true;
+        let wanted = requested();
+        if wanted & 2 == 0 {
+            log("Web page: turning the display off, as Windows would have by now");
+            const WM_SYSCOMMAND: u32 = 0x112;
+            const SC_MONITORPOWER: usize = 0xF170;
+            unsafe { PostMessageW(0xFFFF, WM_SYSCOMMAND, SC_MONITORPOWER, 2) };
+        } else {
+            log(&format!("Web page: another program keeps the display on ({wanted:#x})"));
+        }
+    }
+    if sleep > 0 && idle >= sleep && !slept {
+        slept = true;
+        let wanted = requested();
+        if wanted & (1 | 2 | 0x40) == 0 {
+            log("Web page: sleeping, as Windows would have by now");
+            unsafe { SetSuspendState(0, 0, 0) };
+        } else {
+            log(&format!("Web page: another program keeps the PC awake ({wanted:#x})"));
+        }
+    }
+    DONE.set((off, slept));
 }
 
 /// Takes a picture of the page when the cooler is ready for one.

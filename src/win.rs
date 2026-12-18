@@ -377,6 +377,8 @@ on_demand! { "powrprof.dll";
     fn PowerGetActiveScheme(root: H, scheme: *mut *mut GUID) -> u32;
     fn PowerReadACValueIndex(root: H, scheme: *const GUID, sub: *const GUID, setting: *const GUID, v: *mut u32) -> u32;
     fn PowerReadDCValueIndex(root: H, scheme: *const GUID, sub: *const GUID, setting: *const GUID, v: *mut u32) -> u32;
+    fn CallNtPowerInformation(level: i32, input: Ptr, input_len: u32, output: Ptr, output_len: u32) -> i32;
+    fn SetSuspendState(hibernate: u8, force: u8, no_wake_events: u8) -> u8;
 }
 
 on_demand! { "dwmapi.dll";
