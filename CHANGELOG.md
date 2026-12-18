@@ -6,6 +6,7 @@
 - **Sizes match:** Size is now how tall the digits are for every reading, so a Number and a gauge of the same size show the same digits. Saved layouts are converted and look as before.
 - **Backgrounds and text no longer turn black after resizing** the LCD Designer or Web Integration window. Web pages now draw in a GPU process of their own, which WebView2 starts again by itself if the graphics card resets, instead of inside its main process, where nothing could recover.
 - **Much less GPU use for still layouts:** a designer layout where nothing moves by itself (no video, GIF, animation, slideshow or fast graph) is pictured for the cooler twice a second instead of at the chosen frame rate. Readings change once a second, so it looks the same.
+- **Diagnostic log can be turned off:** Settings has "Keep a Diagnostic Log", on for a new install. Turned off, nothing is written and the old log is removed.
 - **Drop-downs match the LCD Designer's:** the Show, Profile, Apps, saved pictures, night hours and tray menus are now drawn by the app, like the Designer's drop-downs: a dark rounded panel, the chosen item ticked in the accent colour. They work with the mouse and the arrow keys.
 - **LCD Designer:** the picture button says "Change" (or "Choose"), which fits in the button.
 - **Less GPU use in the LCD Designer:** a graph is drawn again only when its line has moved by half a pixel, so a graph of minutes redraws a few times a second instead of 30, and the designer stops drawing while it is minimised.

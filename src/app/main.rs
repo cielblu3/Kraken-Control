@@ -185,7 +185,8 @@ fn main() {
     if demo { let _ = FOLDER.set(std::env::temp_dir().join(format!("KrakenControlDemo{}", other.as_deref().unwrap_or("")))); }
     std::panic::set_hook(Box::new(|e| {
         log(&format!("Crash: {e}"));
-        message(0, &format!("Kraken Control ran into a problem and has to close.\n\nDetails: {}", log_path().display()), "Kraken Control", 0x10);
+        let details = if kraken::util::LOGGING.load(std::sync::atomic::Ordering::Relaxed) { format!("\n\nDetails: {}", log_path().display()) } else { String::new() };
+        message(0, &format!("Kraken Control ran into a problem and has to close.{details}"), "Kraken Control", 0x10);
     }));
     unsafe {
         let show = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("KrakenControl.Show{suffix}")).as_ptr());
@@ -197,6 +198,7 @@ fn main() {
             return;
         }
         let quit = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("{}{suffix}", kraken::install::QUIT_EVENT)).as_ptr());
+        kraken::util::LOGGING.store(Settings::load().log, std::sync::atomic::Ordering::Relaxed);
         log(&format!("Started, version {}, Windows {}{}", kraken::VERSION, diag::windows_version(), if demo { ", demo" } else { "" }));
         start(demo, demo && has("--lt360"), demo && has("--no-kraken"));
         if demo && has("--update-test") { with_app(|a| { a.tell.send(Msg::Update("v9.9.9".into())); Act::None }); }

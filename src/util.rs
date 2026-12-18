@@ -3,6 +3,7 @@
 use crate::win::*;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() }
@@ -36,7 +37,11 @@ pub fn folder() -> &'static PathBuf {
 
 pub fn log_path() -> PathBuf { folder().join("log.txt") }
 
+/// Off when the user turned the diagnostic log off in Settings: nothing is written then.
+pub static LOGGING: AtomicBool = AtomicBool::new(true);
+
 pub fn log(message: &str) {
+    if !LOGGING.load(Ordering::Relaxed) { return; }
     static LAST: Mutex<String> = Mutex::new(String::new());
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if *last == message { return; } // the reconnect loop would repeat itself every few seconds

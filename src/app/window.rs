@@ -40,6 +40,7 @@ const FROM: u32 = 615;
 const TO: u32 = 616;
 const IDLE: u32 = 620;
 const UPDATES: u32 = 625;
+const LOG: u32 = 626;
 const OVERLAY: u32 = 630;
 const GET_UPDATE: u32 = 910;
 const NAV: u32 = 920;
@@ -716,7 +717,7 @@ fn general_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let (x, iw) = (at.x + 18.0, at.w - 36.0);
     let hidden = "The tray icon is hidden. To open this window again, start Kraken Control once more. It will not start twice.";
     let note = if a.settings.show_tray { 0.0 } else { w.ui.c.measure(hidden, Font::Normal, Some(iw)).1 + 10.0 };
-    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + 4.0 * 36.0 + note + 14.0 + 35.0 + 12.0 + 18.0 + 16.0);
+    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + 5.0 * 36.0 + note + 14.0 + 35.0 + 12.0 + 18.0 + 16.0);
     let u = &mut w.ui;
     u.card(card);
     let mut y = at.y + 18.0;
@@ -734,6 +735,12 @@ fn general_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     y += 36.0;
     if note > 0.0 { u.note(x, y, iw, hidden, WARN, Align::Left); y += note; }
     if u.checkbox(UPDATES, x, y, "Check for Updates", &mut a.settings.check_updates).0 { a.save_soon(); if !a.settings.check_updates { a.update = None; } }
+    y += 36.0;
+    if u.checkbox(LOG, x, y, "Keep a Diagnostic Log", &mut a.settings.log).0 {
+        a.save_soon();
+        kraken::util::LOGGING.store(a.settings.log, std::sync::atomic::Ordering::Relaxed);
+        if a.settings.log { kraken::util::log("Diagnostic log turned on"); } else { let _ = std::fs::remove_file(kraken::util::log_path()); }
+    }
     y += 36.0 + 14.0;
     let qw = 80.0;
     if u.button(REPORT, rc(x, y, iw - qw - 10.0, 35.0), w.report_label, Some(RAISED)) { *act = Act::CopyReport; }
