@@ -12,7 +12,15 @@ fn main() {
         return;
     }
     let mut fonts = Fonts::new();
+    let t = std::time::Instant::now();
     fonts.load_system();
+    let fam = fonts.families();
+    eprintln!("{} font families in {:?}; Bahnschrift there: {}, Segoe UI there: {}", fam.len(), t.elapsed(), fam.iter().any(|f| f == "Bahnschrift"), fam.iter().any(|f| f == "Segoe UI"));
+    for f in ["Bahnschrift", "Segoe UI", "Bahnschrift Condensed", "Nope"] {
+        let p = fonts.pick(f, 700.0, false);
+        let s = fonts.shape("62°", p, 100.0, 0.0);
+        eprintln!("{f}: {:?} width {} glyphs {:?} outline {}", p, s.width, s.glyphs.iter().map(|g| g.glyph).collect::<Vec<_>>(), fonts.outline(&s, 0.0, 100.0).is_some());
+    }
     let mut r = Renderer::new(fonts);
     r.set_time(Some(200_000.0));
     if std::env::var("DEMO").is_ok() { r.demo_readings(); }
@@ -29,5 +37,26 @@ fn main() {
         let mut out = format!("P6 {w} {h} 255\n").into_bytes();
         for p in px.data().chunks_exact(4) { out.extend_from_slice(&p[..3]); }
         std::fs::write(format!("{dir}/{name}.ppm"), out).unwrap();
+        std::fs::write(format!("{dir}/{name}.bmp"), bmp(&px)).unwrap();
     }
+}
+
+/// A 24-bit BMP file of the picture, which every Windows tool opens.
+fn bmp(px: &Pixmap) -> Vec<u8> {
+    let (w, h) = (px.width() as usize, px.height() as usize);
+    let row = (w * 3 + 3) & !3;
+    let size = 54 + row * h;
+    let mut b = vec![0u8; size];
+    b[0] = b'B'; b[1] = b'M';
+    b[2..6].copy_from_slice(&(size as u32).to_le_bytes());
+    b[10] = 54; b[14] = 40;
+    b[18..22].copy_from_slice(&(w as i32).to_le_bytes());
+    b[22..26].copy_from_slice(&(h as i32).to_le_bytes());
+    b[26] = 1; b[28] = 24;
+    let d = px.data();
+    for y in 0..h {
+        let o = 54 + (h - 1 - y) * row;
+        for x in 0..w { let i = (y * w + x) * 4; b[o + x * 3] = d[i + 2]; b[o + x * 3 + 1] = d[i + 1]; b[o + x * 3 + 2] = d[i]; }
+    }
+    b
 }
