@@ -192,7 +192,7 @@ fn decode(path: &Path) -> Result<Video, String> {
         set_guid(want.0, &MT_MAJOR_TYPE, &MEDIATYPE_VIDEO);
         set_guid(want.0, &MT_SUBTYPE, &FORMAT_RGB32);
         let hr = method::<unsafe extern "system" fn(Ptr, u32, Ptr, Ptr) -> Hr>(r, 7)(r, FIRST_VIDEO, null_mut(), want.0);
-        if hr < 0 { return Err(format!("Windows cannot play this kind of video ({hr:#x}). H.264 MP4 files work.")); }
+        if hr < 0 { return Err(format!("Windows cannot play this kind of video ({hr:#x}). H.264 MP4 files always work; WebM needs the free VP9 Video Extensions from the Microsoft Store.")); }
         let (mut w, mut h, mut stride) = frame_size(r)?;
         let read = method::<unsafe extern "system" fn(Ptr, u32, u32, *mut u32, *mut u32, *mut i64, *mut Ptr) -> Hr>(r, 9);
         let (mut jpegs, mut times, mut bytes, mut cut, mut size) = (vec![], vec![], 0usize, false, (0, 0));
