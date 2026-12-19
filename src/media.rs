@@ -63,9 +63,30 @@ impl MediaFile {
         let i = frame.min(v.jpegs.len() - 1);
         let mut last = last.borrow_mut();
         if last.as_ref().is_none_or(|l| l.0 != i) {
-            match MediaFile::from_bytes(&v.jpegs[i]) { Ok(m) => *last = Some((i, Box::new(m))), Err(_) => *last = None }
+            match MediaFile::from_bytes(&v.jpegs[i]).map(MediaFile::unpacked) { Ok(m) => *last = Some((i, Box::new(m))), Err(_) => *last = None }
         }
         match last.as_ref() { Some((_, m)) => f(m, 0), None => f(&MediaFile::blank(self.width, self.height), 0) }
+    }
+
+    /// The picture as plain pixels in memory. Drawing a JPEG scaled straight from its file makes Windows unpack it
+    /// many times over (about 50 ms for a 640 x 640 frame, against 3 ms this way).
+    fn unpacked(self) -> MediaFile {
+        const RGB32: i32 = 0x22009;
+        const WRITE: u32 = 2;
+        const READ_INTO_OWN: u32 = 1 | 4;
+        unsafe {
+            let (w, h) = (self.width as i32, self.height as i32);
+            let mut image = null_mut();
+            if GdipCreateBitmapFromScan0(w, h, 0, RGB32, null_mut(), &mut image) != 0 || image.is_null() { return self; }
+            let plain = MediaFile { image, stream: null_mut(), dimension: GUID::default(), width: self.width, height: self.height, delays: vec![10], video: None };
+            let mut to = BitmapData { w: 0, h: 0, stride: 0, format: 0, scan0: null_mut(), reserved: 0 };
+            let r = [0, 0, w, h];
+            if GdipBitmapLockBits(plain.image, &r, WRITE, RGB32, &mut to) != 0 { return self; }
+            let mut from = BitmapData { w: w as u32, h: h as u32, stride: to.stride, format: RGB32, scan0: to.scan0, reserved: 0 };
+            let ok = GdipBitmapLockBits(self.image, &r, READ_INTO_OWN, RGB32, &mut from) == 0 && GdipBitmapUnlockBits(self.image, &mut from) == 0;
+            GdipBitmapUnlockBits(plain.image, &mut to);
+            if ok { plain } else { self }
+        }
     }
 
     /// Nothing to draw, for a frame that could not be read.
@@ -165,22 +186,30 @@ impl MediaFile {
         const PARGB32: i32 = 0xE200B;
         let format = if alpha { PARGB32 } else { RGB32 };
         const HIGH_QUALITY_BICUBIC: i32 = 7;
-        const BILINEAR: i32 = 3;
         const HIGH_QUALITY: i32 = 2;
         const TILE_FLIP_XY: i32 = 3;
         const PIXELS: i32 = 2;
-        // A video's frames go by too fast to see the finer scaling, which costs several times as much.
-        let smooth = if self.video.is_some() { BILINEAR } else { HIGH_QUALITY_BICUBIC };
         px.clear();
         px.resize(w * h, 0);
         self.with_frame(frame, |m, frame| unsafe {
             if m.image.is_null() { return; }
             if m.frames() > 1 { GdipImageSelectActiveFrame(m.image, &m.dimension, frame as u32); }
             let (iw, ih) = (m.width as f64, m.height as f64);
+            // A video's frames are copied or scaled here: Windows' own scaling takes 30 to 100 ms for each.
+            if self.video.is_some() && fw / w as f64 <= 2.0 && fh / h as f64 <= 2.0 {
+                const READ: u32 = 1;
+                let mut d = BitmapData { w: 0, h: 0, stride: 0, format: 0, scan0: null_mut(), reserved: 0 };
+                if GdipBitmapLockBits(m.image, &[0, 0, m.width as i32, m.height as i32], READ, RGB32, &mut d) == 0 {
+                    let fits = d.stride == d.w as i32 * 4;
+                    if fits { scale(std::slice::from_raw_parts(d.scan0 as *const u32, d.w as usize * d.h as usize), d.w as usize, d.h as usize, (left, top, fw, fh), px, w, h); }
+                    GdipBitmapUnlockBits(m.image, &mut d);
+                    if fits { return; }
+                }
+            }
             let (mut bmp, mut g, mut attr) = (null_mut(), null_mut(), null_mut());
             GdipCreateBitmapFromScan0(w as i32, h as i32, w as i32 * 4, format, px.as_mut_ptr() as *mut u8, &mut bmp);
             GdipGetImageGraphicsContext(bmp, &mut g);
-            GdipSetInterpolationMode(g, smooth);
+            GdipSetInterpolationMode(g, HIGH_QUALITY_BICUBIC);
             GdipSetPixelOffsetMode(g, HIGH_QUALITY);
             GdipCreateImageAttributes(&mut attr);
             GdipSetImageAttributesWrapMode(attr, TILE_FLIP_XY, 0, 0); // avoids dark fringes at the edges
@@ -212,6 +241,45 @@ impl MediaFile {
             }
         };
         self.draw_as(frame, w, h, rect, px, true);
+    }
+}
+
+/// Scales the part of `src` (sw x sh pixels) from `left`, `top`, `fw` by `fh` to w x h opaque pixels, blending neighbours.
+/// What lies outside the picture is left as it is in `out`.
+fn scale(src: &[u32], sw: usize, sh: usize, (left, top, fw, fh): (f64, f64, f64, f64), out: &mut [u32], w: usize, h: usize) {
+    const OPAQUE: u32 = 0xFF00_0000;
+    // For each pixel: the two neighbours it lies between and how far along, in 256ths; None outside the picture.
+    let spots = |n: usize, from: f64, len: f64, size: usize| -> Vec<Option<(usize, usize, u32)>> {
+        (0..n).map(|i| {
+            let p = from + (i as f64 + 0.5) * len / n as f64;
+            if p < 0.0 || p > size as f64 { return None; }
+            let q = ((p - 0.5).clamp(0.0, (size - 1) as f64) * 256.0).round() as usize;
+            Some((q >> 8, ((q >> 8) + 1).min(size - 1), (q & 255) as u32))
+        }).collect()
+    };
+    let mix = |a: u32, b: u32, f: u32| {
+        let rb = ((a & 0xFF00FF) * (256 - f) + (b & 0xFF00FF) * f) >> 8 & 0xFF00FF;
+        let g = ((a >> 8 & 0xFF) * (256 - f) + (b >> 8 & 0xFF) * f) & 0xFF00;
+        rb | g
+    };
+    let (xs, ys) = (spots(w, left, fw, sw), spots(h, top, fh, sh));
+    let Some(first) = xs.iter().position(|x| x.is_some()) else { return };
+    let xs: Vec<_> = xs.into_iter().flatten().collect();
+    let same = xs.iter().enumerate().all(|(i, x)| x.2 == 0 && x.0 == xs[0].0 + i);
+    let row = |y: usize, to: &mut Vec<u32>| {
+        let s = &src[y * sw..(y + 1) * sw];
+        to.clear();
+        if same { to.extend_from_slice(&s[xs[0].0..xs[0].0 + xs.len()]); } else { to.extend(xs.iter().map(|&(a, b, f)| mix(s[a], s[b], f))); }
+    };
+    // The two source rows last scaled across are kept: enlarging, most rows use them again.
+    let (mut a, mut b, mut at) = (vec![], vec![], (usize::MAX, usize::MAX));
+    for (y, spot) in ys.iter().enumerate() {
+        let Some((y0, y1, f)) = *spot else { continue };
+        if at.0 != y0 { if at.1 == y0 { std::mem::swap(&mut a, &mut b); at = (y0, usize::MAX); } else { row(y0, &mut a); at.0 = y0; } }
+        let to = &mut out[y * w + first..y * w + first + xs.len()];
+        if f == 0 { for (o, p) in to.iter_mut().zip(&a) { *o = p | OPAQUE; } continue; }
+        if at.1 != y1 { row(y1, &mut b); at.1 = y1; }
+        for ((o, &p), &q) in to.iter_mut().zip(&a).zip(&b) { *o = mix(p, q, f) | OPAQUE; }
     }
 }
 

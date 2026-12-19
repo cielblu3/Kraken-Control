@@ -402,6 +402,13 @@ fn videos() {
     assert!(near(px[100 * 200 + 100], 0xFF0000), "first frame red: {:06x}", px[100 * 200 + 100]);
     m.render(m.frames() - 1, 200, Area::FILLED, 0, &mut px);
     assert!(near(px[100 * 200 + 100], 0x0000FF), "last frame blue: {:06x}", px[100 * 200 + 100]);
+    // Same size, enlarged, cut to a square, and whole with see-through bars above and below.
+    for (w, h, fit) in [(320, 240, 2u8), (500, 375, 0), (300, 300, 0), (300, 300, 1), (200, 150, 0)] {
+        m.render_alpha(0, w, h, fit, &mut px);
+        assert_eq!(px.len(), w * h);
+        for (x, y) in [(0, h / 2), (w - 1, h / 2), (w / 2, h / 2)] { let p = px[y * w + x]; assert!(p >> 24 == 255 && near(p, 0xFF0000), "{w}x{h} fit {fit}: {p:08x}"); }
+        assert_eq!(px[0] == 0 && px[w * h - 1] == 0, fit == 1, "bars only when whole");
+    }
     let r = encode(&m, Area::FILLED, 0, DEFAULT_LIMIT, &mut |_| true).unwrap();
     assert_eq!(r.kind, LcdKind::Gif, "the Kraken gets it as a GIF");
     std::fs::write(dir().join("broken.mp4"), b"not a video").unwrap();
