@@ -332,6 +332,7 @@ impl Ed {
         let key = format!("{}|{w}x{h}|{}", text_of(l), self.round);
         if !self.thumbs.contains_key(&key) {
             let Some(mut pm) = Pixmap::new(w, h) else { return };
+            self.r.unit = w as f32 / self.sw.max(1.0);
             self.r.picture_of(l, &mut pm, &mut self.media, kraken_lcd::Clock { year: 2026, month: 1, day: 5, weekday: 1, hour: 14, minute: 5, second: 0 });
             let px = pm.data().chunks_exact(4).map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect();
             if self.thumbs.len() > 80 { self.thumbs.clear(); }
@@ -350,7 +351,7 @@ impl Ed {
         let cw = (w - 12.0) / 3.0;
         let mut picked = None;
         for (n, (l, name, on)) in items.iter().enumerate() {
-            let r = rc(x + (n % 3) as f32 * (cw + 6.0), *y + (n / 3) as f32 * 104.0, cw, 98.0);
+            let r = rc(x + (n % 3) as f32 * (cw + 6.0), *y + (n / 3) as f32 * 116.0, cw, 110.0);
             let id = base + n as u32;
             if self.ui.press(id, r) { picked = Some(n); }
             if self.ui.draws(r) {
@@ -363,11 +364,11 @@ impl Ed {
                 let rad = if self.round { tw.min(th) / 2.0 } else { 5.0 };
                 self.ui.c.round(edge.grow(2.0), rad + 2.0, if *on { ACCENT } else { 0x2A3038 }, 1.0);
                 self.thumb(l, t);
-                self.ui.c.text(rc(r.x + 2.0, r.y + 76.0, r.w - 4.0, 16.0), name, Font::Small, if *on { ON_SOFT } else { mix(SOFT2, TEXT2, lit) }, Align::Center, false);
+                self.ui.c.text(rc(r.x + 2.0, r.y + 76.0, r.w - 4.0, 30.0), name, Font::Small, if *on { ON_SOFT } else { mix(SOFT2, TEXT2, lit) }, Align::Center, true);
                 self.ui.ring(id, r, 8.0);
             }
         }
-        *y += ((items.len() + 2) / 3) as f32 * 104.0 + 6.0;
+        *y += ((items.len() + 2) / 3) as f32 * 116.0 + 6.0;
         picked
     }
 

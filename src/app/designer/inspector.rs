@@ -242,11 +242,11 @@ impl Ed {
     fn field_row(&mut self, id: u32, f: &'static Field, e: &Element, x: f32, y: &mut f32, w: f32, mixed: bool, bg: bool) {
         let cx = x + 100.0;
         let cw = w - 100.0;
-        let row_h = 28.0;
+        let row_h: f32 = 28.0;
         let top = *y + 3.0;
-        let label_r = rc(x, top, 92.0, row_h);
+        let lines = self.ui.c.measure(f.name, Font::Normal, Some(92.0)).1;
+        let label_r = rc(x, top, 92.0, row_h.max(lines + 4.0));
         if self.ui.draws(label_r) {
-            let lines = self.ui.c.measure(f.name, Font::Normal, Some(92.0)).1;
             self.ui.c.text(rc(x, top + ((row_h - lines) / 2.0).max(0.0), 92.0, lines + 2.0), f.name, Font::Normal, MUTED2, Align::Left, true);
             if mixed { self.ui.c.text(rc(x, top + row_h - 6.0, 92.0, 12.0), "(mixed)", Font::Small, WARN, Align::Left, false); }
         }
@@ -340,7 +340,7 @@ impl Ed {
                 h = yy + row_h - top;
             }
         }
-        *y += h.max(row_h) + 6.0 + if mixed { 4.0 } else { 0.0 };
+        *y += h.max(row_h).max(lines + 6.0) + 6.0 + if mixed { 4.0 } else { 0.0 };
     }
 
     fn foot(&mut self, r: Rc) {

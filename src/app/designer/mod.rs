@@ -736,14 +736,17 @@ impl Ed {
         f = f.min(2048.0 / self.sw.max(self.sh)).max(0.05);
         let (w, h) = ((self.sw * f).round().max(1.0) as u32, (self.sh * f).round().max(1.0) as u32);
         let Some(mut px) = Pixmap::new(w, h) else { return };
+        self.r.unit = f;
         let drawn = self.r.draw(&self.l, &mut px, &mut self.media, native::local_time());
         self.moving = drawn.moving || self.media.waiting();
+        // Graphs that scroll are smooth enough at 8 frames a second here; animations and videos get 25.
+        let gap = if drawn.lively || self.media.waiting() { 40 } else { 125 };
         self.stage = px.data().chunks_exact(4).map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect();
         self.stage_wh = (w as usize, h as usize);
         let k = self.sw / w as f32;
         self.boxes = self.r.boxes.iter().map(|b| b.map(|(bw, bh)| (bw * k, bh * k))).collect();
         self.stage_dirty = false;
-        unsafe { if self.moving { SetTimer(self.hwnd, T_ANIM, 40, 0); } else { KillTimer(self.hwnd, T_ANIM); } }
+        unsafe { if self.moving { SetTimer(self.hwnd, T_ANIM, gap, 0); } else { KillTimer(self.hwnd, T_ANIM); } }
     }
 
     // ---- one pass over all controls: an event, or drawing ----
@@ -874,13 +877,16 @@ impl Ed {
     }
 
     /// The window closes: unsaved changes are saved first, given up, or it stays open.
+    /// Closes the window once the current message is done (the editor is in use until then).
+    fn close_soon(&self) { unsafe { PostMessageW(self.hwnd, WM_APP + 1, 0, 0) }; }
+
     fn closing(&mut self) {
         self.commit_edit();
-        if !self.dirty() { close_soon(); return; }
+        if !self.dirty() { self.close_soon(); return; }
         const YES_NO_CANCEL_WARN: u32 = 3 | 0x30;
         match unsafe { MessageBoxW(self.hwnd, wide("The layout has changes that are not saved. Save them before closing?").as_ptr(), wide("LCD Designer").as_ptr(), YES_NO_CANCEL_WARN) } {
             6 => self.save("close"),
-            7 => close_soon(),
+            7 => self.close_soon(),
             _ => {}
         }
     }
@@ -893,8 +899,6 @@ impl Ed {
 }
 
 /// Closes the window after the message being handled.
-fn close_soon() { unsafe { PostMessageW(window_now(), WM_APP + 1, 0, 0) }; }
-fn window_now() -> H { ED.with(|e| e.try_borrow().ok().and_then(|e| e.as_ref().map(|e| e.hwnd))).unwrap_or(0) }
 
 fn new_group() -> String {
     static N: Mutex<u64> = Mutex::new(0);

@@ -326,7 +326,7 @@ impl Ed {
         self.commit_edit();
         let (ww, wh) = self.ui.size();
         let search = opts.len() > 12;
-        let width = anchor.w.max(if fonts { 240.0 } else { 0.0 }).max(opts.iter().map(|o| self.ui.c.measure(&o.1, Font::Normal, None).0 + 44.0).fold(0.0, f32::max).min(320.0));
+        let width = anchor.w.max(if fonts { 300.0 } else { 0.0 }).max(opts.iter().map(|o| self.ui.c.measure(&o.1, Font::Normal, None).0 * if fonts { 1.25 } else { 1.0 } + 44.0).fold(0.0, f32::max).min(if fonts { 420.0 } else { 320.0 }));
         let full = opts.len() as f32 * ROW + 8.0 + if search { 36.0 } else { 0.0 };
         let below = wh - anchor.bottom() - 8.0;
         let above = anchor.y - 8.0;

@@ -43,6 +43,8 @@ pub fn size(w: u32, h: u32) -> Option<IntSize> { IntSize::from_wh(w, h) }
 pub struct Drawn {
     /// Something moves by itself, so the layout should be drawn again soon (up to the frame rate).
     pub moving: bool,
+    /// What moves needs a smooth frame rate (animations, GIFs, videos); graphs that scroll do well with fewer frames.
+    pub lively: bool,
 }
 
 #[derive(Default)]
@@ -64,6 +66,8 @@ pub struct Renderer {
     ms_override: Option<f64>,
     /// Drawn for the editor: an element whose condition is not met is faded, not left out.
     pub editor: bool,
+    /// Pixels of the picture for each pixel of the real screen, so the smallest text stays in step when drawn smaller or bigger.
+    pub unit: f32,
     /// After drawing: each element's size, stretched but not turned, in pixels of the picture; None when not drawn.
     pub boxes: Vec<Option<(f32, f32)>>,
     /// Shows these elements with this animation, to try it out in the editor.
@@ -211,7 +215,7 @@ pub fn shown(v: Option<f64>, key: &str, temp_unit: &str, decimals: usize, with_u
 impl Renderer {
     pub fn new(fonts: Fonts) -> Renderer {
         Renderer { fonts, start: Instant::now(), held: [None; 14], history: (0..14).map(|_| VecDeque::new()).collect(), graphs: HashMap::new(), slide: None,
-            icons: HashMap::new(), bg_cache: None, plain_bg: None, still: false, ms_override: None, editor: false, boxes: vec![], try_anim: None }
+            icons: HashMap::new(), bg_cache: None, plain_bg: None, still: false, ms_override: None, editor: false, boxes: vec![], try_anim: None, unit: 1.0 }
     }
 
     fn ms(&self) -> f64 { self.ms_override.unwrap_or_else(|| self.start.elapsed().as_secs_f64() * 1000.0) }
@@ -561,7 +565,7 @@ impl Renderer {
         let k = Self::frac(e, v);
         let t = (px * e.f("thickness")).max(2.0);
         let mut b = Built { glow_r: e.f("glow") * t * 3.0 * 0.35, ..Default::default() };
-        let size = (px * 0.09).max(10.0);
+        let size = (px * 0.09).max(10.0 * self.unit);
         let label = (!e.s("label").is_empty()).then(|| self.label_line(e, size));
         let value = e.b("value").then(|| self.value_line(e, v, size * e.f("valueSize")));
         let mut row_h = 0.0;
@@ -640,7 +644,7 @@ impl Renderer {
         // The label and value along the top.
         let top = if e.b("value") || !e.s("label").is_empty() { (h * 0.6).min(h * 0.28 * e.f("textSize")) } else { sw };
         if e.b("value") || !e.s("label").is_empty() {
-            let size = (px * 0.05 * e.f("textSize")).max(10.0);
+            let size = (px * 0.05 * e.f("textSize")).max(10.0 * self.unit);
             let font = e.s("font").to_string();
             let l = self.span(e.s("label"), &font, 600.0, false, size, 0.0, Some(tc));
             let p = l.pick;
@@ -756,7 +760,7 @@ impl Renderer {
                 faded = !on;
             }
             if e.kind == "graph" && e.b("flow") && !self.still { drawn.moving = true; }
-            if e.kind == "image" && !e.s("src").is_empty() && media.moving(e.s("src")) && !self.still { drawn.moving = true; }
+            if e.kind == "image" && !e.s("src").is_empty() && media.moving(e.s("src")) && !self.still { drawn.moving = true; drawn.lively = true; }
             let px = e.f("size") * m / if e.kind == "gauge" { gauge_k(e.s("style")) as f32 } else { 1.0 };
             let built = self.build(e, i, px, media);
             let clip = built.clip;
@@ -767,6 +771,7 @@ impl Renderer {
             let anim = tried.as_deref().unwrap_or(e.s("anim"));
             if anim != "none" && !self.still {
                 drawn.moving = true;
+                drawn.lively = true;
                 let period = e.n("animTime") * 1000.0;
                 let t = ((ms % period) / period) as f32;
                 let base = e.f("opacity");
@@ -829,7 +834,7 @@ impl Renderer {
             self.slide = Some((cur, prev, since));
             let k = ((ms - since) / 1000.0).clamp(0.0, 1.0) as f32;
             let k = bezier(0.25, 0.1, 0.25, 1.0, k);
-            if k < 1.0 { drawn.moving = true; }
+            if k < 1.0 { drawn.moving = true; drawn.lively = true; }
             let blur = bg.f("blur") * w.min(h) * 0.04;
             let mut order = vec![];
             if k < 1.0 && prev != cur { order.push((prev, 1.0 - k)); }
@@ -837,7 +842,7 @@ impl Renderer {
             order.sort_by_key(|o| o.0);
             for (idx, alpha) in order {
                 let src = &pics[idx.min(n - 1)];
-                if media.moving(src) && !self.still { drawn.moving = true; }
+                if media.moving(src) && !self.still { drawn.moving = true; drawn.lively = true; }
                 let Some(pic) = media.picture(src, w as u32, h as u32, fit, ms) else { continue };
                 let pic = if blur > 0.3 { self.blurred(&pic, blur) } else { pic };
                 let t = if blur > 0.3 { Transform::from_translate(w / 2.0, h / 2.0).pre_scale(1.06, 1.06).pre_translate(-w / 2.0, -h / 2.0) } else { Transform::identity() };
