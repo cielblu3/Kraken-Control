@@ -807,8 +807,8 @@ impl Ed {
         if !busy {
             let k = self.sw / p.w as f32;
             let boxes: Vec<_> = p.boxes.iter().map(|b| b.map(|(bw, bh)| (bw * k, bh * k))).collect();
-            // New sizes: the inspector's X, Y, W and H and the selection frame follow, so all of the window is drawn again.
-            if boxes != self.boxes { self.redraw(); }
+            // A selected element has a new size: the inspector's X, Y, W and H follow, so all of the window is drawn again.
+            if self.sel.iter().any(|&i| boxes.get(i) != self.boxes.get(i)) { self.redraw(); }
             self.boxes = boxes;
             self.stage = p.px;
             self.stage_wh = (p.w as usize, p.h as usize);
