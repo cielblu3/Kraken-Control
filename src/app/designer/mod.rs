@@ -23,7 +23,7 @@ use kraken_lcd::{Media, Pixmap, Renderer};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -113,8 +113,14 @@ pub struct Ed {
     media: AsyncMedia,
     /// Readings, gathered once a second on a thread of their own so the window never waits for them.
     readings: Receiver<[Option<f64>; 14]>,
-    /// The window is being moved or resized by its frame: the layout's animation waits until it is let go.
-    held: bool,
+    /// The thread that draws the layout, so the window keeps answering (and the preview keeps moving) while it draws.
+    worker: Sender<ToWorker>,
+    drawn: Receiver<Picture>,
+    /// A picture is being drawn; another is wanted once it is done.
+    drawing: bool,
+    again: bool,
+    /// A menu to open once the message being handled is done, so the preview goes on while it is open.
+    pending_menu: Option<(MenuFor, RECT, Vec<crate::menu::Entry>)>,
     /// The picture of the layout, its size in pixels, and each element's size in the screen's pixels.
     stage: Vec<u32>,
     stage_wh: (usize, usize),
@@ -178,13 +184,14 @@ pub fn open(canvas: Canvas, tell: Tell) {
     ui.c.resize(rr.r, rr.b);
     let mut r = Renderer::new(native::fonts());
     r.editor = true;
+    let (worker, drawn) = start_worker(hwnd);
     let (sw, sh, round) = (canvas.0 as f32, canvas.1 as f32, canvas.2);
     let saved = std::fs::read_to_string(layout::layout_path()).ok().and_then(|t| Layout::parse(&t).ok());
     let l = saved.clone().unwrap_or_else(|| model::starter("cpu-gpu", sw as f64, sh as f64));
     let mut ed = Box::new(Ed {
         hwnd, ui, tell, saved: saved.map(|l| text_of(&l)).unwrap_or_default(), l, sw, sh, round, connected: Some(canvas), preset: "connected".into(), sel: vec![],
         past: vec![], future: vec![], told_dirty: None, zoom: None, pan: (0.0, 0.0), k: 1.0, at: (0.0, 0.0), view: Rc::default(), snap: true, grid: false, space: false,
-        theme: 0, recolour: true, panel: Panel::Add, tab: "data", kept: vec![], fonts: default_fonts(), r, media: AsyncMedia::default(), readings: gather_readings(), held: false,
+        theme: 0, recolour: true, panel: Panel::Add, tab: "data", kept: vec![], fonts: default_fonts(), r, media: AsyncMedia::default(), readings: gather_readings(), worker, drawn, drawing: false, again: false, pending_menu: None,
         stage: vec![], stage_wh: (0, 0), canvas_px: None, layers: None, view_back: None, stage_dirty: true, moving: false, boxes: vec![], drag: None, guides: vec![], band: None, tip: None, popup: None, edit: None,
         toast: None, left_scroll: 0.0, left_height: 0.0, right_scroll: 0.0, right_height: 0.0, layer_drag: None, layer_hover: None, glide: None, add_drag: None, thumbs: HashMap::new(),
         icons: HashMap::new(), faces: HashMap::new(), picking: None, tracking: false,
@@ -756,6 +763,9 @@ impl Ed {
         let (w, h) = ((self.sw * f).round().max(1.0) as u32, (self.sh * f).round().max(1.0) as u32);
         if self.compose_moving(w, h) { self.stage_dirty = false; return; }
         self.layers = None;
+        // Drawn on the drawing thread, except while resizing or turning (the new size is needed at once) and the first time.
+        let now = self.stage.is_empty() || self.drag.as_ref().is_some_and(|d| d.draft() || d.sizing());
+        if !now { self.render_later(w, h, f); return; }
         let mut px = match self.canvas_px.take() {
             Some(mut p) if p.width() == w && p.height() == h => { p.fill(kraken_lcd::tiny_skia::Color::TRANSPARENT); p }
             _ => { let Some(p) = Pixmap::new(w, h) else { return }; p }
@@ -773,6 +783,38 @@ impl Ed {
         self.boxes = self.r.boxes.iter().map(|b| b.map(|(bw, bh)| (bw * k, bh * k))).collect();
         self.stage_dirty = false;
         unsafe { if self.moving { SetTimer(self.hwnd, T_ANIM, gap, 0); } else { KillTimer(self.hwnd, T_ANIM); } }
+    }
+
+    /// Asks the drawing thread for a new picture of the layout; the window keeps the last one until it comes.
+    fn render_later(&mut self, w: u32, h: u32, unit: f32) {
+        self.stage_dirty = false;
+        // The window's own pictures start loading too, for when it draws the layout itself (moving, resizing).
+        let bg = &self.l.background;
+        let srcs: Vec<String> = std::iter::once(bg.s("media").to_string()).chain(bg.list("slides").iter().cloned())
+            .chain(self.l.elements.iter().map(|e| e.s("src").to_string())).filter(|s| !s.is_empty()).collect();
+        for src in srcs { self.media.get(&src); }
+        if self.drawing { self.again = true; return; }
+        self.drawing = true;
+        let _ = self.worker.send(ToWorker::Draw { l: self.l.clone(), w, h, unit, try_anim: self.r.try_anim.clone() });
+    }
+
+    /// A picture came from the drawing thread.
+    fn took_picture(&mut self) {
+        let Some(p) = self.drawn.try_iter().last() else { return };
+        self.drawing = false;
+        // While elements are dragged, the window draws them itself.
+        let busy = self.drag.as_ref().is_some_and(|d| d.moving_list().is_some() || d.draft() || d.sizing());
+        if !busy {
+            let k = self.sw / p.w as f32;
+            self.boxes = p.boxes.iter().map(|b| b.map(|(bw, bh)| (bw * k, bh * k))).collect();
+            self.stage = p.px;
+            self.stage_wh = (p.w as usize, p.h as usize);
+            self.moving = p.moving;
+            let gap = if p.lively { 40 } else { 125 };
+            unsafe { if self.moving { SetTimer(self.hwnd, T_ANIM, gap, 0); } else { KillTimer(self.hwnd, T_ANIM); } }
+            unsafe { InvalidateRect(self.hwnd, &self.ui.c.to_px(self.view), 0) };
+        }
+        if std::mem::take(&mut self.again) { self.stage_dirty = true; unsafe { InvalidateRect(self.hwnd, &self.ui.c.to_px(self.view), 0) }; }
     }
 
     /// While elements are moved, the picture is put together from three layers drawn when the move started,
@@ -933,7 +975,17 @@ impl Ed {
         }
         let mut p = POINT::default();
         unsafe { GetCursorPos(&mut p) };
-        let pick = crate::menu::pick(self.hwnd, RECT { l: p.x, t: p.y, r: p.x, b: p.y }, m);
+        self.pending_menu = Some((MenuFor::Context, RECT { l: p.x, t: p.y, r: p.x, b: p.y }, m));
+    }
+
+    /// What was picked in a menu opened by `pending_menu`.
+    fn menu_chosen(&mut self, what: MenuFor, pick: usize) {
+        if let MenuFor::Export = what {
+            let text = text_of(&self.l);
+            match pick { 1 => self.send("export", &text), 2 => self.send("export-bundle", &text), _ => {} }
+            self.redraw();
+            return;
+        }
         let all = |ed: &mut Ed, k: &str| { let v = !ed.chosen().iter().all(|e| e.b(k)); ed.set_all(k, V::B(v)); };
         match pick {
             1 => self.copy(), 2 => self.paste_clip(), 3 => self.duplicate(), 4 => { let i = self.sel[0]; self.rename(i); }
@@ -982,7 +1034,7 @@ impl Ed {
     fn tick(&mut self) {
         let Some(now) = self.readings.try_iter().last() else { return };
         self.r.readings(&now);
-        if self.held { return; }
+        let _ = self.worker.send(ToWorker::Readings(now));
         self.stage_dirty = true;
         unsafe { InvalidateRect(self.hwnd, &self.ui.c.to_px(self.view), 0) };
     }
@@ -1112,19 +1164,62 @@ unsafe extern "system" fn proc(h: H, msg: u32, wp: usize, l: isize) -> isize {
         WM_TIMER => with(|e| match wp {
             T_SNAP => e.snapshot(),
             T_TICK => e.tick(),
-            T_ANIM if e.held => {}
             T_ANIM => { e.stage_dirty = true; InvalidateRect(h, &e.ui.c.to_px(e.view), 0); }
             T_GLIDE => { KillTimer(h, T_GLIDE); if let Some(g) = e.glide.take() { InvalidateRect(h, &e.ui.c.to_px(g.grow(2.0)), 0); } }
             T_TOAST => { KillTimer(h, T_TOAST); e.toast = None; e.redraw(); }
             _ => {}
         }),
         WM_CLOSE => with(|e| e.closing()),
-        WM_ENTERSIZEMOVE => with(|e| e.held = true),
-        WM_EXITSIZEMOVE => with(|e| { e.held = false; e.stage_dirty = true; e.redraw(); }),
+        m if m == WM_APP + 2 => with(|e| e.took_picture()),
         m if m == WM_APP + 1 => { close(); Some(()) }
         _ => None,
     };
+    // A menu asked for while handling this message opens now, with the editor free, so drawing goes on under it.
+    while let Some((what, at, m, owner)) = with(|e| e.pending_menu.take().map(|(w, a, m)| (w, a, m, e.hwnd))).flatten() {
+        let pick = crate::menu::pick(owner, at, m);
+        with(|e| e.menu_chosen(what, pick));
+    }
     if handled.is_some() { 0 } else { DefWindowProcW(h, msg, wp, l) }
+}
+
+#[derive(Clone, Copy)]
+enum MenuFor { Export, Context }
+
+enum ToWorker { Draw { l: Layout, w: u32, h: u32, unit: f32, try_anim: Option<(Vec<usize>, String)> }, Readings([Option<f64>; 14]) }
+struct Picture { px: Vec<u32>, w: u32, h: u32, boxes: Vec<Option<(f32, f32)>>, moving: bool, lively: bool }
+
+/// Starts the thread that draws the layout for the window, with a renderer and pictures of its own. It ends with the editor.
+fn start_worker(hwnd: H) -> (Sender<ToWorker>, Receiver<Picture>) {
+    let (tx, rx) = channel::<ToWorker>();
+    let (back, drawn) = channel::<Picture>();
+    let _ = std::thread::Builder::new().name("designer drawing".into()).spawn(move || {
+        let mut r = Renderer::new(native::fonts());
+        r.editor = true;
+        let mut media = AsyncMedia::default();
+        let mut px: Option<Pixmap> = None;
+        while let Ok(msg) = rx.recv() {
+            // Only the newest drawing asked for counts; readings all go in, in order.
+            let mut job = None;
+            for m in std::iter::once(msg).chain(rx.try_iter()) {
+                match m { ToWorker::Readings(v) => r.readings(&v), d @ ToWorker::Draw { .. } => job = Some(d) }
+            }
+            let Some(ToWorker::Draw { l, w, h, unit, try_anim }) = job else { continue };
+            let mut p = match px.take() {
+                Some(mut p) if p.width() == w && p.height() == h => { p.fill(kraken_lcd::tiny_skia::Color::TRANSPARENT); p }
+                _ => match Pixmap::new(w, h) { Some(p) => p, None => continue },
+            };
+            r.unit = unit;
+            r.try_anim = try_anim;
+            let d = r.draw(&l, &mut p, &mut media, native::local_time());
+            let waiting = media.waiting();
+            let out: Vec<u32> = p.data().chunks_exact(4).map(|q| (q[0] as u32) << 16 | (q[1] as u32) << 8 | q[2] as u32).collect();
+            let pic = Picture { px: out, w, h, boxes: r.boxes.clone(), moving: d.moving || waiting, lively: d.lively || waiting };
+            px = Some(p);
+            if back.send(pic).is_err() { break; }
+            unsafe { PostMessageW(hwnd, WM_APP + 2, 0, 0) };
+        }
+    });
+    (tx, drawn)
 }
 
 /// Colours of the app as text: #rrggbb from 0xRRGGBB and back.

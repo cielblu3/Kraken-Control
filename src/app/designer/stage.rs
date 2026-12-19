@@ -54,6 +54,8 @@ impl Drag {
     pub(super) fn moving_list(&self) -> Option<&[usize]> { (self.how == How::Move && self.moved).then_some(&self.list[..]) }
     /// Resizing or turning: the layout is drawn at a lower resolution until the mouse is let go.
     pub(super) fn draft(&self) -> bool { self.moved && matches!(self.how, How::Size(..) | How::Turn) }
+    /// Resizing: each step needs the new size at once.
+    pub(super) fn sizing(&self) -> bool { matches!(self.how, How::Size(..)) }
 }
 
 const HANDLES: [(i32, i32); 8] = [(-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)];

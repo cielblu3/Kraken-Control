@@ -84,10 +84,7 @@ impl Ed {
             let p = self.ui.c.to_px(export);
             let (mut a, mut b) = (POINT { x: p.l, y: p.t }, POINT { x: p.r, y: p.b });
             unsafe { ClientToScreen(self.hwnd, &mut a); ClientToScreen(self.hwnd, &mut b); }
-            let pick = crate::menu::pick(self.hwnd, RECT { l: a.x, t: a.y, r: b.x, b: b.y }, vec![item(1, "Layout File (.json)"), item(2, "Layout With Its Pictures (.zip)")]);
-            let text = text_of(&self.l);
-            match pick { 1 => self.send("export", &text), 2 => self.send("export-bundle", &text), _ => {} }
-            self.redraw();
+            self.pending_menu = Some((super::MenuFor::Export, RECT { l: a.x, t: a.y, r: b.x, b: b.y }, vec![item(1, "Layout File (.json)"), item(2, "Layout With Its Pictures (.zip)")]));
         }
         if self.ui.button(TOP + 6, import, "Import", Some(RAISED)) { self.send("import", ""); }
     }
