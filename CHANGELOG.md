@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.2
+
+- **Smoother moving effects on the pump ring and the Kraken's fans:** Spectrum Wave, Marquee, Rainbow, Breathing and the other moving effects were sent four times a second. Now each picture is sent as soon as the cooler confirms the one before, up to 30 a second, and the app slows down by itself if the cooler falls behind. The diagnostic log notes the rate once a minute.
+
 ## 3.1.1
 
 - **The LCD Designer's preview keeps playing** while the window is moved and while the Export or right-click menu is open. The layout is now drawn on a thread of its own, so the window stays smooth.

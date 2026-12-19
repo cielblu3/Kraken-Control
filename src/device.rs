@@ -58,6 +58,8 @@ pub struct Device {
     rings: [Vec<usize>; 2],
     old_lights: bool,
     lights_checked: bool,
+    /// How long the cooler took to confirm the last light command.
+    pub light_answer: Duration,
     /// Pauses before repeating the "show this" command after a GIF upload.
     pub switch_pauses: Vec<u64>,
 }
@@ -66,7 +68,7 @@ impl Device {
     pub fn new(pipe: Box<dyn Pipe>) -> Result<Device, String> {
         let mut d = Device {
             pipe, firmware: String::new(), brightness: 0, orientation: 0, rings: [vec![], vec![]],
-            old_lights: false, lights_checked: false, switch_pauses: vec![1000, 1500],
+            old_lights: false, lights_checked: false, light_answer: Duration::ZERO, switch_pauses: vec![1000, 1500],
         };
         d.send(&[0x70, 0x02, 0x01, 0xB8, 0x01])?; // status interval: 0.5 s
         d.send(&[0x70, 0x01])?;
@@ -152,16 +154,22 @@ impl Device {
         Ok(())
     }
 
+    /// True once the newer light commands are known to work: they confirm each picture.
+    pub fn confirms_lights(&self) -> bool { self.lights_checked && !self.old_lights }
+
     /// Sets every LED of a zone, at most 40.
     /// The cooler draws a live picture over a stored one, and shows the stored one again whenever
     /// the screen changes. So colours that should last are also stored, which takes about 0.4 s.
     /// All LEDs go in one report: split over two, some keep an old colour.
-    pub fn set_lights(&mut self, zone: Zone, colors: &[u32], store: bool) -> Result<(), String> {
+    /// Returns false when the cooler did not confirm the live picture in time (it was busy).
+    pub fn set_lights(&mut self, zone: Zone, colors: &[u32], store: bool) -> Result<bool, String> {
         let ch = zone as u8; // channel number and mask are the same for two channels
+        let mut confirmed = true;
         if !self.old_lights {
             let r = self.light_command(500, &with_colors([0x26, 0x14, ch, ch], colors));
             // Windows refuses commands the firmware does not declare.
             let ok = match r { Err(e) if self.lights_checked => return Err(e), r => r.unwrap_or(false) };
+            confirmed = ok;
             if !self.lights_checked {
                 self.lights_checked = true;
                 self.old_lights = !ok;
@@ -170,14 +178,15 @@ impl Device {
         }
         if self.old_lights {
             self.send(&with_colors([0x22, 0x10, ch, 0], colors))?;
-            return self.send(&[0x22, 0xA0, ch, 0, 1, 0, 0, 0x28, 0, 0, 0x80, 0, 0x32, 0, 0, 1]); // show
+            self.send(&[0x22, 0xA0, ch, 0, 1, 0, 0, 0x28, 0, 0, 0x80, 0, 0x32, 0, 0, 1])?; // show
+            return Ok(true);
         }
         if store {
             let stored = self.light_command(1000, &with_colors([0x26, 0x04, ch, 0], colors))?
                 && self.light_command(1000, &[0x26, 0x06, ch, 0, 1, 0, 0, colors.len() as u8, 0, 0, 0x80, 0, 0x32, 0, 0, 1])?;
             if !stored { log(&format!("Lights: colors of zone {ch} were not stored")); }
         }
-        Ok(())
+        Ok(confirmed)
     }
 
     /// Sends a light command and waits until the cooler confirms it; it drops pictures sent faster.
@@ -186,7 +195,10 @@ impl Device {
         self.pipe.flush();
         self.send(command)?;
         let (a, b) = (command[0], command[1]);
-        Ok(self.wait(ms, |r| r[0] == 0xFF && r[1] == 1 && r[14] == a && r[15] == b)?.is_some())
+        let sent = Instant::now();
+        let r = self.wait(ms, |r| r[0] == 0xFF && r[1] == 1 && r[14] == a && r[15] == b)?.is_some();
+        if r { self.light_answer = sent.elapsed(); }
+        Ok(r)
     }
 
     // ---- screen ----------------------------------------------------------

@@ -64,8 +64,13 @@ struct Wants {
     pixels: Option<Vec<u32>>,
 }
 
-// Light effects are sent as single pictures. Others measured five a second as the safe limit.
+// Light effects are sent as single pictures. The older commands get no answer, so they stay at four a
+// second. The newer ones are confirmed by the cooler, which drops pictures sent faster than it can
+// show: they are sent as fast as it confirms them, up to LIGHT_FASTEST, and slowed when it falls behind.
 const LIGHT_INTERVAL: Duration = Duration::from_millis(250);
+const LIGHT_FASTEST: Duration = Duration::from_millis(33);
+/// How often the frame rate of moving lights is written to the log.
+const LIGHT_LOG: Duration = Duration::from_secs(60);
 // A screen upload disturbs the ring for a moment, so the lights are repeated for a while.
 const REPAINT_TIME: Duration = Duration::from_secs(8);
 // Colours are stored once they stop changing, and shown again now and then: others saw single
@@ -109,6 +114,7 @@ impl Worker {
             Run {
                 shared: s, open: Box::new(open), open_hub: Box::new(open_hub), hub: None, hub_retry: now, hub_told: None, liquid: None, hub_lights: true, hub_busy: false, hub_heat: None, read_cpu: Box::new(read_cpu), gpu, gpu_temp: Smoother::default(), next_gpu: now, tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
                 held: [None; 2], start: now, next_status: now, next_cpu: now, next_lights: Some(now), store: Store::No, repaint_until: now, cpu_logged: false,
+                light_gap: LIGHT_FASTEST, light_frames: 0, light_missed: 0, light_logged: now,
                 live: Live::default(), not_found_logged: false,
             }.run()
         }).expect("no thread");
@@ -231,6 +237,11 @@ struct Run {
     store: Store,
     repaint_until: Instant,
     cpu_logged: bool,
+    /// Time between pictures of moving lights, and counts for the log.
+    light_gap: Duration,
+    light_frames: u32,
+    light_missed: u32,
+    light_logged: Instant,
     live: Live,
     /// "Not found" was logged and has not changed since.
     not_found_logged: bool,
@@ -597,17 +608,19 @@ impl Run {
         let before_screen = self.store == Store::BeforeScreen;
         let store = before_screen || store_at.is_some_and(|t| now >= t);
         if store { self.store = Store::No; }
-        let (mut moving, mut warm, mut any) = (false, false, false);
+        let (mut moving, mut warm, mut any, mut missed) = (false, false, false, false);
         for (zone, l) in [Zone::Ring, Zone::Fans].into_iter().zip(&lights) {
             let rings = d.rings(zone).to_vec();
             if l.mode == Mode::Unchanged || rings.is_empty() { continue; }
             any = true;
             let picture = if testing { light::test_pattern(&rings) } else { l.picture(&rings, (now - self.start).as_secs_f64(), self.temps()[l.source as usize]) };
-            d.set_lights(zone, &picture, store && !testing && (before_screen || !l.animated()))?;
+            missed |= !d.set_lights(zone, &picture, store && !testing && (before_screen || !l.animated()))?;
             moving |= l.animated();
             warm |= l.mode == Mode::Temperature;
         }
-        self.next_lights = any.then(|| now + if moving && !testing { LIGHT_INTERVAL } else if warm || now < self.repaint_until { SECOND } else { REFRESH });
+        if moving && !testing { self.light_pace(d, missed); }
+        let gap = if d.confirms_lights() { self.light_gap } else { LIGHT_INTERVAL };
+        self.next_lights = any.then(|| now + if moving && !testing { gap } else if warm || now < self.repaint_until { SECOND } else { REFRESH });
         if let Some(t) = test.filter(|_| any) {
             if testing { self.next_lights = self.next_lights.map(|n| n.min(t)); }
             else {
@@ -616,6 +629,27 @@ impl Run {
             }
         }
         Ok([self.next_lights, if let Store::At(t) = self.store { Some(t) } else { None }].into_iter().flatten().min())
+    }
+}
+
+impl Run {
+    /// Speeds the moving lights up while the cooler keeps up, and slows them when it misses pictures.
+    fn light_pace(&mut self, d: &Device, missed: bool) {
+        if !d.confirms_lights() { return; }
+        self.light_frames += 1;
+        if missed {
+            self.light_missed += 1;
+            self.light_gap = (self.light_gap * 2).min(LIGHT_INTERVAL);
+        } else {
+            // Back towards the fastest rate, a little at a time.
+            self.light_gap = self.light_gap.saturating_sub(Duration::from_millis(5)).max(LIGHT_FASTEST);
+        }
+        let since = self.light_logged.elapsed();
+        if since >= LIGHT_LOG {
+            log(&format!("Lights: {:.1} pictures a second, {} not confirmed, last answer {} ms",
+                self.light_frames as f64 / since.as_secs_f64(), self.light_missed, d.light_answer.as_millis()));
+            (self.light_frames, self.light_missed, self.light_logged) = (0, 0, Instant::now());
+        }
     }
 }
 
