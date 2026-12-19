@@ -110,7 +110,10 @@ pub struct Ed {
     fonts: Vec<String>,
     r: Renderer,
     media: AsyncMedia,
-    gather: Gather,
+    /// Readings, gathered once a second on a thread of their own so the window never waits for them.
+    readings: Receiver<[Option<f64>; 14]>,
+    /// The window is being moved or resized by its frame: the layout's animation waits until it is let go.
+    held: bool,
     /// The picture of the layout, its size in pixels, and each element's size in the screen's pixels.
     stage: Vec<u32>,
     stage_wh: (usize, usize),
@@ -176,12 +179,11 @@ pub fn open(canvas: Canvas, tell: Tell) {
     let mut ed = Box::new(Ed {
         hwnd, ui, tell, saved: saved.map(|l| text_of(&l)).unwrap_or_default(), l, sw, sh, round, connected: Some(canvas), preset: "connected".into(), sel: vec![],
         past: vec![], future: vec![], told_dirty: None, zoom: None, pan: (0.0, 0.0), k: 1.0, at: (0.0, 0.0), view: Rc::default(), snap: true, grid: false, space: false,
-        theme: 0, recolour: true, panel: Panel::Add, tab: "data", kept: vec![], fonts: default_fonts(), r, media: AsyncMedia::default(), gather: Gather::new(),
+        theme: 0, recolour: true, panel: Panel::Add, tab: "data", kept: vec![], fonts: default_fonts(), r, media: AsyncMedia::default(), readings: gather_readings(), held: false,
         stage: vec![], stage_wh: (0, 0), canvas_px: None, layers: None, view_back: None, stage_dirty: true, moving: false, boxes: vec![], drag: None, guides: vec![], band: None, tip: None, popup: None, edit: None,
         toast: None, left_scroll: 0.0, left_height: 0.0, right_scroll: 0.0, right_height: 0.0, layer_drag: None, add_drag: None, thumbs: HashMap::new(),
         icons: HashMap::new(), faces: HashMap::new(), picking: None, tracking: false,
     });
-    ed.r.readings(&ed.gather.read());
     ed.snapshot();
     ed.layout_view();
     ed.render();
@@ -973,13 +975,13 @@ impl Ed {
     }
 
     fn tick(&mut self) {
-        self.r.readings(&self.gather.read());
+        let Some(now) = self.readings.try_iter().last() else { return };
+        self.r.readings(&now);
+        if self.held { return; }
         self.stage_dirty = true;
         unsafe { InvalidateRect(self.hwnd, &self.ui.c.to_px(self.view), 0) };
     }
 }
-
-/// Closes the window after the message being handled.
 
 struct Layers { list: Vec<usize>, wh: (u32, u32), at: (f64, f64), below: Pixmap, mid: Pixmap, above: Pixmap, /** where the moved layer has ink */ ink: (i32, i32, i32, i32), last: Option<(i32, i32)> }
 
@@ -1014,6 +1016,16 @@ fn over_rgb(out: &mut [u32], w: usize, h: usize, src: &[u8], ox: i32, oy: i32, (
             *o = ch(row[si], 16) | ch(row[si + 1], 8) | ch(row[si + 2], 0);
         }
     }
+}
+
+/// Starts the thread that reads the PC's sensors for the layout once a second. It ends with the editor.
+fn gather_readings() -> Receiver<[Option<f64>; 14]> {
+    let (tx, rx) = channel();
+    let _ = std::thread::Builder::new().name("designer readings".into()).spawn(move || {
+        let mut g = Gather::new();
+        while tx.send(g.read()).is_ok() { std::thread::sleep(std::time::Duration::from_secs(1)); }
+    });
+    rx
 }
 
 fn new_group() -> String {
@@ -1088,11 +1100,14 @@ unsafe extern "system" fn proc(h: H, msg: u32, wp: usize, l: isize) -> isize {
         WM_TIMER => with(|e| match wp {
             T_SNAP => e.snapshot(),
             T_TICK => e.tick(),
+            T_ANIM if e.held => {}
             T_ANIM => { e.stage_dirty = true; InvalidateRect(h, &e.ui.c.to_px(e.view), 0); }
             T_TOAST => { KillTimer(h, T_TOAST); e.toast = None; e.redraw(); }
             _ => {}
         }),
         WM_CLOSE => with(|e| e.closing()),
+        WM_ENTERSIZEMOVE => with(|e| e.held = true),
+        WM_EXITSIZEMOVE => with(|e| { e.held = false; e.stage_dirty = true; e.redraw(); }),
         m if m == WM_APP + 1 => { close(); Some(()) }
         _ => None,
     };
