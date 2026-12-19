@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.1
+
+- **The LCD Designer's preview keeps playing** while the window is moved and while the Export or right-click menu is open. The layout is now drawn on a thread of its own, so the window stays smooth.
+- **X, Y, W and H** fill in right after an element is added or duplicated.
+- **Menus show shortcuts at the right**, such as Copy … Ctrl+C.
+
 ## 3.1.0
 
 - **No more WebView2 for the LCD Designer:** the Designer and its layouts on the screen are now drawn by the app itself. WebView2 is only used for web pages, and only while one is chosen.
