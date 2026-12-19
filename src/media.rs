@@ -157,8 +157,13 @@ impl MediaFile {
     }
 
     /// Draws the part of a frame from `left`, `top`, `fw` by `fh` picture pixels, as w x h pixels on black.
-    fn draw(&self, frame: usize, w: usize, h: usize, (left, top, fw, fh): (f64, f64, f64, f64), px: &mut Vec<u32>) {
+    fn draw(&self, frame: usize, w: usize, h: usize, (left, top, fw, fh): (f64, f64, f64, f64), px: &mut Vec<u32>) { self.draw_as(frame, w, h, (left, top, fw, fh), px, false) }
+
+    /// Draws as `draw` does, or with see-through parts kept (premultiplied 0xAARRGGBB) when `alpha`.
+    fn draw_as(&self, frame: usize, w: usize, h: usize, (left, top, fw, fh): (f64, f64, f64, f64), px: &mut Vec<u32>, alpha: bool) {
         const RGB32: i32 = 0x22009;
+        const PARGB32: i32 = 0xE200B;
+        let format = if alpha { PARGB32 } else { RGB32 };
         const HIGH_QUALITY_BICUBIC: i32 = 7;
         const HIGH_QUALITY: i32 = 2;
         const TILE_FLIP_XY: i32 = 3;
@@ -170,17 +175,17 @@ impl MediaFile {
             if m.frames() > 1 { GdipImageSelectActiveFrame(m.image, &m.dimension, frame as u32); }
             let (iw, ih) = (m.width as f64, m.height as f64);
             let (mut bmp, mut g, mut attr) = (null_mut(), null_mut(), null_mut());
-            GdipCreateBitmapFromScan0(w as i32, h as i32, w as i32 * 4, RGB32, px.as_mut_ptr() as *mut u8, &mut bmp);
+            GdipCreateBitmapFromScan0(w as i32, h as i32, w as i32 * 4, format, px.as_mut_ptr() as *mut u8, &mut bmp);
             GdipGetImageGraphicsContext(bmp, &mut g);
             GdipSetInterpolationMode(g, HIGH_QUALITY_BICUBIC);
             GdipSetPixelOffsetMode(g, HIGH_QUALITY);
             GdipCreateImageAttributes(&mut attr);
             GdipSetImageAttributesWrapMode(attr, TILE_FLIP_XY, 0, 0); // avoids dark fringes at the edges
-            let s = w as f64 / fw;
+            let (sx, sy) = (w as f64 / fw, h as f64 / fh);
             // Only the part of the picture inside the area is drawn, so a tight area stays fast.
             let (x0, y0, x1, y1) = (left.max(0.0), top.max(0.0), iw.min(left + fw), ih.min(top + fh));
             if x1 > x0 && y1 > y0 {
-                let at = |x: f64, y: f64| PointF { x: ((x - left) * s) as f32, y: ((y - top) * s) as f32 };
+                let at = |x: f64, y: f64| PointF { x: ((x - left) * sx) as f32, y: ((y - top) * sy) as f32 };
                 let corners = [at(x0, y0), at(x1, y0), at(x0, y1)];
                 GdipDrawImagePointsRect(g, m.image, corners.as_ptr(), 3, x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32, PIXELS, attr, null_mut(), null_mut());
             }
@@ -188,7 +193,22 @@ impl MediaFile {
             GdipDeleteGraphics(g);
             GdipDisposeImage(bmp);
         });
-        for p in px.iter_mut() { *p &= 0xFFFFFF; }
+        if !alpha { for p in px.iter_mut() { *p &= 0xFFFFFF; } }
+    }
+
+    /// A frame as w x h premultiplied 0xAARRGGBB pixels, see-through parts kept: filling them (cutting off what sticks
+    /// out), whole, or stretched to them.
+    pub fn render_alpha(&self, frame: usize, w: usize, h: usize, fit: u8, px: &mut Vec<u32>) {
+        let (iw, ih) = (self.width as f64, self.height as f64);
+        let rect = match fit {
+            2 => (0.0, 0.0, iw, ih),
+            _ => {
+                let s = if fit == 0 { (w as f64 / iw).max(h as f64 / ih) } else { (w as f64 / iw).min(h as f64 / ih) };
+                let (fw, fh) = (w as f64 / s, h as f64 / s);
+                ((iw - fw) / 2.0, (ih - fh) / 2.0, fw, fh)
+            }
+        };
+        self.draw_as(frame, w, h, rect, px, true);
     }
 }
 

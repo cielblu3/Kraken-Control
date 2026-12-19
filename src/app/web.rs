@@ -194,16 +194,16 @@ struct State {
     last: Vec<u8>,
     same: u32,
     skip: u32,
-    clock: Option<Clock>,
+    clock: Option<CpuClock>,
     power: Option<f64>,
     /// The graphics card, once looked for; None inside when there is none.
     gpu: Option<Option<kraken::gpu::Gpu>>,
 }
 
 /// The processor's clock as Task Manager shows it: its performance in percent of the base clock.
-struct Clock { query: H, counter: H, base: f64, max: f64 }
-impl Clock {
-    fn open() -> Option<Clock> {
+pub struct CpuClock { query: H, counter: H, base: f64, max: f64 }
+impl CpuClock {
+    pub fn open() -> Option<CpuClock> {
         let base = unsafe {
             let mut k = 0;
             if RegOpenKeyExW(HKLM, wide(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0").as_ptr(), 0, KEY_READ, &mut k) != 0 { return None; }
@@ -219,11 +219,11 @@ impl Clock {
             let path = wide(r"\Processor Information(_Total)\% Processor Performance");
             if PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) != 0 { PdhCloseQuery(query); return None; }
             PdhCollectQueryData(query);
-            Some(Clock { query, counter, base, max: base })
+            Some(CpuClock { query, counter, base, max: base })
         }
     }
     /// The clock in MHz since the last call.
-    fn read(&mut self) -> f64 {
+    pub fn read(&mut self) -> f64 {
         const DOUBLE: u32 = 0x200;
         let mut v = PDH_FMT_COUNTERVALUE::default();
         let ok = unsafe { PdhCollectQueryData(self.query) == 0 && PdhGetFormattedCounterValue(self.counter, DOUBLE, null_mut(), &mut v) == 0 };
@@ -232,7 +232,7 @@ impl Clock {
         mhz
     }
 }
-impl Drop for Clock { fn drop(&mut self) { unsafe { PdhCloseQuery(self.query) }; } }
+impl Drop for CpuClock { fn drop(&mut self) { unsafe { PdhCloseQuery(self.query) }; } }
 
 thread_local! {
     static WEB: RefCell<State> = RefCell::new(State::default());
@@ -267,6 +267,9 @@ fn capture_ms() -> u32 { let ms = 1000 / FPS.get().clamp(1, 60); if STILL.get() 
 /// Shows a web page on the cooler's screen from now on.
 /// The page is drawn at `canvas`; pages made for NZXT CAM get the round 640 x 640 they expect.
 pub fn show(url: &str, canvas: Canvas, frames: Frames, t: Tell) {
+    // The designer's layouts are drawn by the app itself now; WebView2 is only for web pages.
+    if layout::is_designer(url) { hide_page(); crate::native::show(canvas, frames, t); return; }
+    crate::native::stop();
     let rebuild = with(|s| {
         s.frames = Some(frames);
         s.tell = Some(t);
@@ -282,6 +285,7 @@ pub fn show(url: &str, canvas: Canvas, frames: Frames, t: Tell) {
 
 /// The screen's size changed, as another cooler was connected or the screen was turned.
 pub fn set_canvas(canvas: Canvas) {
+    crate::native::set_canvas(canvas);
     let rebuild = with(|s| {
         let canvas = Some(canvas).filter(|c| *c != ROUND);
         if s.canvas == canvas { return false; }
@@ -302,6 +306,7 @@ fn rebuild_screen() {
 
 /// The designer's layout was saved: the screen shows it now.
 pub fn reload_screen() {
+    crate::native::reload();
     let view = with(|s| s.screen.as_ref().filter(|_| s.screen_url.as_deref().is_some_and(layout::is_designer)).map(|v| v.view.0 as usize));
     if let Some(view) = view { run_script(view, "if(window.kcReload)window.kcReload();"); }
 }
@@ -347,12 +352,13 @@ pub fn designer_reply(name: &str, text: &str) {
 }
 
 /// The pump's and the fans' speeds, for pages.
-pub fn cooler(pump: Option<f64>, fan: Option<f64>) { with(|s| { s.pump = pump; s.fan = fan; }); }
+pub fn cooler(pump: Option<f64>, fan: Option<f64>) { crate::native::cooler(pump, fan); with(|s| { s.pump = pump; s.fan = fan; }); }
 
 /// Sets how many pictures a second are taken of the page, and tells the page.
 pub fn set_frame_rate(fps: u32) {
     let fps = fps.clamp(1, 60);
     FPS.set(fps);
+    crate::native::set_frame_rate(fps);
     let view = with(|s| {
         if s.screen_host != 0 && s.screen.is_some() { unsafe { SetTimer(s.screen_host, CAPTURE_TIMER, capture_ms(), 0) }; }
         s.screen.as_ref().map(|v| v.view.0 as usize)
@@ -365,6 +371,12 @@ pub fn set_frame_rate(fps: u32) {
 
 /// Closes the page on the cooler's screen, and WebView2 too unless the setup window is open.
 pub fn hide() {
+    crate::native::stop();
+    hide_page();
+}
+
+/// Closes the web page on the screen, and WebView2 too unless a window of it is open.
+fn hide_page() {
     let (v, host) = with(|s| { s.screen_url = None; s.last.clear(); (s.screen.take(), std::mem::take(&mut s.screen_host)) });
     close(v);
     CAPTURING.set(false); // a picture being taken is never finished once its view is closed
@@ -391,10 +403,10 @@ pub fn open_setup(url: &str, t: Tell) {
 }
 
 /// Whether the main window is open, so pictures of the page go to its preview.
-pub fn watch(on: bool) { with(|s| { s.watched = on; s.shown_at = None; }); }
+pub fn watch(on: bool) { crate::native::watch(on); with(|s| { s.watched = on; s.shown_at = None; }); }
 
 /// Sends the last picture of the page again, for a window that just opened.
-pub fn picture_again() { with(|s| if !s.last.is_empty() { tell(s, Msg::WebPicture(s.last.clone())); }); }
+pub fn picture_again() { if crate::native::running() { crate::native::picture_again(); return; } with(|s| if !s.last.is_empty() { tell(s, Msg::WebPicture(s.last.clone())); }); }
 
 /// Everything closes, for quitting.
 pub fn stop() {
@@ -404,10 +416,10 @@ pub fn stop() {
 }
 
 /// The newest readings, passed to the page once a second.
-pub fn readings(liquid: Option<f64>, cpu: Option<f64>) { with(|s| { if liquid.is_some() { s.liquid = liquid; } s.cpu = cpu; }); }
+pub fn readings(liquid: Option<f64>, cpu: Option<f64>) { crate::native::readings(liquid, cpu); with(|s| { if liquid.is_some() { s.liquid = liquid; } s.cpu = cpu; }); }
 
 /// The processor's power in watts, from the sensor service.
-pub fn cpu_power(w: Option<f64>) { with(|s| s.power = w); }
+pub fn cpu_power(w: Option<f64>) { crate::native::cpu_power(w); with(|s| s.power = w); }
 
 /// For the message loop: Enter in the address box opens the page.
 pub fn key(m: &MSG) -> bool {
@@ -913,7 +925,7 @@ fn send_readings() {
         s.times = (idle, total);
         let mut m = MEMORYSTATUSEX { size: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
         unsafe { GlobalMemoryStatusEx(&mut m) };
-        if s.clock.is_none() { s.clock = Clock::open(); }
+        if s.clock.is_none() { s.clock = CpuClock::open(); }
         let clock = s.clock.as_mut().map_or((0.0, 0.0, 0.0), |c| (c.read(), c.base, c.max));
         let g = s.gpu.get_or_insert_with(kraken::gpu::Gpu::open).as_mut().map(|g| g.read());
         let gpu = g.as_ref().map(kraken::gpu::json);

@@ -35,6 +35,9 @@ impl Media for NoMedia {
     fn moving(&mut self, _: &str) -> bool { false }
 }
 
+/// A picture size, for making pictures from pixels.
+pub fn size(w: u32, h: u32) -> Option<IntSize> { IntSize::from_wh(w, h) }
+
 /// What drawing found out.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Drawn {

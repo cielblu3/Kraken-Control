@@ -1,4 +1,4 @@
-# Builds KrakenControl.exe and KrakenControlSetup.exe. Needs Rust (target x86_64-pc-windows-gnu) and nothing else.
+# Builds KrakenControl.exe and KrakenControlSetup.exe. Needs Rust (target x86_64-pc-windows-gnu); the first build downloads three small crates.
 #   .\build.ps1         build the app and its setup program
 #   .\build.ps1 -Test   run the tests only
 param([switch]$Test)
@@ -8,6 +8,9 @@ $root = $PSScriptRoot
 if (Test-Path "$env:USERPROFILE\rust-toolchain\bin") { $env:PATH = "$env:USERPROFILE\rust-toolchain\bin;$env:PATH" }
 if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'KrakenControlBuild' }
 $what = if ($Test) { 'test --lib' } else { 'build --release' }
+# The few libraries the LCD renderer uses (crates/lcd) are downloaded once; later builds work offline.
+$f = Start-Process cargo "fetch" -WorkingDirectory $root -NoNewWindow -PassThru -Wait
+if ($f.ExitCode) { Write-Warning 'cargo fetch failed; building with what is already downloaded.' }
 $p = Start-Process cargo "$what --offline" -WorkingDirectory $root -NoNewWindow -PassThru -Wait
 if ($p.ExitCode) { exit 1 }
 if ($Test) { exit 0 }
