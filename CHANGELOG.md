@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.0.0
+
+- **A new window:** a sidebar with **Home**, **Screen**, **Cooling**, **Lighting** and **Settings**, the profiles one click away under it, and the devices connected at its foot. Everything from 2.7 is still there; the Devices page is now part of Settings.
+- **Home** shows the screen live, and the CPU, GPU, liquid, load, pump and fans, each with a small graph of the last minute.
+- **Screen** is a gallery in place of the Show and Saved menus: temperatures, LCD Designer layouts, GIFs and images, videos and web pages, with small pictures of them. Click one to put it on the screen; the cross in its corner takes it out of the gallery.
+- **Several LCD Designer layouts:** a layout saved or shown in the designer stays in the gallery under its name. One saved under the same name replaces the older one.
+- **CPU and GPU**, a new screen with both temperatures and the liquid's, drawn without a browser (Kraken only).
+- **Web pages** shown before are remembered, up to 12.
+- **Cooling** has the pump's and the fans' curves in one graph, with a line at the temperature now. A preset at the top sets both; each of them can still have its own below the graph. The Quiet preset is now called Silent.
+- **Curves can follow the GPU**, as well as the CPU or the liquid. Without a reading they go by the liquid.
+- **Lighting** has colour swatches and shows how the pump ring and the fans will look.
+- **A click on the tray icon** opens a small panel with temperatures, speeds, the profile, the cooling preset and a switch for the screen. A right-click still opens the menu, and a double-click the window.
+- **LCD Screen On** turns the cooler's screen off by hand, until it is turned on again.
+- **Temperature Unit:** °C or °F for the window, the panel and what the app draws on the screen. The cooler's own liquid temperature screen stays in °C, and layouts keep the unit set in them.
+
 ## 2.7.4
 
 - **The PC can sleep again with a web page or LCD Designer layout on the screen:** a playing video and the pictures taken of the page for the cooler made WebView2 keep the display on, so Windows never turned it off or went to sleep. Now, 10 seconds before Windows would turn the display off or sleep (as the power plan says), the page is closed and the cooler keeps its last picture. Moving the mouse or pressing a key opens it again, which takes a second or so. As Windows starts counting again once the page lets go, the app turns the display off and puts the PC to sleep at the times set, unless another program asks to keep them on.

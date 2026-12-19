@@ -7,24 +7,25 @@ A small, unofficial replacement for NZXT CAM on Windows, for the **NZXT Kraken E
 It shows GIFs, images and web pages on the pump's screen and controls pump speed, fan speed and RGB lighting.
 It also runs the screen of the **DeepCool LT360 Vision**, and fans and lighting on a **Lian Li UNI FAN** hub, see below.
 
-![The Home page: the screen's preview with an LCD Designer layout, the pump curve and the fan curve](screenshots/main.png)
+![The Home page: the screen's preview, temperatures, load and speeds with a graph of the last minute](screenshots/main.png)
 
 ## Features
 
-- **LCD screen:** show a GIF, an image, a video or the liquid temperature, with brightness and rotation.
+- **LCD screen:** show a GIF, an image, a video, the liquid temperature, or the CPU and GPU temperatures, with brightness and rotation.
 - **Position and Size:** drag the picture to where you want it on the screen and make it larger or smaller, down to a quarter of its whole size.
-- **Saved pictures:** the GIFs, images and videos you showed before stay in the **Saved** menu, with their position, so you can switch back in two clicks.
+- **Gallery:** the GIFs, images, videos, web pages and LCD Designer layouts you used before stay on the **Screen** page with a small picture. Click one to put it on the screen.
 - **Videos:** H.264 MP4 files (and MOV, MKV, WMV and AVI that Windows can play) are read with Windows' own Media Foundation, loaded only when a video is opened. The first 45 seconds are used, at up to 20 frames a second.
 - **Overlay:** draw the CPU and GPU temperatures over a GIF or image, updated live.
-- **Profiles:** save the pump, fans, lighting and screen under a name, and switch between them from the window or the tray menu.
+- **Profiles:** save the pump, fans, lighting and screen under a name, and switch between them from the window or the tray.
 - **Switch with apps:** switch to a profile or a picture while a game or app runs, and back when it closes.
 - **LCD Designer:** design your own screen without internet: readings (CPU, GPU, liquid, pump, fans, RAM) as a number or a gauge (arc, ring, half circle or bar), smooth scrolling graphs, text in any installed font (Yuji Syuku comes with the app), a clock, shapes, icons and pictures over a colour, gradient, image, GIF, video or slideshow, then press **Show on the Screen**. Layers, undo, multi-select, alignment, snapping, colour themes, warning colours and °C or °F; every element can have a shadow, glow, blend, animation, and show only while a reading is above or below a value. Layouts fit any screen size and shape, round or wide; ten starter layouts are built in, profiles remember them, and they can be exported with their pictures as one `.zip`.
 - **Web pages:** show a page made for NZXT CAM's web integration, such as a design from [NZXT-ESC](https://nzxt-esc.com), with live CPU, RAM and liquid readings. Experimental, see below.
-- **Pump and fans:** Quiet, Balanced and Performance presets, a fixed speed, or a curve you shape yourself.
-- **Three pages:** **Home** has the screen, profiles, pump, fans and lighting; **Devices** shows each cooler and hub and whether it is connected; **Settings** has the app's options and the screen schedule.
-- **Lian Li fans:** if your fans are on a Lian Li UNI FAN hub (UNI HUB SL, AL, SL-INF or their V2, USB `0cf2:a100` to `a105`) instead of the Kraken, tick **Run the Fans From This Hub** on the **Devices** page. The fan curve and the fans' lighting then drive the hub; the pump stays on the Kraken.
+- **Pump and fans:** Silent, Balanced and Performance presets, a fixed speed, or a curve you shape yourself.
+- **Five pages:** **Home** shows the screen and all readings at a glance; **Screen**, **Cooling** and **Lighting** set them up; **Settings** has the app's options, the screen schedule and the devices found.
+- **Tray panel:** click the tray icon for temperatures, speeds, the profile, the cooling preset and a switch for the screen.
+- **Lian Li fans:** if your fans are on a Lian Li UNI FAN hub (UNI HUB SL, AL, SL-INF or their V2, USB `0cf2:a100` to `a105`) instead of the Kraken, tick **Run the Fans From This Hub** in **Settings**, under Devices. The fan curve and the fans' lighting then drive the hub; the pump stays on the Kraken.
 - **Curves:** drag a point to move it, double-click to add one, right-click to remove one. The highest point is the fastest the pump or fans run; **Fixed** has its own speed slider. Both still run at 100% once the liquid reaches 59 °C, for safety.
-- **CPU or liquid temperature:** chosen separately for the pump and the fans. CPU curves go up to 100 °C.
+- **CPU, GPU or liquid temperature:** chosen separately for the pump and the fans. CPU and GPU curves go up to 100 °C.
 - **RGB lighting:** solid, breathing, fade and rainbow for the pump ring and the fans connected to the pump.
 - **Runs in the background:** starts with Windows if you like, with or without a tray icon.
 - **Screen schedule:** dim the screen or turn it off at night, or turn it off when the PC is idle.
@@ -34,9 +35,11 @@ It also runs the screen of the **DeepCool LT360 Vision**, and fans and lighting 
 
 ![The LCD Designer with CPU and GPU gauges and two readings](screenshots/designer.png)
 
-| Devices | Lighting |
+| Screen | Cooling |
 |---|---|
-| ![The Devices page with the Kraken, a Lian Li hub and the LT360 Vision](screenshots/devices.png) | ![Lighting effects, colours, speed and brightness](screenshots/lighting.png) |
+| ![The gallery of pictures, layouts and web pages](screenshots/screen.png) | ![The pump and fan curves in one graph](screenshots/cooling.png) |
+| **Lighting** | **Settings** |
+| ![Lighting effects, colours, speed and brightness](screenshots/lighting.png) | ![The app's options and the devices found](screenshots/settings.png) |
 
 The screenshots show the built-in demo mode, which simulates a cooler.
 
@@ -64,18 +67,18 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
 
 - The Kraken Elite V2 is supported and was confirmed working on one real cooler, with firmware 1.2.0. The DeepCool LT360 Vision's screen and Lian Li UNI FAN hubs were each confirmed on one real device, see below.
 - On first start the app applies the Balanced curves to the pump and fans. The screen and lights stay as they are until you change them.
-- CPU curves and moving light effects need the app running. When it closes, the cooler follows its liquid temperature by itself.
+- CPU and GPU curves and moving light effects need the app running. When it closes, the cooler follows its liquid temperature by itself.
 - From 59 °C liquid the pump and fans run at 100 %, whatever the curve says. The pump never goes below 20 %.
 - The screen has 24 MB of memory. Long GIFs are reduced in colours or frames to fit.
 - **The overlay** sends live pictures to the screen, the same way web pages do (see below), but draws them itself without a browser. It takes about 1 % of one CPU core and 9 MB of memory. When there is no graphics card reading, it shows the liquid temperature in its place.
 - **Profiles** keep the pump and fan settings, the lighting, and what the screen shows with its brightness and overlay. Up to 10 profiles and 20 apps. An app's switch lasts while it runs; quitting Kraken Control while it runs keeps the settings from before.
 - **Web pages** use Microsoft Edge WebView2, which is part of Windows 11. It starts only while a web page is chosen and closes completely when you pick something else. While it runs it takes about 100 to 200 MB of memory and well under 1 % of the CPU on an 8-core PC. Pictures go to the screen at the chosen **Frame Rate**, each one confirmed by the cooler; a Designer layout where nothing moves by itself is sent twice a second instead, which saves the graphics card.
-  Pick **Web Integration** in the **Show** menu, then **Choose Web Page** opens a window where you type the address. Pages with a designer, like NZXT-ESC, are set up in that window; then press **Show on the Screen**. The page gets CPU temperature, load, clock and power, graphics card load, temperature, clock and fan speed, RAM use and liquid temperature. Graphics card power in watts is available on NVIDIA cards. **Frame Rate** (15, 30 or 60 pictures a second) sets how smoothly the page moves; lower uses less CPU and GPU.
+  On the **Screen** page, **Add GIF, Video or Web Page**, then **Web Page** opens a window where you type the address. Pages with a designer, like NZXT-ESC, are set up in that window; then press **Show on the Screen**. The page gets CPU temperature, load, clock and power, graphics card load, temperature, clock and fan speed, RAM use and liquid temperature. Graphics card power in watts is available on NVIDIA cards. **Frame Rate** (15, 30 or 60 pictures a second) sets how smoothly the page moves; lower uses less CPU and GPU.
   This works on the real cooler. Others found that sending pictures without waiting for the cooler could put it into a recovery mode that only cutting power at the wall undoes; the app always waits and stops after three refused pictures.
-- **The LCD Designer** is a page built into the program, shown by the same WebView2 as web pages and only while it is used. Pick **LCD Designer** in the **Show** menu and press **Open Designer**. Nothing is loaded from the internet: the page, the saved layout (`layout.json`) and the pictures you add (copied into `media`) live in `%APPDATA%\KrakenControl\Designer`. Positions are kept as fractions of the screen and sizes as fractions of its shorter side, so one layout fits the Kraken's round 640 x 640 screen and the LT360 Vision's 854 x 480 alike; The **Screen** list shows it on other screens. **Export** saves the layout alone (`.json`) or with the pictures it uses (`.zip`); **Import** opens either. The designer's lists and colour picker are drawn by the page itself, not as pop-up windows.
+- **The LCD Designer** is a page built into the program, shown by the same WebView2 as web pages and only while it is used. Press **Open LCD Designer** on the **Screen** page. Nothing is loaded from the internet: the page, the layout in use (`layout.json`), the ones in the gallery (`layouts`) and the pictures you add (copied into `media`) live in `%APPDATA%\KrakenControl\Designer`. Positions are kept as fractions of the screen and sizes as fractions of its shorter side, so one layout fits the Kraken's round 640 x 640 screen and the LT360 Vision's 854 x 480 alike; The **Screen** list shows it on other screens. **Export** saves the layout alone (`.json`) or with the pictures it uses (`.zip`); **Import** opens either. The designer's lists and colour picker are drawn by the page itself, not as pop-up windows.
   **Your own pages** get the same readings offline, whether opened with Web Integration or not: `window.krakenControl.data` holds `{cpu:{temp,load,clock,power}, gpu:{temp,load,clock,power,fan}, liquid, pump, fan, ram:{used,total,load}}` (°C, %, MHz, W, rpm, GB; `null` when unknown), and a `krakencontrol-data` event is sent on `window` about once a second. `window.krakenControl.width`, `height` and `shape` (`round` or `rect`) tell the screen. Pages made for NZXT CAM still get `window.nzxt.v1.onMonitoringDataUpdate`.
 - Screen readers cannot read the window.
-- **Settings**, a page of its own, has Start with Windows, Keep Running When Closed, Show Tray Icon, Check for Updates, Keep a Diagnostic Log, the night and idle schedule, and Quit. The diagnostic log is on for a new install; turned off, nothing is written and the old log is removed. If something does not work, press **Copy Diagnostic Report** there and include it when you report the problem. Settings and the log are in `%APPDATA%\KrakenControl`.
+- **Settings**, a page of its own, has Start With Windows, Close to Tray, Show Tray Icon, Check for Updates Daily, Keep a Diagnostic Log, the temperature unit, the night and idle schedule, switching with apps, the devices and Quit. The diagnostic log is on for a new install; turned off, nothing is written and the old log is removed. If something does not work, press **Copy Diagnostic Report** there and include it when you report the problem. Settings and the log are in `%APPDATA%\KrakenControl`.
 - **Lian Li hubs** cannot store a curve, so their fans follow the curve only while the app runs. When it closes, the hub keeps the speed the liquid asked for at that moment. All four ports get the same speed and lighting. The hub plays the lighting effects itself (solid, breathing, fade as its colour cycle, rainbow), so they look a little different from the pump ring; Test Lights does not touch them. Close L-Connect first, as both cannot control the hub at once. Unticking **Run the Fans From This Hub** hands the hub to the motherboard's fan header again.
 - `KrakenControl.exe --demo` runs the app with a simulated cooler. Add `--lt360` for a simulated LT360 Vision too, `--no-kraken` to leave the Kraken out, and `--designer` to open the LCD Designer at start.
 
@@ -84,11 +87,11 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
 Since 2.6.0 the app also drives the screen of the **DeepCool LT360 Vision** (USB `3633:002e`).
 It has been reported working on one real LT360 Vision. Expect problems all the same, and please send the diagnostic report if it does not work.
 
-- The preview in the window takes the LT360 Vision's wide shape when it is the cooler connected. With a Kraken, or with nothing connected, it stays round.
-- The screen shows whatever the **Show** menu says, the same as a Kraken would: a GIF or image, a web page, or the temperature. Without a Kraken there is no liquid temperature, so it shows the CPU temperature.
+- The preview in the window takes the LT360 Vision's wide shape when it is the cooler connected. With nothing connected it stays round; with a Kraken too, the **Screen** page has a button for each.
+- The screen shows whatever is picked on the **Screen** page, the same as a Kraken would: a GIF or image, a web page, or the temperature. Without a Kraken there is no liquid temperature, so it shows the CPU temperature.
 - **Rotation** and **Brightness** work. **Fill**, **Fit** and **Position and Size** work on the wide screen too. Web pages made for the Kraken's round screen are shown whole in the middle. The **LCD Designer** draws at the LT360 Vision's own size, so its layouts fill the wide screen.
 - Profiles, switching with apps and the night and idle schedule work for it too. The **Overlay** is drawn on the Kraken's screen only.
-- The pump, fans and lighting of the LT360 Vision are connected to the motherboard, not to USB, so this app cannot control them, and greys out those controls when only an LT360 Vision is connected. Set them in the BIOS or the motherboard's own app.
+- The pump, fans and lighting of the LT360 Vision are connected to the motherboard, not to USB, so this app cannot control them, and says so on the **Cooling** and **Lighting** pages when only an LT360 Vision is connected. Set them in the BIOS or the motherboard's own app.
 - The screen keeps no pictures of its own, so the app sends them all the time, up to 30 a second. It has to stay running for the screen to show anything.
 - Quit DeepCool's own app first. The screen uses a WinUSB driver; if Windows has none for it, the window says so, and installing DeepCool's app once adds it.
 - A Kraken and an LT360 Vision can be used at the same time; both screens then show the same thing.
