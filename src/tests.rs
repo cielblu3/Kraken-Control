@@ -611,7 +611,7 @@ fn worker_keeps_lights() {
     let count = |a: u8, b: u8| sim(&p).sent.iter().filter(|m| m[0] == a && m[1] == b).count();
     let (n, s) = (count(0x26, 0x14), count(0x74, 1));
     sleep(4000);
-    assert!((13..=17).contains(&(count(0x26, 0x14) - n)) && count(0x74, 1) - s <= 1, "four pictures a second, and few checks while nobody looks");
+    assert!((40..=125).contains(&(count(0x26, 0x14) - n)) && count(0x74, 1) - s <= 1, "pictures as fast as the cooler confirms them (at most 30 a second), and few checks while nobody looks");
 }
 #[test]
 fn cpu_registers() {
