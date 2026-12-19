@@ -11,7 +11,17 @@
 - **Web pages** shown before are remembered, up to 12.
 - **Cooling** has the pump's and the fans' curves in one graph, with a line at the temperature now. A preset at the top sets both; each of them can still have its own below the graph. The Quiet preset is now called Silent.
 - **Curves can follow the GPU**, as well as the CPU or the liquid. Without a reading they go by the liquid.
-- **Lighting** has colour swatches and shows how the pump ring and the fans will look.
+- **Lighting, many more effects:** pick a zone (the pump ring, or the fans) and the page lists only the effects it can do, with a moving preview of its LEDs.
+  - Kraken: **Spectrum Wave, Marquee, Alternating, Candle** and **Starry Night**, drawn by the app.
+  - Lian Li hubs: the hub's own effects, such as **Meteor, Tide, Runway, Neon, Mixing, Color Cycle** and **Tunnel**, as far as the hub has them. Fans with two rings can have one effect on the inner ring and another on the outer.
+  - **Temperature Colour:** the lights go from blue to red with the CPU, GPU or liquid temperature. **Custom Paint:** a colour of its own for each LED.
+  - Five speeds, a direction, and up to six colours where an effect uses them.
+- **LCD Designer 3.0:** a new look with Add, Layers, Layouts and Themes at the left and the settings of what is selected at the right, under Data, Look, Motion and When.
+  - **Layouts** shows the ones you saved and the starters as small pictures. Opening another one asks first if the one open has changes.
+  - Elements are dragged onto the screen, and have **eight handles**: corners keep the proportions, sides stretch one way. **Snapping** to edges, centres and equal gaps, with lines that show it.
+  - **Zoom** with Ctrl+wheel, move the view with Space or the middle button. The wheel alone no longer changes sizes.
+  - Layers can be **named and grouped**, and have a right-click menu. Settings that several selected elements share change together.
+  - Moving and changing an element draws only that element again, so layouts with many stay smooth.
 - **A click on the tray icon** opens a small panel with temperatures, speeds, the profile, the cooling preset and a switch for the screen. A right-click still opens the menu, and a double-click the window.
 - **LCD Screen On** turns the cooler's screen off by hand, until it is turned on again.
 - **Temperature Unit:** °C or °F for the window, the panel and what the app draws on the screen. The cooler's own liquid temperature screen stays in °C, and layouts keep the unit set in them.

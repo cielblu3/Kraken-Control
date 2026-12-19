@@ -1317,13 +1317,18 @@ impl App {
         }
     }
 
-    /// Shows a picture of the web page in the window, if it is open.
+    /// Gives the designer the layouts kept by name, with a character between them that no layout has.
+    fn designer_layouts(&self) {
+        let all: Vec<String> = self.layouts.iter().filter_map(|k| std::fs::read_to_string(&k.path).ok()).collect();
+        web::designer_reply("layouts", &all.join("\u{1}"));
+    }
+
     /// What the LCD designer's page asks for.
     fn designer_message(&mut self, m: &str) {
         let (name, text) = layout::split(m);
         match name {
             // The page has loaded: it gets the fonts on this PC.
-            "hello" => web::designer_reply("fonts", &web::font_names().join("\n")),
+            "hello" => { web::designer_reply("fonts", &web::font_names().join("\n")); self.designer_layouts(); }
             "dirty" => web::designer_dirty(text == "1"),
             "save" | "show" | "close" => match layout::save(text) {
                 Ok(()) => {
@@ -1339,7 +1344,7 @@ impl App {
                         self.redraw();
                     } else { web::reload_screen(); }
                     if name == "close" { web::close_designer_now(); }
-                    else { web::designer_reply(if name == "show" { "shown" } else { "saved" }, ""); }
+                    else { web::designer_reply(if name == "show" { "shown" } else { "saved" }, ""); self.designer_layouts(); }
                 }
                 Err(e) => web::designer_reply("error", &e),
             },
@@ -1371,6 +1376,7 @@ impl App {
         }
     }
 
+    /// Shows a picture of the web page in the window, if it is open.
     fn web_picture(&mut self, png: &[u8]) {
         let Some(w) = &mut self.win else { return };
         if unsafe { IsIconic(w.hwnd) } != 0 { return; }

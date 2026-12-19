@@ -1125,9 +1125,8 @@ impl DesignerWindow {
     fn new() -> DesignerWindow {
         const ORDINARY: u32 = 0x00CF0000;
         let hwnd = create_window("KrakenControlDesigner", "LCD Designer", designer_proc, ORDINARY, (1320.0, 860.0), 0);
+        crate::bring(hwnd, 1);
         unsafe {
-            ShowWindow(hwnd, 1);
-            SetForegroundWindow(hwnd);
             // Readings for the page's preview, when the screen's page does not already fetch them.
             SetTimer(hwnd, DATA_TIMER, 1000, 0);
         }
