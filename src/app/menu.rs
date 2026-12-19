@@ -208,7 +208,11 @@ fn open(owner: H, entries: Vec<Entry>, anchor: RECT, beside: bool, from: usize) 
     let tick = c.measure("✓ ", Font::Medium, None).0;
     let arrow = if entries.iter().any(|e| matches!(e, Entry::Sub(..))) { ARROW } else { 0.0 };
     let widest = entries.iter().map(|e| match e {
-        Entry::Item { text, checked, .. } => c.measure(text, Font::Medium, None).0 + if *checked { tick } else { 0.0 },
+        // A shortcut after a tab goes at the right, with a gap before it.
+        Entry::Item { text, checked, .. } => (match text.split_once('\t') {
+            Some((name, keys)) => c.measure(name, Font::Medium, None).0 + 28.0 + c.measure(keys, Font::Medium, None).0,
+            None => c.measure(text, Font::Medium, None).0,
+        }) + if *checked { tick } else { 0.0 },
         Entry::Sub(text, _) => c.measure(text, Font::Medium, None).0,
         _ => 0.0,
     }).fold(0.0, f32::max);
@@ -278,8 +282,10 @@ fn draw(v: &mut Level) {
             Entry::Item { text, checked, greyed, .. } => {
                 if v.hot == Some(i) { c.round(*r, 5.0, CHOSEN, 1.0); }
                 let color = if *greyed { MUTED } else if *checked { ACCENT } else { TEXT };
-                let t = if *checked { format!("✓ {text}") } else { text.clone() };
+                let (name, keys) = text.split_once('\t').unwrap_or((text.as_str(), ""));
+                let t = if *checked { format!("✓ {name}") } else { name.to_string() };
                 c.text(rc(r.x + SIDE, r.y, r.w - 2.0 * SIDE, r.h), &t, Font::Medium, color, Align::Left, false);
+                if !keys.is_empty() { c.text(rc(r.x + SIDE, r.y, r.w - 2.0 * SIDE, r.h), keys, Font::Medium, MUTED, Align::Right, false); }
             }
             Entry::Sub(text, _) => {
                 if v.hot == Some(i) { c.round(*r, 5.0, CHOSEN, 1.0); }

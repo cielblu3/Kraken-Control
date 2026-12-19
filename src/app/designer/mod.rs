@@ -806,7 +806,10 @@ impl Ed {
         let busy = self.drag.as_ref().is_some_and(|d| d.moving_list().is_some() || d.draft() || d.sizing());
         if !busy {
             let k = self.sw / p.w as f32;
-            self.boxes = p.boxes.iter().map(|b| b.map(|(bw, bh)| (bw * k, bh * k))).collect();
+            let boxes: Vec<_> = p.boxes.iter().map(|b| b.map(|(bw, bh)| (bw * k, bh * k))).collect();
+            // New sizes: the inspector's X, Y, W and H and the selection frame follow, so all of the window is drawn again.
+            if boxes != self.boxes { self.redraw(); }
+            self.boxes = boxes;
             self.stage = p.px;
             self.stage_wh = (p.w as usize, p.h as usize);
             self.moving = p.moving;
