@@ -1,15 +1,10 @@
-//! The LCD designer's files. The designer is one web page built into the program (designer.html).
-//! WebView2 shows it from a folder next to the settings under a made-up address, so it works
-//! without internet: the page, the saved layout and the pictures it uses all live in that folder.
+//! The LCD designer's files: the saved layout, the pictures it uses and the fonts that come with
+//! the app all live in one folder next to the settings. The designer and the screen are drawn by the app itself.
 
 use crate::util::folder;
 use std::path::{Path, PathBuf};
 
-/// The page, as built into the program.
-pub const PAGE: &str = include_str!("designer.html");
-/// The address WebView2 maps to the folder. ".example" names are reserved and never on the internet.
-pub const HOST: &str = "kraken-designer.example";
-/// Shown on the screen in place of a web page's address when the designer's layout is chosen.
+/// Stands in the settings for a web page's address when the designer's layout is chosen. It is never loaded.
 pub const URL: &str = "https://kraken-designer.example/index.html";
 /// Layouts bigger than this are refused, as no real one comes near it.
 pub const MAX_LAYOUT: usize = 1 << 20;
@@ -24,12 +19,12 @@ pub fn layout_path() -> PathBuf { dir().join("layout.json") }
 pub const FONTS: [(&str, usize); 1] = [("YujiSyuku-Regular.ttf", 101)];
 const FONT_LICENSE: &str = include_str!("../assets/fonts/OFL.txt");
 
-/// Puts the page, and the fonts that come with the app, in the folder, if they are not there as they are in this version.
+/// Puts the fonts that come with the app in the folder, if they are not there as they are in this version.
 pub fn prepare() -> std::io::Result<PathBuf> {
     let d = dir();
     std::fs::create_dir_all(d.join("media"))?;
-    let page = d.join("index.html");
-    if std::fs::read_to_string(&page).ok().as_deref() != Some(PAGE) { std::fs::write(&page, PAGE)?; }
+    // The web page earlier versions kept here is not used any more.
+    let _ = std::fs::remove_file(d.join("index.html"));
     let fonts = d.join("fonts");
     for (name, id) in FONTS {
         let data = crate::util::resource(id);
@@ -41,9 +36,6 @@ pub fn prepare() -> std::io::Result<PathBuf> {
     }
     Ok(d)
 }
-
-/// The editor's address for a screen of this size and shape.
-pub fn editor_url(w: u32, h: u32, round: bool) -> String { format!("{URL}?w={w}&h={h}&shape={}", if round { "round" } else { "rect" }) }
 
 /// Checks that text looks like a layout before it is kept. The page itself cleans up what is in it.
 pub fn check(text: &str) -> Result<(), String> {

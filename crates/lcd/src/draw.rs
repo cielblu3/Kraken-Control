@@ -62,6 +62,12 @@ pub struct Renderer {
     /// A picture of the layout in which nothing moves and readings are made up, for the gallery.
     pub still: bool,
     ms_override: Option<f64>,
+    /// Drawn for the editor: an element whose condition is not met is faded, not left out.
+    pub editor: bool,
+    /// After drawing: each element's size, stretched but not turned, in pixels of the picture; None when not drawn.
+    pub boxes: Vec<Option<(f32, f32)>>,
+    /// Shows these elements with this animation, to try it out in the editor.
+    pub try_anim: Option<(Vec<usize>, String)>,
 }
 
 #[derive(Clone)]
@@ -205,7 +211,7 @@ pub fn shown(v: Option<f64>, key: &str, temp_unit: &str, decimals: usize, with_u
 impl Renderer {
     pub fn new(fonts: Fonts) -> Renderer {
         Renderer { fonts, start: Instant::now(), held: [None; 14], history: (0..14).map(|_| VecDeque::new()).collect(), graphs: HashMap::new(), slide: None,
-            icons: HashMap::new(), bg_cache: None, plain_bg: None, still: false, ms_override: None }
+            icons: HashMap::new(), bg_cache: None, plain_bg: None, still: false, ms_override: None, editor: false, boxes: vec![], try_anim: None }
     }
 
     fn ms(&self) -> f64 { self.ms_override.unwrap_or_else(|| self.start.elapsed().as_secs_f64() * 1000.0) }
@@ -232,6 +238,26 @@ impl Renderer {
             let v = demo(t + 1.7e12);
             for (i, x) in v.iter().enumerate() { if let Some(x) = x { self.history[i].push_back((t, *x)); self.held[i] = Some((t, *x)); } }
         }
+    }
+
+    /// A still picture of a layout with made-up readings, for small pictures of layouts. What is kept for drawing the
+    /// layout in use (readings, graphs, pictures) is left as it was.
+    pub fn picture_of(&mut self, layout: &Layout, out: &mut Pixmap, media: &mut dyn Media, clock: Clock) {
+        let held = self.held;
+        let history = std::mem::replace(&mut self.history, (0..14).map(|_| VecDeque::new()).collect());
+        let graphs = std::mem::take(&mut self.graphs);
+        let (slide, bg, plain, boxes) = (self.slide.take(), self.bg_cache.take(), self.plain_bg.take(), std::mem::take(&mut self.boxes));
+        let (still, editor, tried, time) = (self.still, self.editor, self.try_anim.take(), self.ms_override);
+        self.still = true;
+        self.editor = false;
+        self.ms_override = Some(41_000.0);
+        self.demo_readings();
+        self.draw(layout, out, media, clock);
+        self.held = held;
+        self.history = history;
+        self.graphs = graphs;
+        (self.slide, self.bg_cache, self.plain_bg, self.boxes) = (slide, bg, plain, boxes);
+        (self.still, self.editor, self.try_anim, self.ms_override) = (still, editor, tried, time);
     }
 
     /// The reading now. One missing for a moment keeps its last value for up to 5 seconds, so it does not flash "--".
@@ -718,21 +744,27 @@ impl Renderer {
         let mut drawn = Drawn::default();
         let ms = self.ms();
         self.background(layout, out, media, ms, &mut drawn);
+        self.boxes.clear();
+        self.boxes.resize(layout.elements.len(), None);
         for (i, e) in layout.elements.iter().enumerate() {
             if e.b("hidden") { continue; }
+            let mut faded = false;
             if e.s("when") != "always" {
                 let v = self.read(e.s("whenSensor"));
                 let on = v.is_some_and(|v| if e.s("when") == "above" { v >= e.n("whenAt") } else { v < e.n("whenAt") });
-                if !on { continue; }
+                if !on && !self.editor { continue; }
+                faded = !on;
             }
             if e.kind == "graph" && e.b("flow") && !self.still { drawn.moving = true; }
             if e.kind == "image" && !e.s("src").is_empty() && media.moving(e.s("src")) && !self.still { drawn.moving = true; }
             let px = e.f("size") * m / if e.kind == "gauge" { gauge_k(e.s("style")) as f32 } else { 1.0 };
             let built = self.build(e, i, px, media);
             let clip = built.clip;
+            self.boxes[i] = Some((built.w * e.f("sx"), built.h * e.f("sy")));
             // Where it goes: centred on its place, turned, stretched, mirrored and animated about its middle.
             let (mut opacity, mut scale, mut rot, mut lift) = (e.f("opacity"), 1.0f32, 0.0f32, 0.0f32);
-            let anim = e.s("anim");
+            let tried = self.try_anim.as_ref().filter(|t| t.0.contains(&i)).map(|t| t.1.clone());
+            let anim = tried.as_deref().unwrap_or(e.s("anim"));
             if anim != "none" && !self.still {
                 drawn.moving = true;
                 let period = e.n("animTime") * 1000.0;
@@ -755,6 +787,7 @@ impl Renderer {
                 .pre_concat(Transform::from_rotate(e.f("rot")))
                 .pre_concat(Transform::from_scale(e.f("sx"), e.f("sy")))
                 .pre_translate(-built.w / 2.0, -built.h / 2.0);
+            if faded { opacity *= 0.25; }
             self.composite(e, px, &built, t, opacity, clip, out);
         }
         drawn

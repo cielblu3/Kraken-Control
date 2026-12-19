@@ -32,7 +32,7 @@ pub const DIM: u32 = 0x8A939D;
 pub const LIVE: u32 = 0xF0A35E;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Ev { Draw, Move, Down, Double, Up, Right, Wheel(f32), Key(u32) }
+pub enum Ev { Draw, Move, Down, Double, Up, Right, Wheel(f32), Key(u32), /** a typed character */ Char(u32) }
 
 pub const VK_TAB: u32 = 9;
 pub const VK_RETURN: u32 = 13;
@@ -49,7 +49,7 @@ pub const VK_DOWN: u32 = 40;
 pub const VK_DELETE: u32 = 46;
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Cursor { Arrow = 32512, Hand = 32649, SizeNwse = 32642, SizeNesw = 32643, SizeAll = 32646 }
+pub enum Cursor { Arrow = 32512, Hand = 32649, SizeNwse = 32642, SizeNesw = 32643, SizeAll = 32646, SizeWe = 32644, SizeNs = 32645, Cross = 32515, Text = 32513 }
 
 pub struct Ui {
     pub c: Canvas,

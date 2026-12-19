@@ -799,12 +799,10 @@ fn versions() {
 fn designer_files() {
     use crate::layout;
     dir();
-    // The page and its folder.
+    // The folder, with no web page in it.
     let d = layout::prepare().unwrap();
-    assert_eq!(std::fs::read_to_string(d.join("index.html")).unwrap(), layout::PAGE);
-    assert!(layout::PAGE.contains("kraken-control-layout"));
-    for online in ["src=\"http", "href=\"http", "url(http", "@import", "fetch('http", "<link"] { assert!(!layout::PAGE.contains(online), "the page must need no internet: {online}"); }
-    assert_eq!(layout::editor_url(854, 480, false), "https://kraken-designer.example/index.html?w=854&h=480&shape=rect");
+    assert!(d.join("media").is_dir());
+    assert!(!d.join("index.html").exists());
     // Layouts: saved as they come, but only what looks like one.
     let text = "{\"format\":\"kraken-control-layout\",\"version\":1,\"name\":\"Test\",\"elements\":[]}";
     layout::save(text).unwrap();

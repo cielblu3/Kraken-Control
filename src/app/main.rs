@@ -6,6 +6,7 @@ mod apps;
 mod picker;
 mod menu;
 mod native;
+mod designer;
 mod overlay;
 mod prompt;
 mod thumbs;

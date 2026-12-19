@@ -65,7 +65,7 @@ fn load(w: u32, h: u32) -> Layout {
     }
 }
 
-fn fonts() -> Fonts {
+pub(crate) fn fonts() -> Fonts {
     let t = Instant::now();
     let mut f = Fonts::new();
     f.load_system();
@@ -122,17 +122,18 @@ fn describe(l: &Layout, r: &mut Renderer) {
     for l in lines { log(&l); }
 }
 
-fn local_time() -> Clock {
+pub(crate) fn local_time() -> Clock {
     let mut t = [0u16; 8];
     unsafe { GetLocalTime(&mut t) };
     Clock { year: t[0] as i32, month: t[1] as u32, weekday: t[2] as u32, day: t[3] as u32, hour: t[4] as u32, minute: t[5] as u32, second: t[6] as u32 }
 }
 
 /// What the layout's readings come from: the processor's load and clock, memory and the graphics card read here.
-struct Gather { times: (u64, u64), load: f64, clock: Option<CpuClock>, gpu: Option<Option<kraken::gpu::Gpu>> }
+pub(crate) struct Gather { times: (u64, u64), load: f64, clock: Option<CpuClock>, gpu: Option<Option<kraken::gpu::Gpu>> }
 
 impl Gather {
-    fn read(&mut self) -> [Option<f64>; 14] {
+    pub(crate) fn new() -> Gather { Gather { times: (0, 0), load: 0.0, clock: None, gpu: None } }
+    pub(crate) fn read(&mut self) -> [Option<f64>; 14] {
         let (mut idle, mut kernel, mut user) = (0u64, 0u64, 0u64);
         unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
         let total = kernel + user;
@@ -160,7 +161,7 @@ fn run(canvas: Canvas, frames: Frames, tell: Tell, rx: Receiver<Cmd>) {
     let mut canvas = canvas;
     let mut r = Renderer::new(fonts());
     let mut pics = WinMedia::default();
-    let mut gather = Gather { times: (0, 0), load: 0.0, clock: None, gpu: None };
+    let mut gather = Gather::new();
     let mut layout = load(canvas.0, canvas.1);
     describe(&layout, &mut r);
     let mut px = Pixmap::new(canvas.0, canvas.1).unwrap();

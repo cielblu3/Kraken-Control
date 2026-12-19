@@ -366,6 +366,54 @@ impl Canvas {
         }
     }
 
+    /// Tints pixels by a coverage mask (0 to 255 for each pixel, w x h) whose corner is at a pixel.
+    pub fn mask(&mut self, x: i32, y: i32, w: i32, h: i32, cov: &[u8], color: u32, alpha: f32) {
+        unsafe { GdiFlush() };
+        let c = self.clip;
+        for row in (c.t - y).max(0)..(c.b - y).min(h) {
+            for col in (c.l - x).max(0)..(c.r - x).min(w) {
+                let a = cov[(row * w + col) as usize];
+                if a != 0 { self.blend(x + col, y + row, color, a as f32 / 255.0 * alpha); }
+            }
+        }
+    }
+
+    /// Puts a picture (0x00RRGGBB, sw x sh) into a rectangle of pixels, scaled to fit it, with round corners of `radius` pixels.
+    pub fn put_scaled(&mut self, to: RECT, px: &[u32], sw: usize, sh: usize, radius: f32) {
+        unsafe { GdiFlush() };
+        let c = self.clip;
+        let (dw, dh) = ((to.r - to.l).max(1), (to.b - to.t).max(1));
+        let (hw, hh) = (dw as f32 / 2.0, dh as f32 / 2.0);
+        let k = radius.min(hw).min(hh);
+        let xs: Vec<usize> = (0..dw).map(|x| ((x as usize * sw) / dw as usize).min(sw - 1)).collect();
+        for y in to.t.max(c.t)..to.b.min(c.b) {
+            let sy = (((y - to.t) as usize * sh) / dh as usize).min(sh - 1);
+            let row = &px[sy * sw..][..sw];
+            let fy = (y - to.t) as f32 + 0.5 - hh;
+            for x in to.l.max(c.l)..to.r.min(c.r) {
+                let v = row[xs[(x - to.l) as usize]];
+                let fx = (x - to.l) as f32 + 0.5 - hw;
+                let d = box_distance(fx, fy, hw, hh, k);
+                if d <= -0.5 { unsafe { *self.px.add((y * self.w + x) as usize) = v; } } else { self.blend(x, y, v, (0.5 - d).clamp(0.0, 1.0)); }
+            }
+        }
+    }
+
+    /// Text in a font made elsewhere, in one line in the middle of the rectangle.
+    pub fn text_in(&mut self, r: Rc, t: &str, font: H, color: u32, align: Align) {
+        let p = self.to_px(r);
+        let c = self.clip;
+        if t.is_empty() || font == 0 || p.l >= c.r || p.r <= c.l || p.t >= c.b || p.b <= c.t { return; }
+        let w: Vec<u16> = t.encode_utf16().collect();
+        let mut q = p;
+        q.t -= 8; q.b += 8;
+        unsafe {
+            SelectObject(self.dc, font);
+            SetTextColor(self.dc, color >> 16 & 255 | color & 0xFF00 | (color & 255) << 16);
+            DrawTextW(self.dc, w.as_ptr(), w.len() as i32, &mut q, 0x800 | align as u32 | 0x20 | 4 | 0x100 | 0x8000);
+        }
+    }
+
     /// Copies the finished part to a window.
     pub fn show(&self, dc: H, r: RECT) { const COPY: u32 = 0xCC0020; unsafe { BitBlt(dc, r.l, r.t, r.r - r.l, r.b - r.t, self.dc, r.l, r.t, COPY) }; }
 

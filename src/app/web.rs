@@ -44,7 +44,6 @@ const WEBVIEW8: GUID = iid(0xE9632730, 0x6E1E, 0x43AB, [0xB7, 0xB8, 0x7B, 0x2C, 
 const WEBVIEW4: GUID = iid(0x20d02d59, 0x6df2, 0x42dc, [0xbd, 0x06, 0xf9, 0x8a, 0x69, 0x4b, 0x13, 0x02]);
 const DOWNLOAD: GUID = iid(0xefedc989, 0xc396, 0x41ca, [0x83, 0xf7, 0x07, 0xf8, 0x45, 0xa5, 0x57, 0x24]);
 const OPTIONS: GUID = iid(0x2fde08a8, 0x1e9a, 0x4766, [0x8c, 0x05, 0x95, 0xa9, 0xce, 0xb9, 0xd1, 0xc5]);
-const WEBVIEW3: GUID = iid(0xa0d6df20, 0x3b92, 0x416d, [0xaa, 0x0c, 0x43, 0x7a, 0x9c, 0x72, 0x78, 0x57]);
 const MESSAGE: GUID = iid(0x57213f19, 0x00e6, 0x49fa, [0x8e, 0x07, 0x89, 0x8e, 0xa0, 0x1e, 0xcb, 0xd2]);
 
 /// A reference to a COM object, released when dropped.
@@ -150,7 +149,7 @@ fn options() -> Ptr { &OPTIONS_OBJECT as *const Options as Ptr }
 struct View { controller: Com, view: Com }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind { Screen, Setup, Designer }
+enum Kind { Screen, Setup }
 
 /// A screen's width, height and whether it is round.
 pub type Canvas = (u32, u32, bool);
@@ -168,12 +167,6 @@ struct State {
     screen: Option<View>,
     /// The screen view's size and shape, or None for the Kraken's round 640 x 640.
     canvas: Option<Canvas>,
-    /// The LCD designer's window, its view, and the screen it designs for.
-    designer: Option<DesignerWindow>,
-    designer_view: Option<View>,
-    designer_canvas: Option<Canvas>,
-    /// The designer's page has changes that are not saved.
-    designer_dirty: bool,
     /// Pump and fan speeds in rpm.
     pump: Option<f64>,
     fan: Option<f64>,
@@ -316,40 +309,17 @@ fn run_script(view: usize, script: &str) {
     unsafe { handing(SCRIPT_DONE, |_, _| {}, |h| call!(view as Ptr, 29, *const u16 = script.as_ptr(), Ptr = h)); }
 }
 
-/// Opens the LCD designer, for a screen of this size and shape.
-pub fn open_designer(canvas: Canvas, t: Tell) {
-    let open = with(|s| {
-        s.tell = Some(t);
-        s.designer_canvas = Some(canvas);
-        if let Some(w) = &s.designer {
-            unsafe { if IsIconic(w.hwnd) != 0 { ShowWindow(w.hwnd, 9); } SetForegroundWindow(w.hwnd); }
-            return false;
-        }
-        true
-    });
-    if !open { return; }
-    if let Err(e) = layout::prepare() { log(&format!("Designer: the folder could not be made: {e}")); }
-    let w = DesignerWindow::new();
-    with(|s| s.designer = Some(w));
-    start();
-}
+/// Opens the LCD designer, for a screen of this size and shape. It is drawn by the app itself.
+pub fn open_designer(canvas: Canvas, t: Tell) { crate::designer::open(canvas, t); }
 
 /// Tells the designer which screen is connected now.
-pub fn designer_canvas(canvas: Canvas) {
-    let changed = with(|s| { let c = s.designer_canvas != Some(canvas); s.designer_canvas = Some(canvas); c && s.designer_view.is_some() });
-    if changed { designer_reply("canvas", &format!("{} {} {}", canvas.0, canvas.1, if canvas.2 { "round" } else { "rect" })); }
-}
+pub fn designer_canvas(canvas: Canvas) { crate::designer::canvas(canvas); }
 
 /// The window the designer's file windows belong to.
-pub fn designer_window() -> H { with(|s| s.designer.as_ref().map_or(0, |w| w.hwnd)) }
+pub fn designer_window() -> H { crate::designer::window() }
 
-/// Answers the designer page: a name, then what goes with it.
-pub fn designer_reply(name: &str, text: &str) {
-    let view = with(|s| s.designer_view.as_ref().map(|v| v.view.0 as usize));
-    let Some(view) = view else { return };
-    let m = wide(&format!("{name}\n{text}"));
-    unsafe { call!(view as Ptr, 33, *const u16 = m.as_ptr()); }
-}
+/// Answers the designer: a name, then what goes with it.
+pub fn designer_reply(name: &str, text: &str) { crate::designer::reply(name, text); }
 
 /// The pump's and the fans' speeds, for pages.
 pub fn cooler(pump: Option<f64>, fan: Option<f64>) { crate::native::cooler(pump, fan); with(|s| { s.pump = pump; s.fan = fan; }); }
@@ -412,7 +382,7 @@ pub fn picture_again() { if crate::native::running() { crate::native::picture_ag
 pub fn stop() {
     hide();
     close_setup();
-    close_designer();
+    crate::designer::close();
 }
 
 /// The newest readings, passed to the page once a second.
@@ -535,10 +505,6 @@ fn make_views() {
             w.creating = true;
             todo.push((Kind::Setup, w.hwnd, env.0 as usize));
         }
-        if let Some(w) = s.designer.as_mut().filter(|w| !w.creating && s.designer_view.is_none()) {
-            w.creating = true;
-            todo.push((Kind::Designer, w.hwnd, env.0 as usize));
-        }
         todo
     });
     for (kind, host, env) in todo {
@@ -563,12 +529,6 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
     let v = View { controller, view };
     let (cw, ch, round) = with(|s| s.canvas).unwrap_or(ROUND);
     unsafe {
-        // The designer's page and pictures come from a folder on this PC, under a made-up address.
-        if let (Some(v3), Ok(dir)) = (v.view.query(&WEBVIEW3), layout::prepare()) {
-            const ALLOW: i32 = 1;
-            let r = call!(v3.0, 71, *const u16 = wide(layout::HOST).as_ptr(), *const u16 = wide_path(&dir).as_ptr(), i32 = ALLOW);
-            if r < 0 { log(&format!("Designer: the folder could not be mapped ({:08X})", r as u32)); }
-        }
         if let Some(c2) = v.controller.query(&CONTROLLER2) { call!(c2.0, 27, u32 = 0x0000_00FF); } // opaque black
         if let Some(settings) = v.view.get(3) {
             call!(settings.0, 8, i32 = 0); // no alert boxes that would stop the page
@@ -583,11 +543,6 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
         // Pages may not save files on this PC: every download is cancelled before it starts.
         if let Some(v4) = v.view.query(&WEBVIEW4) {
             handing(DOWNLOAD, |_, args| { if args != 0 { call!(args as Ptr, 5, i32 = 1); call!(args as Ptr, 9, i32 = 1); } }, |h| call!(v4.0, 75, Ptr = h, *mut i64 = &mut token));
-        }
-        if kind == Kind::Designer {
-            // The designer's page asks the program for files and to save its layout.
-            handing(MESSAGE, |_, args| designer_message(args), |h| call!(v.view.0, 34, Ptr = h, *mut i64 = &mut token));
-           handing(NEW_WINDOW, |_, args| { if args != 0 { call!(args as Ptr, 6, i32 = 1); } }, |h| call!(v.view.0, 44, Ptr = h, *mut i64 = &mut token));
         }
         if kind == Kind::Screen {
             // The designer's layout says whether anything on it moves; other pages say nothing and are pictured as fast as chosen.
@@ -623,13 +578,6 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
                 s.screen = Some(v);
                 None
             }
-            Kind::Designer if s.designer.as_ref().is_some_and(|w| w.hwnd == host) => {
-                if let Some(w) = s.designer.as_mut() { w.creating = false; w.fit(&v); }
-                let (w, h, round) = s.designer_canvas.unwrap_or(ROUND);
-                navigate(&v, &layout::editor_url(w, h, round));
-                s.designer_view = Some(v);
-                None
-            }
             Kind::Setup if s.window.as_ref().is_some_and(|w| w.hwnd == host) => {
                 if let Some(w) = s.window.as_mut() { w.creating = false; w.fit(&v); }
                 if let Some(u) = &s.setup_url { navigate(&v, u); }
@@ -640,11 +588,6 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
         }
     });
     close(keep);
-    if kind == Kind::Designer {
-        // The keyboard goes to the page. Outside the state, as the page's window is told at once.
-        let c = with(|s| s.designer_view.as_ref().map(|v| v.controller.0 as usize));
-        if let Some(c) = c { unsafe { call!(c as Ptr, 12, i32 = 0); } }
-    }
 }
 
 fn navigate(v: &View, url: &str) {
@@ -670,13 +613,12 @@ fn failed(kind: Kind, args: usize) {
     // What stopped: 0 is WebView2 itself, with every view; 1 to 3 a page's own process; 6 the one that draws.
     let mut what = -1i32;
     if args != 0 { unsafe { call!(args as Ptr, 3, *mut i32 = &mut what); } }
-    log(&format!("Web page: the browser part stopped ({}, kind {what})", match kind { Kind::Screen => "screen", Kind::Setup => "setup", Kind::Designer => "designer" }));
+    log(&format!("Web page: the browser part stopped ({}, kind {what})", match kind { Kind::Screen => "screen", Kind::Setup => "setup" }));
     // It was left black until the app was started again. Now it starts again by itself, after the event.
     // A GPU process or a helper that stops is started again by WebView2 itself, and the pages keep going.
     let page = matches!(what, 1..=3);
     unsafe {
         if what == 0 { SetTimer(0, 0, 500, restart_browser as *const () as usize); }
-        else if kind == Kind::Designer && page { SetTimer(0, 0, 300, reload_designer as *const () as usize); }
         else if kind == Kind::Screen && page { with(|s| SetTimer(s.screen_host, RESTART_TIMER, 3000, 0)); }
     }
 }
@@ -684,26 +626,18 @@ fn failed(kind: Kind, args: usize) {
 /// WebView2 itself stopped, so all its views are gone: they are made again, from a new start.
 unsafe extern "system" fn restart_browser(_: H, _: u32, id: usize, _: u32) {
     KillTimer(0, id);
-    let (screen, designer, setup, env, host) = with(|s| {
+    let (screen, setup, env, host) = with(|s| {
         s.last.clear();
         s.starting = false;
-        if let Some(w) = s.designer.as_mut() { w.creating = false; }
         if let Some(w) = s.window.as_mut() { w.creating = false; }
-        (s.screen.take(), s.designer_view.take(), s.setup.take(), s.env.take(), std::mem::take(&mut s.screen_host))
+        (s.screen.take(), s.setup.take(), s.env.take(), std::mem::take(&mut s.screen_host))
     });
-    for v in [screen, designer, setup] { close(v); }
+    for v in [screen, setup] { close(v); }
     if host != 0 { DestroyWindow(host); }
     CAPTURING.set(false);
     drop(env);
     log("Web page: starting WebView2 again");
     start();
-}
-
-/// The designer's page stopped or hung: it is loaded again, with the layout last saved.
-unsafe extern "system" fn reload_designer(_: H, _: u32, id: usize, _: u32) {
-    KillTimer(0, id);
-    let view = with(|s| s.designer_view.as_ref().map(|v| v.view.0 as usize));
-    if let Some(v) = view { call!(v as Ptr, 31); }
 }
 
 /// Closes a view, outside of the state, as closing can call back.
@@ -713,7 +647,7 @@ fn close(v: Option<View>) {
 
 /// Lets WebView2 go when nothing uses it, which ends its processes.
 fn finish(s: &mut State) -> Option<Com> {
-    if s.screen_url.is_some() || s.window.is_some() || s.designer.is_some() || s.starting { return None; }
+    if s.screen_url.is_some() || s.window.is_some() || s.starting { return None; }
     s.frames = None;
     s.clock = None;
     s.gpu = None;
@@ -915,7 +849,7 @@ unsafe fn stream_bytes(s: Ptr) -> Vec<u8> {
 
 fn send_readings() {
     let script = with(|s| {
-        if s.screen.is_none() && s.designer_view.is_none() { return None; }
+        if s.screen.is_none() { return None; }
         // Processor load since last time.
         let (mut idle, mut kernel, mut user) = (0u64, 0u64, 0u64);
         unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
@@ -942,7 +876,7 @@ fn send_readings() {
             readings_json(s.load, clock, s.cpu, s.power, s.liquid, m.total, m.total - m.free, gpu.as_deref()), layout::json(&flat)))
     });
     let Some(script) = script else { return };
-    let views = with(|s| [s.screen.as_ref(), s.designer_view.as_ref()].into_iter().flatten().map(|v| v.view.0 as usize).collect::<Vec<_>>());
+    let views = with(|s| s.screen.as_ref().map(|v| v.view.0 as usize).into_iter().collect::<Vec<_>>());
     for view in views { run_script(view, &script); }
 }
 
@@ -1128,29 +1062,6 @@ unsafe extern "system" fn setup_proc(h: H, msg: u32, wp: usize, l: isize) -> isi
     0
 }
 
-// ---- the LCD designer's window ----------------------------------------------------------------
-
-/// A window that is all page: the designer, built into the program and shown from the designer's folder.
-struct DesignerWindow { hwnd: H, creating: bool }
-
-impl DesignerWindow {
-    fn new() -> DesignerWindow {
-        const ORDINARY: u32 = 0x00CF0000;
-        let hwnd = create_window("KrakenControlDesigner", "LCD Designer", designer_proc, ORDINARY, (1320.0, 860.0), 0);
-        crate::bring(hwnd, 1);
-        unsafe {
-            // Readings for the page's preview, when the screen's page does not already fetch them.
-            SetTimer(hwnd, DATA_TIMER, 1000, 0);
-        }
-        DesignerWindow { hwnd, creating: false }
-    }
-
-    fn fit(&self, v: &View) {
-        let mut r = RECT::default();
-        unsafe { GetClientRect(self.hwnd, &mut r); call!(v.controller.0, 6, *const RECT = &r); }
-    }
-}
-
 /// A message from the designer's page, passed on to the app.
 fn screen_message(args: usize) {
     let Some(text) = message_text(args) else { return };
@@ -1172,26 +1083,12 @@ fn message_text(args: usize) -> Option<String> {
     }
 }
 
-fn designer_message(args: usize) {
-    if args == 0 { return; }
-    let text = unsafe {
-        let mut p: *mut u16 = null_mut();
-        if call!(args as Ptr, 5, *mut *mut u16 = &mut p) < 0 || p.is_null() { return; }
-        let n = (0..).take_while(|&i| *p.add(i) != 0).count();
-        let t = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
-        CoTaskMemFree(p as Ptr);
-        t
-    };
-    with(|s| tell(s, Msg::Designer(text)));
-}
+/// The designer has changes that are not saved.
+pub fn designer_unsaved() -> bool { crate::designer::unsaved() }
+pub fn designer_dirty(_dirty: bool) {}
 
-/// Whether the designer's page has changes that are not saved.
-/// The designer is open with changes not saved yet.
-pub fn designer_unsaved() -> bool { with(|s| s.designer_dirty) }
-pub fn designer_dirty(dirty: bool) { with(|s| s.designer_dirty = dirty); }
-
-/// Closes the designer, after its page saved the layout.
-pub fn close_designer_now() { close_designer(); }
+/// Closes the designer, after it saved the layout.
+pub fn close_designer_now() { crate::designer::close(); }
 
 /// The font families on this PC, for the designer's font list. Vertical (@) fonts are left out.
 pub fn font_names() -> Vec<String> {
@@ -1215,49 +1112,3 @@ pub fn font_names() -> Vec<String> {
     out
 }
 
-fn close_designer() {
-    with(|s| s.designer_dirty = false);
-    let (v, w) = with(|s| (s.designer_view.take(), s.designer.take()));
-    close(v);
-    if let Some(w) = w { unsafe { DestroyWindow(w.hwnd); } }
-    let env = with(finish);
-    drop(env);
-}
-
-unsafe extern "system" fn designer_proc(h: H, msg: u32, wp: usize, l: isize) -> isize {
-    const WM_ACTIVATE: u32 = 6;
-    match msg {
-        // Minimised, the page stops drawing; the app keeps every page drawing otherwise, for the cooler's screen.
-        WM_SIZE => with(|s| { if let (Some(w), Some(v)) = (&s.designer, &s.designer_view) { call!(v.controller.0, 4, i32 = (wp != 1) as i32); if wp != 1 { w.fit(v); } } }),
-        WM_MOVE => with(|s| { if let Some(v) = &s.designer_view { call!(v.controller.0, 23); } }),
-        // Keys go to the page when the window is switched to. This was done on every WM_SETFOCUS,
-        // which also comes while the page's own pop-ups (drop-down lists, colour windows) open, and
-        // pulling focus back closed them at once. Now it happens only when the window itself is
-        // activated, and outside the state, as the page may call back.
-        WM_ACTIVATE if wp & 0xFFFF != 0 && (wp >> 16) & 0xFFFF == 0 => {
-            let c = with(|s| s.designer_view.as_ref().map(|v| v.controller.0 as usize));
-            if let Some(c) = c { call!(c as Ptr, 12, i32 = 0); }
-            return DefWindowProcW(h, msg, wp, l);
-        }
-        WM_TIMER if wp == DATA_TIMER => { if with(|s| s.screen.is_none()) { send_readings(); } }
-        WM_ERASEBKGND => {
-            let mut r = RECT::default();
-            GetClientRect(h, &mut r);
-            let b = CreateSolidBrush(bgr(BACK));
-            FillRect(wp as H, &r, b);
-            DeleteObject(b);
-            return 1;
-        }
-        WM_CLOSE => {
-            if !with(|s| s.designer_dirty) { close_designer(); return 0; }
-            const YES_NO_CANCEL_WARN: u32 = 3 | 0x30;
-            match MessageBoxW(h, wide("The layout has changes that are not saved. Save them before closing?").as_ptr(), wide("LCD Designer").as_ptr(), YES_NO_CANCEL_WARN) {
-                6 => designer_reply("save-close", ""), // Yes: the page saves, then the app closes the window
-                7 => close_designer(),                 // No
-                _ => {}                                // Cancel
-            }
-        }
-        _ => return DefWindowProcW(h, msg, wp, l),
-    }
-    0
-}

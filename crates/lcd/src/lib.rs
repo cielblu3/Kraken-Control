@@ -12,5 +12,7 @@ pub use draw::{Clock, Drawn, Fit, Media, NoMedia, Renderer};
 pub use fonts::Fonts;
 pub use model::Layout;
 pub use tiny_skia::Pixmap;
+/// For drawing outside layouts in the same way.
+pub use tiny_skia;
 #[cfg(test)]
 mod tests;
