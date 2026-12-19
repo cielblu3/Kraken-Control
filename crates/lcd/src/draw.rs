@@ -47,6 +47,8 @@ pub struct Drawn {
     pub lively: bool,
 }
 
+struct Kept { elements: Vec<Element>, held: [Option<(u64, u64)>; 14], at: u64, clock: Clock, unit: u32, editor: bool, picture: Pixmap, boxes: Vec<Option<(f32, f32)>>, drawn: Drawn }
+
 #[derive(Default)]
 struct GraphState { lo: Option<f64>, hi: Option<f64>, painted: f64, lag: f64, lagged: f64 }
 
@@ -70,6 +72,8 @@ pub struct Renderer {
     pub unit: f32,
     /// Leaves the background out, for drawing some elements on their own over a clear picture.
     pub no_bg: bool,
+    /// The elements drawn over a moving background, kept while nothing about them changes.
+    kept: Option<Kept>,
     /// After drawing: each element's size, stretched but not turned, in pixels of the picture; None when not drawn.
     pub boxes: Vec<Option<(f32, f32)>>,
     /// Shows these elements with this animation, to try it out in the editor.
@@ -217,7 +221,7 @@ pub fn shown(v: Option<f64>, key: &str, temp_unit: &str, decimals: usize, with_u
 impl Renderer {
     pub fn new(fonts: Fonts) -> Renderer {
         Renderer { fonts, start: Instant::now(), held: [None; 14], history: (0..14).map(|_| VecDeque::new()).collect(), graphs: HashMap::new(), slide: None,
-            icons: HashMap::new(), bg_cache: None, plain_bg: None, still: false, ms_override: None, editor: false, boxes: vec![], try_anim: None, unit: 1.0, no_bg: false }
+            icons: HashMap::new(), bg_cache: None, plain_bg: None, still: false, ms_override: None, editor: false, boxes: vec![], try_anim: None, unit: 1.0, no_bg: false, kept: None }
     }
 
     fn ms(&self) -> f64 { self.ms_override.unwrap_or_else(|| self.start.elapsed().as_secs_f64() * 1000.0) }
@@ -745,11 +749,40 @@ impl Renderer {
     /// Draws the layout onto `out` (its size is the screen's), with the time of day for clocks.
     pub fn draw(&mut self, layout: &Layout, out: &mut Pixmap, media: &mut dyn Media, clock: Clock) -> Drawn {
         CLOCK.with(|c| c.set(clock));
-        let (w, h) = (out.width() as f32, out.height() as f32);
-        let m = w.min(h);
         let mut drawn = Drawn::default();
         let ms = self.ms();
         if !self.no_bg { self.background(layout, out, media, ms, &mut drawn); }
+        // Over a moving background (a video or GIF) the elements mostly stay as they are: they are drawn into a picture of
+        // their own, kept, and put over each new frame. They are drawn again when the layout, a reading or the clock changes,
+        // and ten times a second while a graph scrolls. Not for blends and blurs, which need what is behind them.
+        let keep = drawn.moving && !self.no_bg && !self.still && self.try_anim.is_none() && layout.elements.iter().all(|e| e.b("hidden")
+            || (matches!(e.s("blend"), "" | "normal") && e.n("panelBlur") <= 0.0 && e.s("anim") == "none" && !(e.kind == "image" && !e.s("src").is_empty() && media.moving(e.s("src")))));
+        if !keep { self.kept = None; return self.elements(layout, out, media, ms, drawn); }
+        let flows = layout.elements.iter().any(|e| !e.b("hidden") && e.kind == "graph" && e.b("flow"));
+        let at = if flows { (ms / 100.0).floor() * 100.0 } else { (ms / 1000.0).floor() * 1000.0 };
+        let held = self.held.map(|h| h.map(|(t, v)| (t.to_bits(), v.to_bits())));
+        let same = self.kept.as_ref().is_some_and(|k| k.elements == layout.elements && k.held == held && k.at == at.to_bits() && k.clock == clock
+            && k.unit == self.unit.to_bits() && k.editor == self.editor && k.picture.width() == out.width() && k.picture.height() == out.height());
+        if !same {
+            let Some(mut picture) = Pixmap::new(out.width(), out.height()) else { return self.elements(layout, out, media, ms, drawn) };
+            let real = self.ms_override;
+            self.ms_override = Some(at);
+            let d = self.elements(layout, &mut picture, media, at, Drawn::default());
+            self.ms_override = real;
+            self.kept = Some(Kept { elements: layout.elements.clone(), held, at: at.to_bits(), clock, unit: self.unit.to_bits(), editor: self.editor, picture, boxes: self.boxes.clone(), drawn: d });
+        }
+        let k = self.kept.as_ref().unwrap();
+        effects::over(out, &k.picture, 0, 0, 1.0);
+        self.boxes.clone_from(&k.boxes);
+        drawn.moving |= k.drawn.moving;
+        drawn.lively |= k.drawn.lively;
+        drawn
+    }
+
+    /// Draws the elements of a layout over what is in `out`.
+    fn elements(&mut self, layout: &Layout, out: &mut Pixmap, media: &mut dyn Media, ms: f64, mut drawn: Drawn) -> Drawn {
+        let (w, h) = (out.width() as f32, out.height() as f32);
+        let m = w.min(h);
         self.boxes.clear();
         self.boxes.resize(layout.elements.len(), None);
         for (i, e) in layout.elements.iter().enumerate() {
@@ -848,6 +881,8 @@ impl Renderer {
                 let Some(pic) = media.picture(src, w as u32, h as u32, fit, ms) else { continue };
                 let pic = if blur > 0.3 { self.blurred(&pic, blur) } else { pic };
                 let t = if blur > 0.3 { Transform::from_translate(w / 2.0, h / 2.0).pre_scale(1.06, 1.06).pre_translate(-w / 2.0, -h / 2.0) } else { Transform::identity() };
+                // A picture made at the screen's size (as videos and GIFs are) is copied over as it is, which is much faster.
+                if pic.width() == out.width() && pic.height() == out.height() && t == Transform::identity() { effects::over(out, &pic, 0, 0, alpha); continue; }
                 let p = Paint { shader: Pattern::new(pic.as_ref().as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, alpha, t), ..Default::default() };
                 out.fill_rect(full, &p, Transform::identity(), None);
             }

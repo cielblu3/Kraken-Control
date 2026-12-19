@@ -165,9 +165,12 @@ impl MediaFile {
         const PARGB32: i32 = 0xE200B;
         let format = if alpha { PARGB32 } else { RGB32 };
         const HIGH_QUALITY_BICUBIC: i32 = 7;
+        const BILINEAR: i32 = 3;
         const HIGH_QUALITY: i32 = 2;
         const TILE_FLIP_XY: i32 = 3;
         const PIXELS: i32 = 2;
+        // A video's frames go by too fast to see the finer scaling, which costs several times as much.
+        let smooth = if self.video.is_some() { BILINEAR } else { HIGH_QUALITY_BICUBIC };
         px.clear();
         px.resize(w * h, 0);
         self.with_frame(frame, |m, frame| unsafe {
@@ -177,7 +180,7 @@ impl MediaFile {
             let (mut bmp, mut g, mut attr) = (null_mut(), null_mut(), null_mut());
             GdipCreateBitmapFromScan0(w as i32, h as i32, w as i32 * 4, format, px.as_mut_ptr() as *mut u8, &mut bmp);
             GdipGetImageGraphicsContext(bmp, &mut g);
-            GdipSetInterpolationMode(g, HIGH_QUALITY_BICUBIC);
+            GdipSetInterpolationMode(g, smooth);
             GdipSetPixelOffsetMode(g, HIGH_QUALITY);
             GdipCreateImageAttributes(&mut attr);
             GdipSetImageAttributesWrapMode(attr, TILE_FLIP_XY, 0, 0); // avoids dark fringes at the edges

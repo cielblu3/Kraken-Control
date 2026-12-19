@@ -813,7 +813,8 @@ impl Ed {
             self.stage = p.px;
             self.stage_wh = (p.w as usize, p.h as usize);
             self.moving = p.moving;
-            let gap = if p.lively { 40 } else { 125 };
+            // Videos are read at up to 20 frames a second, so more pictures than that would show nothing new.
+            let gap = if p.lively { 50 } else { 125 };
             unsafe { if self.moving { SetTimer(self.hwnd, T_ANIM, gap, 0); } else { KillTimer(self.hwnd, T_ANIM); } }
             unsafe { InvalidateRect(self.hwnd, &self.ui.c.to_px(self.view), 0) };
         }
@@ -902,9 +903,11 @@ impl Ed {
         if let Ev::Char(c) = ev { self.char_typed(c); }
 
         self.stage_pass();
-        self.top_bar();
-        self.left_side();
-        self.right_side();
+        // Drawing only the stage (a new picture of the layout): the panels around it, untouched, are left out.
+        let hits = |r: Rc| ev != Ev::Draw || (r.x < dirty.right() && dirty.x < r.right() && r.y < dirty.bottom() && dirty.y < r.bottom());
+        if hits(rc(0.0, 0.0, w, BAR)) { self.top_bar(); }
+        if hits(rc(0.0, BAR, RAIL + LEFT, h - BAR)) { self.left_side(); }
+        if hits(rc(w - RIGHT, BAR, RIGHT, h - BAR)) { self.right_side(); }
         self.ui.set_view(rc(0.0, 0.0, w, h));
         self.ui.mouse = keep_mouse;
         self.popup_pass();
@@ -1039,7 +1042,8 @@ impl Ed {
         self.r.readings(&now);
         let _ = self.worker.send(ToWorker::Readings(now));
         self.stage_dirty = true;
-        unsafe { InvalidateRect(self.hwnd, &self.ui.c.to_px(self.view), 0) };
+        self.render();
+        if self.drag.is_some() { unsafe { InvalidateRect(self.hwnd, &self.ui.c.to_px(self.view), 0) }; }
     }
 }
 
@@ -1167,7 +1171,8 @@ unsafe extern "system" fn proc(h: H, msg: u32, wp: usize, l: isize) -> isize {
         WM_TIMER => with(|e| match wp {
             T_SNAP => e.snapshot(),
             T_TICK => e.tick(),
-            T_ANIM => { e.stage_dirty = true; InvalidateRect(h, &e.ui.c.to_px(e.view), 0); }
+            // A new picture is asked for; the window is drawn when it comes. While dragging, the window draws it itself.
+            T_ANIM => { e.stage_dirty = true; e.render(); if e.drag.is_some() { InvalidateRect(h, &e.ui.c.to_px(e.view), 0); } }
             T_GLIDE => { KillTimer(h, T_GLIDE); if let Some(g) = e.glide.take() { InvalidateRect(h, &e.ui.c.to_px(g.grow(2.0)), 0); } }
             T_TOAST => { KillTimer(h, T_TOAST); e.toast = None; e.redraw(); }
             _ => {}

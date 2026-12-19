@@ -73,6 +73,7 @@ pub fn over(dst: &mut tiny_skia::Pixmap, src: &tiny_skia::Pixmap, x: i32, y: i32
         for (sv, dv) in sp.chunks_exact(4).zip(dp.chunks_exact_mut(4)) {
             let a = if k >= 256 { sv[3] as u32 } else { (sv[3] as u32 * k) >> 8 };
             if a == 0 { continue; }
+            if a == 255 { dv.copy_from_slice(sv); continue; }
             let inv = 255 - a;
             for c in 0..4 {
                 let sc = if k >= 256 { sv[c] as u32 } else { (sv[c] as u32 * k) >> 8 };
