@@ -16,7 +16,7 @@ const MAX_SECONDS: i64 = 45;
 const MAX_BYTES: usize = 64 << 20;
 const QUALITY: u32 = 88;
 
-pub const EXTENSIONS: [&str; 6] = ["mp4", "m4v", "mov", "mkv", "wmv", "avi"];
+pub const EXTENSIONS: [&str; 7] = ["mp4", "m4v", "mov", "mkv", "webm", "wmv", "avi"];
 
 pub fn is_video(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))

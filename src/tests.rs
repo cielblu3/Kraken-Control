@@ -1060,3 +1060,15 @@ fn empty_text_has_no_size() {
     assert_eq!(c.measure("", crate::paint::Font::Normal, None), (0.0, 0.0));
     assert_eq!(c.measure("", crate::paint::Font::Normal, Some(100.0)), (0.0, 0.0));
 }
+
+/// Reads a video given by KRAKEN_TEST_VIDEO with Windows' Media Foundation (run with --ignored).
+#[test]
+#[ignore]
+fn video_from_env_reads() {
+    let Ok(p) = std::env::var("KRAKEN_TEST_VIDEO") else { return };
+    let m = MediaFile::open(std::path::Path::new(&p)).expect("the video should open");
+    println!("video {}x{}, {} frames", m.width, m.height, m.frames());
+    let mut px = vec![];
+    m.render_alpha(m.frames() / 2, 320, 320, 0, &mut px);
+    assert!(px.iter().filter(|&&v| v & 0xFFFFFF != 0).count() > 1000, "the frame should not be black");
+}
