@@ -243,10 +243,14 @@ impl Media for WinMedia {
         let mut data = Vec::with_capacity(px.len() * 4);
         for v in px { data.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8, (v >> 24) as u8]); }
         let pm = Arc::new(Pixmap::from_vec(data, kraken_lcd::draw::size(w, h)?)?);
-        // Frames are kept while they take less than 96 MB, so GIFs play without being read again.
+        // A GIF's frames are kept when the whole animation fits in 24 MB, so it plays without being read again;
+        // longer ones and videos keep only the newest frame. At most 32 MB a file, so memory stays flat.
         let size = (w * h * 4) as usize;
-        if p.bytes + size > 96 << 20 { p.frames.clear(); p.bytes = 0; }
-        p.bytes += size;
+        let same = |k: &(usize, u32, u32, u8)| (k.1, k.2, k.3) == (w, h, f);
+        if p.ends.len().max(1) * size > 24 << 20 { p.frames.retain(|k, _| !same(k)); }
+        if p.bytes + size > 32 << 20 { p.frames.retain(|k, _| same(k)); }
+        if p.frames.len() * size + size > 32 << 20 { p.frames.clear(); }
+        p.bytes = p.frames.values().map(|pm| pm.data().len()).sum::<usize>() + size;
         p.frames.insert(key, pm.clone());
         Some(pm)
     }

@@ -49,6 +49,13 @@ pub struct Drag {
     add: Vec<usize>,
 }
 
+impl Drag {
+    /// The elements being moved, once the mouse has moved.
+    pub(super) fn moving_list(&self) -> Option<&[usize]> { (self.how == How::Move && self.moved).then_some(&self.list[..]) }
+    /// Resizing or turning: the layout is drawn at a lower resolution until the mouse is let go.
+    pub(super) fn draft(&self) -> bool { self.moved && matches!(self.how, How::Size(..) | How::Turn) }
+}
+
 const HANDLES: [(i32, i32); 8] = [(-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)];
 
 impl Ed {
@@ -214,9 +221,10 @@ impl Ed {
         c.fill(v, VIEW_BACK);
         // Fine dots every 20 pixels, as on a cutting mat.
         let (mut y, s) = (v.y + 10.0, 20.0);
-        while y < v.bottom() { let mut x = v.x + 10.0; while x < v.right() { c.round(rc(x - 1.0, y - 1.0, 2.0, 2.0), 1.0, 0x1A1E24, 1.0); x += s; } y += s; }
-        c.round(r.grow(13.0), radius(13.0), 0x31373F, 1.0);
-        c.round(r.grow(12.0), radius(12.0), 0x1F242B, 1.0);
+        while y < v.bottom() { let mut x = v.x + 10.0; while x < v.right() { c.fill(rc(x - 1.0, y - 1.0, 2.0, 2.0), 0x1A1E24); x += s; } y += s; }
+        // The bezel: only the ring shows, as the picture covers the middle.
+        c.outline(r.grow(13.0), radius(13.0), 1.5, 0x31373F, 1.0);
+        c.outline(r.grow(12.0), radius(12.0), 12.5, 0x1F242B, 1.0);
         if !self.stage.is_empty() {
             let p = c.to_px(r);
             let rad = radius(0.0) * c.scale;
@@ -494,7 +502,10 @@ impl Ed {
             How::Size(hx, hy) => self.size_step(&d, hx, hy, p, alt, shift, &mut lines),
         }
         self.guides = lines;
-        if d.how != How::Pan && d.how != How::Band { self.stage_dirty = true; self.render(); }
+        // Resizing needs the new size at once; otherwise the layout is drawn once per screen update.
+        let sizing = matches!(d.how, How::Size(..));
+        if d.how != How::Pan && d.how != How::Band { self.stage_dirty = true; }
+        if sizing { self.drag = Some(d); self.render(); d = self.drag.take().unwrap(); }
         // Resizing one: the side across from the one held stays where it is.
         if let How::Size(hx, hy) = d.how {
             if d.list.len() == 1 {
@@ -595,6 +606,8 @@ impl Ed {
             }
         }
         self.ui.active = 0;
+        self.layers = None;
+        self.stage_dirty = true;
         self.redraw();
     }
 

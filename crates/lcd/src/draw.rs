@@ -68,6 +68,8 @@ pub struct Renderer {
     pub editor: bool,
     /// Pixels of the picture for each pixel of the real screen, so the smallest text stays in step when drawn smaller or bigger.
     pub unit: f32,
+    /// Leaves the background out, for drawing some elements on their own over a clear picture.
+    pub no_bg: bool,
     /// After drawing: each element's size, stretched but not turned, in pixels of the picture; None when not drawn.
     pub boxes: Vec<Option<(f32, f32)>>,
     /// Shows these elements with this animation, to try it out in the editor.
@@ -215,7 +217,7 @@ pub fn shown(v: Option<f64>, key: &str, temp_unit: &str, decimals: usize, with_u
 impl Renderer {
     pub fn new(fonts: Fonts) -> Renderer {
         Renderer { fonts, start: Instant::now(), held: [None; 14], history: (0..14).map(|_| VecDeque::new()).collect(), graphs: HashMap::new(), slide: None,
-            icons: HashMap::new(), bg_cache: None, plain_bg: None, still: false, ms_override: None, editor: false, boxes: vec![], try_anim: None, unit: 1.0 }
+            icons: HashMap::new(), bg_cache: None, plain_bg: None, still: false, ms_override: None, editor: false, boxes: vec![], try_anim: None, unit: 1.0, no_bg: false }
     }
 
     fn ms(&self) -> f64 { self.ms_override.unwrap_or_else(|| self.start.elapsed().as_secs_f64() * 1000.0) }
@@ -747,7 +749,7 @@ impl Renderer {
         let m = w.min(h);
         let mut drawn = Drawn::default();
         let ms = self.ms();
-        self.background(layout, out, media, ms, &mut drawn);
+        if !self.no_bg { self.background(layout, out, media, ms, &mut drawn); }
         self.boxes.clear();
         self.boxes.resize(layout.elements.len(), None);
         for (i, e) in layout.elements.iter().enumerate() {

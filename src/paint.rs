@@ -217,7 +217,31 @@ impl Canvas {
             self.shape_within(rc(r.x, r.bottom() - e, r.w, e), color, d);
             return;
         }
-        self.shape(r, color, alpha, |x, y| box_distance(x - cx, y - cy, hw, hh, k));
+        self.round_rows(r, (cx, cy, hw, hh, k), color, alpha, None);
+    }
+
+    /// A round rectangle, row by row: the part surely inside is filled (or, for an outline of this width, skipped)
+    /// without working out each pixel's distance, which only the edges need.
+    fn round_rows(&mut self, r: Rc, (cx, cy, hw, hh, k): (f32, f32, f32, f32, f32), color: u32, alpha: f32, ring: Option<f32>) {
+        unsafe { GdiFlush() };
+        let b = self.to_px(r.grow(1.0));
+        let c = self.clip;
+        let (l, rr) = (b.l.max(c.l), b.r.min(c.r));
+        let half = ring.unwrap_or(0.0) / 2.0;
+        for y in b.t.max(c.t)..b.b.min(c.b) {
+            let fy = y as f32 + 0.5 - cy;
+            let span = inside_half(fy, hw, hh, k, if ring.is_some() { 2.0 * half + 1.0 } else { 1.0 });
+            for x in l..rr {
+                let fx = x as f32 + 0.5 - cx;
+                if fx.abs() < span {
+                    if ring.is_none() { self.blend(x, y, color, alpha); }
+                    continue;
+                }
+                let d = box_distance(fx, fy, hw, hh, k);
+                let d = if ring.is_some() { (d + half).abs() - half } else { d };
+                self.blend(x, y, color, (0.5 - d).clamp(0.0, 1.0) * alpha);
+            }
+        }
     }
 
     fn shape_within(&mut self, r: Rc, color: u32, d: impl Fn(f32, f32) -> f32) {
@@ -235,7 +259,7 @@ impl Canvas {
         let s = self.scale;
         let (cx, cy, hw, hh, half) = ((r.x + r.w / 2.0) * s, (r.y + r.h / 2.0) * s, r.w / 2.0 * s, r.h / 2.0 * s, width * s / 2.0);
         let k = (radius * s).min(hw).min(hh);
-        self.shape(r, color, alpha, |x, y| (box_distance(x - cx, y - cy, hw, hh, k) + half).abs() - half);
+        self.round_rows(r, (cx, cy, hw, hh, k), color, alpha, Some(half * 2.0));
     }
 
     pub fn disc(&mut self, x: f32, y: f32, radius: f32, color: u32) { self.round(rc(x - radius, y - radius, 2.0 * radius, 2.0 * radius), radius, color, 1.0); }
@@ -390,7 +414,15 @@ impl Canvas {
             let sy = (((y - to.t) as usize * sh) / dh as usize).min(sh - 1);
             let row = &px[sy * sw..][..sw];
             let fy = (y - to.t) as f32 + 0.5 - hh;
+            // The part of the row surely inside the corners is copied straight; only the edges are worked out.
+            let span = inside_half(fy, hw, hh, k, 1.0);
+            let (a, b) = (((hw - span).ceil() as i32 + to.l).max(c.l), ((hw + span).floor() as i32 + to.l).min(c.r));
+            if span > 0.0 && b > a {
+                let out = unsafe { std::slice::from_raw_parts_mut(self.px.add((y * self.w + a) as usize), (b - a) as usize) };
+                for (o, x) in out.iter_mut().zip(a..b) { *o = row[xs[(x - to.l) as usize]]; }
+            }
             for x in to.l.max(c.l)..to.r.min(c.r) {
+                if span > 0.0 && x >= a && x < b { continue; }
                 let v = row[xs[(x - to.l) as usize]];
                 let fx = (x - to.l) as f32 + 0.5 - hw;
                 let d = box_distance(fx, fy, hw, hh, k);
@@ -419,6 +451,19 @@ impl Canvas {
 
     /// Colour of one pixel, for checks.
     pub fn pixel(&self, x: i32, y: i32) -> u32 { unsafe { GdiFlush(); *self.px.add((y * self.w + x) as usize) & 0xFFFFFF } }
+}
+
+/// Half the width of the part of a row (`dy` from the middle) that lies at least `inset` inside a round rectangle; below 0 when none does.
+fn inside_half(dy: f32, hw: f32, hh: f32, k: f32, inset: f32) -> f32 {
+    let dy = dy.abs();
+    if dy > hh - inset { return -1.0; }
+    let straight = hh - k;
+    if dy <= straight { return hw - inset; }
+    let r = k - inset;
+    if r <= 0.0 { return hw - inset; }
+    let ddy = dy - straight;
+    if ddy >= r { return -1.0; }
+    hw - k + (r * r - ddy * ddy).sqrt()
 }
 
 fn box_distance(x: f32, y: f32, hw: f32, hh: f32, k: f32) -> f32 {

@@ -114,6 +114,10 @@ pub struct Ed {
     /// The picture of the layout, its size in pixels, and each element's size in the screen's pixels.
     stage: Vec<u32>,
     stage_wh: (usize, usize),
+    /// The picture the layout is drawn into, kept so it is not made again each time.
+    canvas_px: Option<Pixmap>,
+    /// While elements are moved: the layout below them, the moved ones, and the layout above them, drawn once.
+    layers: Option<Layers>,
     stage_dirty: bool,
     moving: bool,
     boxes: Vec<Option<(f32, f32)>>,
@@ -171,7 +175,7 @@ pub fn open(canvas: Canvas, tell: Tell) {
         hwnd, ui, tell, saved: saved.map(|l| text_of(&l)).unwrap_or_default(), l, sw, sh, round, connected: Some(canvas), preset: "connected".into(), sel: vec![],
         past: vec![], future: vec![], told_dirty: None, zoom: None, pan: (0.0, 0.0), k: 1.0, at: (0.0, 0.0), view: Rc::default(), snap: true, grid: false, space: false,
         theme: 0, recolour: true, panel: Panel::Add, tab: "data", kept: vec![], fonts: default_fonts(), r, media: AsyncMedia::default(), gather: Gather::new(),
-        stage: vec![], stage_wh: (0, 0), stage_dirty: true, moving: false, boxes: vec![], drag: None, guides: vec![], band: None, tip: None, popup: None, edit: None,
+        stage: vec![], stage_wh: (0, 0), canvas_px: None, layers: None, stage_dirty: true, moving: false, boxes: vec![], drag: None, guides: vec![], band: None, tip: None, popup: None, edit: None,
         toast: None, left_scroll: 0.0, left_height: 0.0, right_scroll: 0.0, right_height: 0.0, layer_drag: None, add_drag: None, thumbs: HashMap::new(),
         icons: HashMap::new(), faces: HashMap::new(), picking: None, tracking: false,
     });
@@ -305,9 +309,14 @@ impl Media for AsyncMedia {
         let mut data = Vec::with_capacity(px.len() * 4);
         for v in px { data.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8, (v >> 24) as u8]); }
         let pm = Arc::new(Pixmap::from_vec(data, kraken_lcd::draw::size(w, h)?)?);
+        // A GIF's frames are kept when the whole animation fits in 24 MB, so it plays without being read again;
+        // longer ones and videos keep only the newest frame. At most 32 MB a file, so memory stays flat.
         let size = (w * h * 4) as usize;
-        if p.bytes + size > 64 << 20 { p.frames.clear(); p.bytes = 0; }
-        p.bytes += size;
+        let same = |k: &(usize, u32, u32, u8)| (k.1, k.2, k.3) == (w, h, f);
+        if p.ends.len().max(1) * size > 24 << 20 { p.frames.retain(|k, _| !same(k)); }
+        if p.bytes + size > 32 << 20 { p.frames.retain(|k, _| same(k)); }
+        if p.frames.len() * size + size > 32 << 20 { p.frames.clear(); }
+        p.bytes = p.frames.values().map(|pm| pm.data().len()).sum::<usize>() + size;
         p.frames.insert(key, pm.clone());
         Some(pm)
     }
@@ -734,19 +743,68 @@ impl Ed {
         // At most 2048 pixels across: zoomed in further, the picture is enlarged.
         let mut f = self.k * s;
         f = f.min(2048.0 / self.sw.max(self.sh)).max(0.05);
+        if self.drag.as_ref().is_some_and(|d| d.draft()) { f *= 0.5; }
         let (w, h) = ((self.sw * f).round().max(1.0) as u32, (self.sh * f).round().max(1.0) as u32);
-        let Some(mut px) = Pixmap::new(w, h) else { return };
+        if self.compose_moving(w, h) { self.stage_dirty = false; return; }
+        self.layers = None;
+        let mut px = match self.canvas_px.take() {
+            Some(mut p) if p.width() == w && p.height() == h => { p.fill(kraken_lcd::tiny_skia::Color::TRANSPARENT); p }
+            _ => { let Some(p) = Pixmap::new(w, h) else { return }; p }
+        };
         self.r.unit = f;
         let drawn = self.r.draw(&self.l, &mut px, &mut self.media, native::local_time());
         self.moving = drawn.moving || self.media.waiting();
         // Graphs that scroll are smooth enough at 8 frames a second here; animations and videos get 25.
         let gap = if drawn.lively || self.media.waiting() { 40 } else { 125 };
-        self.stage = px.data().chunks_exact(4).map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect();
+        self.stage.resize((w * h) as usize, 0);
+        for (o, p) in self.stage.iter_mut().zip(px.data().chunks_exact(4)) { *o = (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32; }
         self.stage_wh = (w as usize, h as usize);
+        self.canvas_px = Some(px);
         let k = self.sw / w as f32;
         self.boxes = self.r.boxes.iter().map(|b| b.map(|(bw, bh)| (bw * k, bh * k))).collect();
         self.stage_dirty = false;
         unsafe { if self.moving { SetTimer(self.hwnd, T_ANIM, gap, 0); } else { KillTimer(self.hwnd, T_ANIM); } }
+    }
+
+    /// While elements are moved, the picture is put together from three layers drawn when the move started,
+    /// the moved ones shifted, so a move costs no drawing. Only when the moved elements are next to each other in the list.
+    fn compose_moving(&mut self, w: u32, h: u32) -> bool {
+        let Some(list) = self.drag.as_ref().and_then(|d| d.moving_list()).map(|l| l.to_vec()) else { return false };
+        let (lo, hi) = (*list.iter().min().unwrap(), *list.iter().max().unwrap());
+        if (lo..=hi).any(|i| !list.contains(&i) && !self.l.elements[i].b("hidden")) { return false; }
+        let first = &self.l.elements[list[0]];
+        let now = (first.n("x"), first.n("y"));
+        if self.layers.as_ref().is_none_or(|l| l.list != list || l.wh != (w, h)) {
+            let boxes = std::mem::take(&mut self.r.boxes);
+            let (still, unit) = (self.r.still, self.r.unit);
+            self.r.still = true;
+            self.r.unit = w as f32 / self.sw.max(1.0);
+            let base = self.l.clone();
+            let part = |keep: &dyn Fn(usize) -> bool, bg: bool, r: &mut Renderer, media: &mut AsyncMedia| {
+                let mut l = base.clone();
+                for (i, e) in l.elements.iter_mut().enumerate() { if !keep(i) { e.set("hidden", V::B(true)); } }
+                let mut px = Pixmap::new(w, h)?;
+                r.no_bg = !bg;
+                r.draw(&l, &mut px, media, native::local_time());
+                r.no_bg = false;
+                Some(px)
+            };
+            let below = part(&|i| i < lo, true, &mut self.r, &mut self.media);
+            let mid = part(&|i| i >= lo && i <= hi, false, &mut self.r, &mut self.media);
+            let above = part(&|i| i > hi, false, &mut self.r, &mut self.media);
+            (self.r.still, self.r.unit, self.r.boxes) = (still, unit, boxes);
+            let (Some(below), Some(mid), Some(above)) = (below, mid, above) else { return false };
+            self.layers = Some(Layers { list, wh: (w, h), at: now, below, mid, above });
+        }
+        let ly = self.layers.as_ref().unwrap();
+        let (ox, oy) = (((now.0 - ly.at.0) * w as f64).round() as i32, ((now.1 - ly.at.1) * h as f64).round() as i32);
+        let (w, h) = (w as usize, h as usize);
+        self.stage.resize(w * h, 0);
+        for (o, p) in self.stage.iter_mut().zip(ly.below.data().chunks_exact(4)) { *o = (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32; }
+        over_rgb(&mut self.stage, w, h, ly.mid.data(), ox, oy);
+        over_rgb(&mut self.stage, w, h, ly.above.data(), 0, 0);
+        self.stage_wh = (w, h);
+        true
     }
 
     // ---- one pass over all controls: an event, or drawing ----
@@ -779,6 +837,8 @@ impl Ed {
         self.popup_pass();
         self.overlays();
         if self.ui.end() && ev != Ev::Draw {
+            // While dragging on the stage, only the stage is drawn again; the rest follows when the mouse is let go.
+            if self.drag.is_some() && self.popup.is_none() { unsafe { InvalidateRect(self.hwnd, &self.ui.c.to_px(self.view), 0); } return; }
             match self.ui.redraw_area { Some(r) => unsafe { InvalidateRect(self.hwnd, &self.ui.c.to_px(r), 0); }, None => self.redraw() }
         }
     }
@@ -899,6 +959,29 @@ impl Ed {
 }
 
 /// Closes the window after the message being handled.
+
+struct Layers { list: Vec<usize>, wh: (u32, u32), at: (f64, f64), below: Pixmap, mid: Pixmap, above: Pixmap }
+
+/// Puts a picture (premultiplied RGBA, the same size) over plain RGB pixels, shifted by (ox, oy).
+fn over_rgb(out: &mut [u32], w: usize, h: usize, src: &[u8], ox: i32, oy: i32) {
+    for y in 0..h as i32 {
+        let sy = y - oy;
+        if sy < 0 || sy >= h as i32 { continue; }
+        let (x0, x1) = (ox.max(0), (w as i32 + ox).min(w as i32));
+        let row = &src[sy as usize * w * 4..][..w * 4];
+        let out_row = &mut out[y as usize * w..][..w];
+        for x in x0..x1 {
+            let si = (x - ox) as usize * 4;
+            let a = row[si + 3] as u32;
+            if a == 0 { continue; }
+            let o = &mut out_row[x as usize];
+            if a == 255 { *o = (row[si] as u32) << 16 | (row[si + 1] as u32) << 8 | row[si + 2] as u32; continue; }
+            let (k, d) = (255 - a, *o);
+            let ch = |s: u8, sh: u32| ((s as u32 + ((d >> sh & 255) * k + 127) / 255).min(255)) << sh;
+            *o = ch(row[si], 16) | ch(row[si + 1], 8) | ch(row[si + 2], 0);
+        }
+    }
+}
 
 fn new_group() -> String {
     static N: Mutex<u64> = Mutex::new(0);
