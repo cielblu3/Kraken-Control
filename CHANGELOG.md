@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.3
+
+- **Layouts with a video or GIF background use much less CPU**, in the LCD Designer and on the screen: video frames are unpacked once and scaled by the app instead of by Windows (about ten times faster), and the text, numbers and graphs over a moving background are drawn only when they change instead of on every frame. With a video layout, about a third to half of the CPU of 3.1.2.
+- **The Designer draws less:** one paint for each new picture of the layout, the panels around it left alone, and no more than the 20 pictures a second that videos are read at.
+
 ## 3.1.2
 
 - **Smoother moving effects on the pump ring and the Kraken's fans:** Spectrum Wave, Marquee, Rainbow, Breathing and the other moving effects were sent four times a second. Now each picture is sent as soon as the cooler confirms the one before, up to 30 a second, and the app slows down by itself if the cooler falls behind. The diagnostic log notes the rate once a minute.
