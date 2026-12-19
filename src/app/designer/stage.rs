@@ -218,13 +218,22 @@ impl Ed {
         let (round, k) = (self.round, self.k);
         let radius = |g: f32| if round { r.w.min(r.h) / 2.0 + g } else { 6.0 * k + g };
         let c = &mut self.ui.c;
-        c.fill(v, VIEW_BACK);
-        // Fine dots every 20 pixels, as on a cutting mat.
-        let (mut y, s) = (v.y + 10.0, 20.0);
-        while y < v.bottom() { let mut x = v.x + 10.0; while x < v.right() { c.fill(rc(x - 1.0, y - 1.0, 2.0, 2.0), 0x1A1E24); x += s; } y += s; }
-        // The bezel: only the ring shows, as the picture covers the middle.
-        c.outline(r.grow(13.0), radius(13.0), 1.5, 0x31373F, 1.0);
-        c.outline(r.grow(12.0), radius(12.0), 12.5, 0x1F242B, 1.0);
+        // The dots and the bezel are the same until the view or the screen changes: drawn once, then copied.
+        let (pv, pr) = (c.to_px(v), c.to_px(r));
+        let key = [pv.l, pv.t, pv.r, pv.b, pr.l, pr.t, pr.r, pr.b, round as i32, (radius(0.0) * 16.0) as i32];
+        match &self.view_back {
+            Some((k0, px)) if *k0 == key => c.put(pv, px),
+            _ => {
+                c.fill(v, VIEW_BACK);
+                // Fine dots every 20 pixels, as on a cutting mat.
+                let (mut y, s) = (v.y + 10.0, 20.0);
+                while y < v.bottom() { let mut x = v.x + 10.0; while x < v.right() { c.fill(rc(x - 1.0, y - 1.0, 2.0, 2.0), 0x1A1E24); x += s; } y += s; }
+                // The bezel: only the ring shows, as the picture covers the middle.
+                c.outline(r.grow(13.0), radius(13.0), 1.5, 0x31373F, 1.0);
+                c.outline(r.grow(12.0), radius(12.0), 12.5, 0x1F242B, 1.0);
+                if c.clip_has(pv) { self.view_back = Some((key, c.grab(pv))); }
+            }
+        }
         if !self.stage.is_empty() {
             let p = c.to_px(r);
             let rad = radius(0.0) * c.scale;

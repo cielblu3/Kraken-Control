@@ -231,15 +231,23 @@ impl Canvas {
         for y in b.t.max(c.t)..b.b.min(c.b) {
             let fy = y as f32 + 0.5 - cy;
             let span = inside_half(fy, hw, hh, k, if ring.is_some() { 2.0 * half + 1.0 } else { 1.0 });
-            for x in l..rr {
-                let fx = x as f32 + 0.5 - cx;
-                if fx.abs() < span {
-                    if ring.is_none() { self.blend(x, y, color, alpha); }
+            // The columns surely inside: filled at once, or for an outline jumped over.
+            let (a, b) = if span > 0.0 { (((cx - span).ceil() as i32).max(l), ((cx + span).floor() as i32).min(rr)) } else { (rr, rr) };
+            let mut x = l;
+            while x < rr {
+                if x == a && b > a {
+                    if ring.is_none() {
+                        if alpha >= 1.0 { unsafe { std::slice::from_raw_parts_mut(self.px.add((y * self.w + a) as usize), (b - a) as usize) }.fill(color); }
+                        else { for i in a..b { self.blend(i, y, color, alpha); } }
+                    }
+                    x = b;
                     continue;
                 }
+                let fx = x as f32 + 0.5 - cx;
+                x += 1;
                 let d = box_distance(fx, fy, hw, hh, k);
                 let d = if ring.is_some() { (d + half).abs() - half } else { d };
-                self.blend(x, y, color, (0.5 - d).clamp(0.0, 1.0) * alpha);
+                self.blend(x - 1, y, color, (0.5 - d).clamp(0.0, 1.0) * alpha);
             }
         }
     }
@@ -419,7 +427,8 @@ impl Canvas {
             let (a, b) = (((hw - span).ceil() as i32 + to.l).max(c.l), ((hw + span).floor() as i32 + to.l).min(c.r));
             if span > 0.0 && b > a {
                 let out = unsafe { std::slice::from_raw_parts_mut(self.px.add((y * self.w + a) as usize), (b - a) as usize) };
-                for (o, x) in out.iter_mut().zip(a..b) { *o = row[xs[(x - to.l) as usize]]; }
+                if sw == dw as usize { out.copy_from_slice(&row[(a - to.l) as usize..(b - to.l) as usize]); }
+                else { for (o, x) in out.iter_mut().zip(a..b) { *o = row[xs[(x - to.l) as usize]]; } }
             }
             for x in to.l.max(c.l)..to.r.min(c.r) {
                 if span > 0.0 && x >= a && x < b { continue; }
@@ -443,6 +452,33 @@ impl Canvas {
             SelectObject(self.dc, font);
             SetTextColor(self.dc, color >> 16 & 255 | color & 0xFF00 | (color & 255) << 16);
             DrawTextW(self.dc, w.as_ptr(), w.len() as i32, &mut q, 0x800 | align as u32 | 0x20 | 4 | 0x100 | 0x8000);
+        }
+    }
+
+    /// Whether drawing now reaches all of this rectangle.
+    pub fn clip_has(&self, r: RECT) -> bool { self.clip.l <= r.l && self.clip.t <= r.t && self.clip.r >= r.r && self.clip.b >= r.b }
+
+    /// The pixels of a rectangle inside the canvas, to put back later with `put`.
+    pub fn grab(&self, r: RECT) -> Vec<u32> {
+        unsafe { GdiFlush() };
+        let (l, t, rr, b) = (r.l.max(0), r.t.max(0), r.r.min(self.w), r.b.min(self.h));
+        let mut out = Vec::with_capacity(((rr - l).max(0) * (b - t).max(0)) as usize);
+        for y in t..b { out.extend_from_slice(unsafe { std::slice::from_raw_parts(self.px.add((y * self.w + l) as usize), (rr - l).max(0) as usize) }); }
+        out
+    }
+
+    /// Puts back pixels from `grab` of the same rectangle, within the clip.
+    pub fn put(&mut self, r: RECT, px: &[u32]) {
+        unsafe { GdiFlush() };
+        let (l, t, rr, b) = (r.l.max(0), r.t.max(0), r.r.min(self.w), r.b.min(self.h));
+        let w = (rr - l).max(0) as usize;
+        if w == 0 || px.len() < w * (b - t).max(0) as usize { return; }
+        let c = self.clip;
+        let (cl, cr) = (l.max(c.l), rr.min(c.r));
+        if cr <= cl { return; }
+        for y in t.max(c.t)..b.min(c.b) {
+            let row = &px[(y - t) as usize * w..][..w];
+            unsafe { std::slice::from_raw_parts_mut(self.px.add((y * self.w + cl) as usize), (cr - cl) as usize) }.copy_from_slice(&row[(cl - l) as usize..(cr - l) as usize]);
         }
     }
 

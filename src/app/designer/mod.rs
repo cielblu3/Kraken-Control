@@ -118,6 +118,8 @@ pub struct Ed {
     canvas_px: Option<Pixmap>,
     /// While elements are moved: the layout below them, the moved ones, and the layout above them, drawn once.
     layers: Option<Layers>,
+    /// The view's dots and the screen's bezel, drawn once for this view and screen.
+    view_back: Option<([i32; 10], Vec<u32>)>,
     stage_dirty: bool,
     moving: bool,
     boxes: Vec<Option<(f32, f32)>>,
@@ -175,7 +177,7 @@ pub fn open(canvas: Canvas, tell: Tell) {
         hwnd, ui, tell, saved: saved.map(|l| text_of(&l)).unwrap_or_default(), l, sw, sh, round, connected: Some(canvas), preset: "connected".into(), sel: vec![],
         past: vec![], future: vec![], told_dirty: None, zoom: None, pan: (0.0, 0.0), k: 1.0, at: (0.0, 0.0), view: Rc::default(), snap: true, grid: false, space: false,
         theme: 0, recolour: true, panel: Panel::Add, tab: "data", kept: vec![], fonts: default_fonts(), r, media: AsyncMedia::default(), gather: Gather::new(),
-        stage: vec![], stage_wh: (0, 0), canvas_px: None, layers: None, stage_dirty: true, moving: false, boxes: vec![], drag: None, guides: vec![], band: None, tip: None, popup: None, edit: None,
+        stage: vec![], stage_wh: (0, 0), canvas_px: None, layers: None, view_back: None, stage_dirty: true, moving: false, boxes: vec![], drag: None, guides: vec![], band: None, tip: None, popup: None, edit: None,
         toast: None, left_scroll: 0.0, left_height: 0.0, right_scroll: 0.0, right_height: 0.0, layer_drag: None, add_drag: None, thumbs: HashMap::new(),
         icons: HashMap::new(), faces: HashMap::new(), picking: None, tracking: false,
     });
@@ -794,15 +796,34 @@ impl Ed {
             let above = part(&|i| i > hi, false, &mut self.r, &mut self.media);
             (self.r.still, self.r.unit, self.r.boxes) = (still, unit, boxes);
             let (Some(below), Some(mid), Some(above)) = (below, mid, above) else { return false };
-            self.layers = Some(Layers { list, wh: (w, h), at: now, below, mid, above });
+            let ink = ink_of(&mid);
+            self.layers = Some(Layers { list, wh: (w, h), at: now, below, mid, above, ink, last: None });
         }
-        let ly = self.layers.as_ref().unwrap();
+        let ly = self.layers.as_mut().unwrap();
         let (ox, oy) = (((now.0 - ly.at.0) * w as f64).round() as i32, ((now.1 - ly.at.1) * h as f64).round() as i32);
         let (w, h) = (w as usize, h as usize);
-        self.stage.resize(w * h, 0);
-        for (o, p) in self.stage.iter_mut().zip(ly.below.data().chunks_exact(4)) { *o = (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32; }
-        over_rgb(&mut self.stage, w, h, ly.mid.data(), ox, oy);
-        over_rgb(&mut self.stage, w, h, ly.above.data(), 0, 0);
+        // Only where the moved elements were and are now is put together again.
+        let shifted = |(x0, y0, x1, y1): (i32, i32, i32, i32), (dx, dy): (i32, i32)| (x0 + dx, y0 + dy, x1 + dx, y1 + dy);
+        let area = match ly.last {
+            Some(last) if self.stage.len() == w * h && self.stage_wh == (w, h) => {
+                let (a, b) = (shifted(ly.ink, last), shifted(ly.ink, (ox, oy)));
+                (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+            }
+            _ => { self.stage.resize(w * h, 0); (0, 0, w as i32, h as i32) }
+        };
+        let area = (area.0.max(0), area.1.max(0), area.2.min(w as i32), area.3.min(h as i32));
+        ly.last = Some((ox, oy));
+        if area.2 > area.0 && area.3 > area.1 {
+            let below = ly.below.data();
+            for y in area.1 as usize..area.3 as usize {
+                for x in area.0 as usize..area.2 as usize {
+                    let p = &below[(y * w + x) * 4..];
+                    self.stage[y * w + x] = (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32;
+                }
+            }
+            over_rgb(&mut self.stage, w, h, ly.mid.data(), ox, oy, area);
+            over_rgb(&mut self.stage, w, h, ly.above.data(), 0, 0, area);
+        }
         self.stage_wh = (w, h);
         true
     }
@@ -960,14 +981,26 @@ impl Ed {
 
 /// Closes the window after the message being handled.
 
-struct Layers { list: Vec<usize>, wh: (u32, u32), at: (f64, f64), below: Pixmap, mid: Pixmap, above: Pixmap }
+struct Layers { list: Vec<usize>, wh: (u32, u32), at: (f64, f64), below: Pixmap, mid: Pixmap, above: Pixmap, /** where the moved layer has ink */ ink: (i32, i32, i32, i32), last: Option<(i32, i32)> }
 
-/// Puts a picture (premultiplied RGBA, the same size) over plain RGB pixels, shifted by (ox, oy).
-fn over_rgb(out: &mut [u32], w: usize, h: usize, src: &[u8], ox: i32, oy: i32) {
-    for y in 0..h as i32 {
+/// The smallest rectangle holding every pixel of a picture that is not clear.
+fn ink_of(p: &Pixmap) -> (i32, i32, i32, i32) {
+    let (w, h) = (p.width() as usize, p.height() as usize);
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for (y, row) in p.data().chunks_exact(w * 4).enumerate() {
+        let Some(a) = row.chunks_exact(4).position(|q| q[3] != 0) else { continue };
+        let b = row.chunks_exact(4).rposition(|q| q[3] != 0).unwrap_or(a);
+        (x0, x1, y0, y1) = (x0.min(a), x1.max(b + 1), y0.min(y), y + 1);
+    }
+    if x1 <= x0 { (0, 0, 0, 0) } else { (x0 as i32, y0 as i32, x1 as i32, y1 as i32) }
+}
+
+/// Puts a picture (premultiplied RGBA, the same size) over plain RGB pixels, shifted by (ox, oy), within an area.
+fn over_rgb(out: &mut [u32], w: usize, h: usize, src: &[u8], ox: i32, oy: i32, (ax0, ay0, ax1, ay1): (i32, i32, i32, i32)) {
+    for y in ay0.max(0)..ay1.min(h as i32) {
         let sy = y - oy;
         if sy < 0 || sy >= h as i32 { continue; }
-        let (x0, x1) = (ox.max(0), (w as i32 + ox).min(w as i32));
+        let (x0, x1) = (ox.max(0).max(ax0), (w as i32 + ox).min(w as i32).min(ax1));
         let row = &src[sy as usize * w * 4..][..w * 4];
         let out_row = &mut out[y as usize * w..][..w];
         for x in x0..x1 {
