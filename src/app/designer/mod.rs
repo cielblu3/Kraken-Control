@@ -54,6 +54,7 @@ const T_SNAP: usize = 1;
 const T_TICK: usize = 2;
 const T_ANIM: usize = 3;
 const T_TOAST: usize = 4;
+const T_GLIDE: usize = 9;
 
 /// Up to this many elements in a layout.
 const MOST: usize = 80;
@@ -141,6 +142,8 @@ pub struct Ed {
     layer_drag: Option<(usize, Option<usize>, f32)>,
     /// The layer row under the mouse, whose lock and eye show.
     layer_hover: Option<usize>,
+    /// What is still fading, to be drawn again at the next frame.
+    glide: Option<Rc>,
     /// An element being dragged from the Add panel onto the screen.
     add_drag: Option<(&'static str, (f32, f32), bool)>,
     thumbs: HashMap<String, (Vec<u32>, usize, usize)>,
@@ -183,7 +186,7 @@ pub fn open(canvas: Canvas, tell: Tell) {
         past: vec![], future: vec![], told_dirty: None, zoom: None, pan: (0.0, 0.0), k: 1.0, at: (0.0, 0.0), view: Rc::default(), snap: true, grid: false, space: false,
         theme: 0, recolour: true, panel: Panel::Add, tab: "data", kept: vec![], fonts: default_fonts(), r, media: AsyncMedia::default(), readings: gather_readings(), held: false,
         stage: vec![], stage_wh: (0, 0), canvas_px: None, layers: None, view_back: None, stage_dirty: true, moving: false, boxes: vec![], drag: None, guides: vec![], band: None, tip: None, popup: None, edit: None,
-        toast: None, left_scroll: 0.0, left_height: 0.0, right_scroll: 0.0, right_height: 0.0, layer_drag: None, layer_hover: None, add_drag: None, thumbs: HashMap::new(),
+        toast: None, left_scroll: 0.0, left_height: 0.0, right_scroll: 0.0, right_height: 0.0, layer_drag: None, layer_hover: None, glide: None, add_drag: None, thumbs: HashMap::new(),
         icons: HashMap::new(), faces: HashMap::new(), picking: None, tracking: false,
     });
     ed.snapshot();
@@ -1070,6 +1073,13 @@ unsafe extern "system" fn proc(h: H, msg: u32, wp: usize, l: isize) -> isize {
                 let r = p.rc;
                 e.pass(Ev::Draw, rc(r.l as f32 / s, r.t as f32 / s, (r.r - r.l) as f32 / s, (r.b - r.t) as f32 / s));
                 e.ui.c.show(dc, r);
+                // Something is still fading (a highlight): that part is drawn again at the next frame, until it is done.
+                if e.ui.moving {
+                    let (w, h) = e.ui.size();
+                    let now = if e.ui.moving_all { rc(0.0, 0.0, w, h) } else { e.ui.moving_area };
+                    e.glide = Some(match e.glide { Some(g) => g.or(&now), None => now });
+                    SetTimer(e.hwnd, T_GLIDE, 15, 0);
+                }
             });
             EndPaint(h, &p);
             done
@@ -1104,6 +1114,7 @@ unsafe extern "system" fn proc(h: H, msg: u32, wp: usize, l: isize) -> isize {
             T_TICK => e.tick(),
             T_ANIM if e.held => {}
             T_ANIM => { e.stage_dirty = true; InvalidateRect(h, &e.ui.c.to_px(e.view), 0); }
+            T_GLIDE => { KillTimer(h, T_GLIDE); if let Some(g) = e.glide.take() { InvalidateRect(h, &e.ui.c.to_px(g.grow(2.0)), 0); } }
             T_TOAST => { KillTimer(h, T_TOAST); e.toast = None; e.redraw(); }
             _ => {}
         }),
