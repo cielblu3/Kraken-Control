@@ -3,7 +3,7 @@
 use crate::area::Area;
 use crate::curve::*;
 use crate::device::LcdKind;
-use crate::light::{Light, Mode, Pace};
+use crate::light::Light;
 use crate::util::{folder, log};
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -16,6 +16,8 @@ pub struct Settings {
     pub lian_li: bool,
     pub ring_light: Light,
     pub fan_light: Light,
+    /// The outer ring of fans on a Lian Li hub, when it is lit unlike the inner one.
+    pub outer_light: Option<Light>,
     /// The fans use the pump ring's lighting.
     pub lights_together: bool,
     pub screen: LcdKind,
@@ -70,6 +72,7 @@ pub struct Look {
     pub fan: Speed,
     pub ring_light: Light,
     pub fan_light: Light,
+    pub outer_light: Option<Light>,
     pub lights_together: bool,
     pub screen: LcdKind,
     pub media: String,
@@ -124,7 +127,7 @@ pub const MAX_SAVED: usize = 12;
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            pump: Speed::default(), fan: Speed::default(), lian_li: false, ring_light: Light::default(), fan_light: Light::default(), lights_together: true,
+            pump: Speed::default(), fan: Speed::default(), lian_li: false, ring_light: Light::default(), fan_light: Light::default(), outer_light: None, lights_together: true,
             screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), pages: vec![], layout: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
             overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, screen_off: false, fahrenheit: false, check_updates: true, log: true, update_skipped: String::new(),
@@ -167,14 +170,14 @@ impl Settings {
 
     pub fn look(&self) -> Look {
         Look {
-            pump: self.pump.clone(), fan: self.fan.clone(), ring_light: self.ring_light.clone(), fan_light: self.fan_light.clone(), lights_together: self.lights_together,
+            pump: self.pump.clone(), fan: self.fan.clone(), ring_light: self.ring_light.clone(), fan_light: self.fan_light.clone(), outer_light: self.outer_light.clone(), lights_together: self.lights_together,
             screen: self.screen, media: self.media.clone(), web: self.web.clone(), layout: self.layout.clone(), fill: self.fill, area: self.area, overlay: self.overlay, brightness: self.brightness,
         }
     }
 
     pub fn set_look(&mut self, l: &Look) {
         let l = l.clone();
-        (self.pump, self.fan, self.ring_light, self.fan_light, self.lights_together) = (l.pump, l.fan, l.ring_light, l.fan_light, l.lights_together);
+        (self.pump, self.fan, self.ring_light, self.fan_light, self.outer_light, self.lights_together) = (l.pump, l.fan, l.ring_light, l.fan_light, l.outer_light, l.lights_together);
         (self.screen, self.media, self.web, self.layout, self.fill, self.area, self.overlay, self.brightness) = (l.screen, l.media, l.web, l.layout, l.fill, l.area, l.overlay, l.brightness);
     }
 
@@ -182,6 +185,8 @@ impl Settings {
 
     /// The fans' own lighting, or the ring's when they go together.
     pub fn fan_lighting(&self) -> &Light { if self.lights_together { &self.ring_light } else { &self.fan_light } }
+    /// The lighting of the fans' outer ring.
+    pub fn outer_lighting(&self) -> &Light { match &self.outer_light { Some(l) if !self.lights_together => l, _ => self.fan_lighting() } }
 
     pub fn text(&self) -> String {
         let mut s = String::from("<?xml version=\"1.0\"?>\r\n<AppSettings xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\r\n");
@@ -248,6 +253,7 @@ impl Settings {
                 "Fan" => { s.fan = speed(n); s.fan.fold_max(crate::curve::Channel::Fan); }
                 "RingLight" => s.ring_light = light(n),
                 "FanLight" => s.fan_light = light(n),
+                "OuterLight" => s.outer_light = Some(light(n)),
                 "FanController" => s.lian_li = n.text == "LianLi",
                 "LightsTogether" => s.lights_together = n.text == "true",
                 "Screen" => s.screen = pick(&n.text, &[LcdKind::None, LcdKind::Temperature, LcdKind::Stats, LcdKind::Static, LcdKind::Gif], s.screen),
@@ -304,9 +310,14 @@ fn look_text(s: &mut String, l: &Look, ind: &str) {
         let _ = write!(s, "{ind}<{name}>\r\n{ind}  <Source>{:?}</Source>\r\n{ind}  <CpuCustom>{}</CpuCustom>\r\n{ind}  <GpuCustom>{}</GpuCustom>\r\n{ind}  <Mode>{:?}</Mode>\r\n{ind}  <FixedDuty>{}</FixedDuty>\r\n{ind}  <MaxDuty>{}</MaxDuty>\r\n{ind}  <Custom>{}</Custom>\r\n{ind}</{name}>\r\n",
             v.source, curve_text(&v.cpu_custom), curve_text(&v.gpu_custom), v.mode, v.fixed, v.max, curve_text(&v.custom));
     }
-    for (name, v) in [("RingLight", &l.ring_light), ("FanLight", &l.fan_light)] {
+    for (name, v) in [("RingLight", Some(&l.ring_light)), ("FanLight", Some(&l.fan_light)), ("OuterLight", l.outer_light.as_ref())] {
+        let Some(v) = v else { continue };
         let colors: String = v.colors.iter().map(|c| format!("<int>{c}</int>")).collect();
-        let _ = write!(s, "{ind}<{name}>\r\n{ind}  <Mode>{:?}</Mode>\r\n{ind}  <Colors>{colors}</Colors>\r\n{ind}  <Brightness>{}</Brightness>\r\n{ind}  <Speed>{:?}</Speed>\r\n{ind}</{name}>\r\n", v.mode, v.brightness, v.pace);
+        let _ = write!(s, "{ind}<{name}>\r\n{ind}  <Mode>{:?}</Mode>\r\n{ind}  <Colors>{colors}</Colors>\r\n{ind}  <Brightness>{}</Brightness>\r\n{ind}  <Speed>{:?}</Speed>\r\n", v.mode, v.brightness, v.pace);
+        if v.left { let _ = write!(s, "{ind}  <Left>true</Left>\r\n"); }
+        if v.source != TempSource::Cpu { let _ = write!(s, "{ind}  <Follows>{:?}</Follows>\r\n", v.source); }
+        if !v.paint.is_empty() { let _ = write!(s, "{ind}  <Paint>{}</Paint>\r\n", v.paint.iter().map(|c| format!("{c:06X}")).collect::<Vec<_>>().join(" ")); }
+        let _ = write!(s, "{ind}</{name}>\r\n");
     }
     let _ = write!(s, "{ind}<LightsTogether>{}</LightsTogether>\r\n{ind}<Screen>{:?}</Screen>\r\n{ind}<MediaPath>{}</MediaPath>\r\n{ind}<Fill>{}</Fill>\r\n", l.lights_together,
         if l.screen == LcdKind::Web { LcdKind::None } else { l.screen }, escape(&l.media), l.fill); // so version 1.3 can still read it
@@ -339,10 +350,13 @@ fn speed(n: &Node) -> Speed {
 fn light(n: &Node) -> Light {
     let d = Light::default();
     Light {
-        mode: pick(n.value("Mode"), &[Mode::Unchanged, Mode::Off, Mode::Solid, Mode::Breathing, Mode::Fade, Mode::Rainbow], d.mode),
+        mode: pick(n.value("Mode"), &crate::light::MODES.map(|m| m.0), d.mode),
         colors: n.child("Colors").map(|c| c.children.iter().filter_map(|v| v.text.parse::<i32>().ok()).map(|v| v as u32 & 0xFFFFFF).take(crate::light::MAX_COLORS).collect()).unwrap_or_default(),
         brightness: n.value("Brightness").parse().unwrap_or(d.brightness).clamp(5, 100),
-        pace: pick(n.value("Speed"), &[Pace::Slow, Pace::Normal, Pace::Fast], d.pace),
+        pace: pick(n.value("Speed"), &crate::light::PACES, d.pace),
+        left: n.value("Left") == "true",
+        source: pick(n.value("Follows"), &[TempSource::Cpu, TempSource::Gpu, TempSource::Liquid], d.source),
+        paint: n.value("Paint").split_whitespace().filter_map(|c| u32::from_str_radix(c, 16).ok()).map(|c| c & 0xFFFFFF).take(120).collect(),
     }
 }
 

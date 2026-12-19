@@ -103,7 +103,7 @@ pub enum Act {
     /// Quarter turns clockwise.
     Turn(i32),
     CopyReport,
-    Color { fans: bool, index: Option<usize>, color: u32 },
+    Color { target: window::Target, index: usize, color: u32 },
     Tray,
     /// The menus of profiles and of apps that switch them, at this place in the window.
     ProfileMenu(RECT),
@@ -170,7 +170,7 @@ pub struct App {
     pub deep: deepcool::Screen,
     pub deep_link: Link,
     /// The Lian Li hub plugged in, used or not.
-    pub hub_plugged: Option<&'static str>,
+    pub hub_plugged: Option<u32>,
     pub deep_detail: String,
     pub demo: bool,
     pub exe: String,
@@ -184,7 +184,8 @@ pub struct App {
     pub hub: Option<Result<String, String>>,
     pub cpu: Option<f64>,
     pub cpu_now: Reading,
-    pub lights: Option<(usize, usize)>,
+    /// LEDs of each ring on the pump and on the Kraken's fans.
+    pub lights: Option<(Vec<usize>, Vec<usize>)>,
     /// The graphics card, read on a thread of its own while something needs it.
     gpu: gpu::Monitor,
     pub gpu_now: Option<gpu::Reading>,
@@ -533,13 +534,11 @@ pub fn perform(act: Act) {
             let text = diag::report().replacen("\r\n\r\nLog:", &format!("\r\nGraphics card: {}\r\n{}: {deep}\r\n\r\nLog:", gpu::describe(), deepcool::NAME), 1);
             with_app(|a| { if let Some(w) = &mut a.win { w.say_copied(diag::copy_to_clipboard(w.hwnd, &text)); } Act::None });
         }
-        Act::Color { fans, index, color } => {
+        Act::Color { target, index, color } => {
             let owner = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| w.hwnd))).unwrap_or(0);
             let Some(c) = window::pick_color(owner, color) else { return };
             with_app(|a| {
-                let l = if fans { &mut a.settings.fan_light } else { &mut a.settings.ring_light };
-                match index { Some(i) if i < l.colors.len() => l.colors[i] = c, None => l.colors.push(c), _ => {} }
-                a.lights_changed();
+                window::edit_light(a, target, |l| { while l.colors.len() <= index { l.colors.push(c); } l.colors[index] = c; });
                 a.redraw();
                 Act::None
             });
@@ -831,7 +830,7 @@ impl App {
 
     fn look_for_hub(&mut self) {
         // A file in the demo's folder stands for pulling the simulated hub's plug.
-        self.hub_plugged = if self.demo { (!folder().join("unplug-hub").exists()).then_some("UNI HUB SL-INF") } else { kraken::lianli::plugged() };
+        self.hub_plugged = if self.demo { (!folder().join("unplug-hub").exists()).then_some(0xA102) } else { kraken::lianli::plugged() };
     }
 
     /// The LT360 Vision is connected and the Kraken is not.
@@ -863,7 +862,7 @@ impl App {
         self.save_soon();
         self.redraw();
     }
-    fn send_lights(&self) { self.worker.set_lights(self.settings.ring_light.clone(), self.settings.fan_lighting().clone()); }
+    fn send_lights(&self) { self.worker.set_all_lights(self.settings.ring_light.clone(), self.settings.fan_lighting().clone(), self.settings.outer_lighting().clone()); }
     pub fn lights_changed(&self) { self.send_lights(); self.save_soon(); }
 
     /// The brightness and rotation to the cooler, with the night or idle schedule taken in.
@@ -904,7 +903,7 @@ impl App {
     fn apply_look(&mut self, l: &Look) {
         let before = self.current_look();
         let s = &mut self.settings;
-        (s.pump, s.fan, s.ring_light, s.fan_light, s.lights_together) = (l.pump.clone(), l.fan.clone(), l.ring_light.clone(), l.fan_light.clone(), l.lights_together);
+        (s.pump, s.fan, s.ring_light, s.fan_light, s.outer_light, s.lights_together) = (l.pump.clone(), l.fan.clone(), l.ring_light.clone(), l.fan_light.clone(), l.outer_light.clone(), l.lights_together);
         (s.brightness, s.overlay) = (l.brightness, l.overlay);
         self.send_speed(Channel::Pump);
         self.send_speed(Channel::Fan);

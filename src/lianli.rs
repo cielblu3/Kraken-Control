@@ -29,6 +29,43 @@ pub fn name(product: u32) -> Option<&'static str> {
 
 fn v2(product: u32) -> bool { matches!(product, 0xA103..=0xA105) }
 
+/// LEDs of the inner and the outer ring of each fan. SL fans have one ring.
+pub fn rings(product: u32) -> (usize, usize) { if matches!(product, 0xA101 | 0xA102 | 0xA104) { (8, 12) } else { (16, 0) } }
+
+/// The most fans on each of the hub's four groups.
+pub fn fans_per_group(product: u32) -> usize { if v2(product) { 6 } else { 4 } }
+
+/// The hub's number for an effect it runs itself, or None for a steady picture made here.
+/// Off, Static, Breathing, Rainbow and the one used for Fade were in use before 3.0. The others come from
+/// OpenRGB's controllers for these hubs and have not been tried on a hub by this project.
+fn mode_code(product: u32, m: Mode, outer: bool) -> Option<u8> {
+    use Mode::*;
+    let al = matches!(product, 0xA101 | 0xA104);
+    Some(match m {
+        Off | Unchanged => 0,
+        Solid => 1,
+        Breathing | Candle => 2,
+        Rainbow | Wave => match (al && outer, product) { (true, 0xA101) => 40, (true, _) => 43, _ => 5 },
+        Fade => match (al && outer, product) { (true, 0xA101) => 43, (true, _) => 46, (_, 0xA101 | 0xA102 | 0xA104) => 24, _ => 35 },
+        // AL fans number their effects in their own way, and only these two are the same for both rings.
+        Meteor if product == 0xA101 => 0x19,
+        Runway if product == 0xA101 => 0x1A,
+        _ if al => return None,
+        Cycle => 0x04, Staggered => 0x18, Tide => 0x1A, Runway => 0x1C, Mixing => 0x1E, Stack => 0x20, StackMulti => 0x21, Neon => 0x22, ColorCycle => 0x23, Meteor => 0x24,
+        Groove | Render | Tunnel if !matches!(product, 0xA102 | 0xA103 | 0xA105) => return None,
+        Groove => 0x27, Render => 0x28, Tunnel => 0x29,
+        _ => return None,
+    })
+}
+
+/// The effects to offer for a hub's own: those it runs, less any that Rainbow or Fade already stands for.
+pub fn hub_modes(product: u32) -> Vec<Mode> {
+    use Mode::*;
+    let taken = [mode_code(product, Rainbow, false), mode_code(product, Fade, false)];
+    [Cycle, Neon, Meteor, Tide, Runway, Staggered, Mixing, ColorCycle, Stack, StackMulti, Groove, Render, Tunnel].into_iter()
+        .filter(|&m| { let c = mode_code(product, m, false); c.is_some() && !taken.contains(&c) }).collect()
+}
+
 /// The lowest speed the hub's fans keep turning at, in percent of their top speed:
 /// SL and AL fans run from 800 of 1900 rpm, SL-INF from 200 of 2100, the V2 fans from 250 of 2000.
 pub fn min_duty(product: u32) -> i32 {
@@ -62,12 +99,14 @@ pub struct Hub {
     pub product: u32,
     /// The speed last sent, in percent.
     pub duty: Option<i32>,
+    /// Lighting on its way: a list of colours, if it needs one, and the command after it.
+    pending: std::collections::VecDeque<(Option<Vec<u8>>, Vec<u8>)>,
 }
 
 impl Hub {
     /// Takes all four groups away from the motherboard, so this program sets their speed.
     pub fn new(pipe: Box<dyn HubPipe>, product: u32) -> Result<Hub, String> {
-        let mut h = Hub { pipe, product, duty: None };
+        let mut h = Hub { pipe, product, duty: None, pending: Default::default() };
         h.motherboard(false)?;
         log(&format!("Lian Li hub ready: {} (0cf2:{product:04x})", h.name()));
         Ok(h)
@@ -106,41 +145,50 @@ impl Hub {
         Ok(std::array::from_fn(|i| u16::from_be_bytes([r[at + 2 * i], r[at + 2 * i + 1]]) as i32))
     }
 
-    /// Starts one of the hub's own light effects on every fan. Fans of these hubs have two
-    /// rings (SL-INF and AL: inner and outer, each its own port) or one (SL).
-    pub fn set_light(&mut self, l: &Light) -> Result<(), String> {
-        if l.mode == Mode::Unchanged { return Ok(()); }
-        let (two_rings, fans) = (matches!(self.product, 0xA101 | 0xA102 | 0xA104), if v2(self.product) { 6 } else { 4 });
-        let rgb = |c: u32| [(c >> 16) as u8, c as u8, (c >> 8) as u8]; // the hub wants red, blue, green
-        let color = |i: usize| l.colors.get(i % l.colors.len().max(1)).copied().unwrap_or(crate::light::DEFAULT_COLOR);
-        let speed = match l.pace { Pace::Slow => 1, Pace::Normal => 0, Pace::Fast => 255 };
-        let brightness = match l.brightness { b if b <= 0 => 8, 1..=24 => 4, 25..=49 => 3, 50..=74 => 2, 75..=99 => 1, _ => 0 };
-        let al = matches!(self.product, 0xA101 | 0xA104);
+    /// Starts light effects on every fan, for the inner and the outer ring of fans that have two.
+    /// Nothing is sent yet: `light_step` sends it piece by piece, as the hub needs a pause after each.
+    pub fn queue_light(&mut self, inner: &Light, outer: &Light, temp: [Option<f64>; 3]) {
+        self.pending.clear();
+        let fans = fans_per_group(self.product);
         for g in 0..GROUPS {
-            let ports: Vec<(u8, usize, bool)> = if two_rings { vec![(g * 2, 8, false), (g * 2 + 1, 12, true)] } else { vec![(g, 16, false)] };
-            for (port, leds, outer) in ports {
-                let mode = match l.mode {
-                    Mode::Off | Mode::Unchanged => 0,
-                    Mode::Solid => 1,
-                    Mode::Breathing => 2,
-                    Mode::Rainbow => match (al && outer, self.product) { (true, 0xA101) => 40, (true, _) => 43, _ => 5 },
-                    Mode::Fade => match (al && outer, self.product) { (true, 0xA101) => 43, (true, _) => 46, (_, 0xA101 | 0xA102 | 0xA104) => 24, _ => 35 },
-                };
+            let mut any = false;
+            let lights = if rings(self.product).1 > 0 { vec![(g * 2, inner, false), (g * 2 + 1, outer, true)] } else { vec![(g, inner, false)] };
+            for (port, l, is_outer) in lights {
+                if l.mode == Mode::Unchanged { continue; }
+                any = true;
+                let leds = if is_outer { rings(self.product).1 } else { rings(self.product).0 };
+                let code = mode_code(self.product, l.mode, is_outer);
                 // Steady effects take a colour for every LED; moving ones a palette of four per fan.
-                let list: Vec<u32> = match l.mode {
-                    Mode::Solid => vec![color(0); fans * leds],
-                    Mode::Breathing => (0..fans * leds).map(|i| color(i / leds)).collect(),
-                    _ => (0..fans * 4).map(|i| color(i % 4)).collect(),
+                let list: Vec<u32> = match (l.mode, code) {
+                    (Mode::Breathing, _) => (0..fans * leds).map(|i| l.color_at(i / leds)).collect(),
+                    (_, Some(c)) if c > 1 => (0..fans * 4).map(|i| l.color_at(i)).collect(),
+                    _ => Light { brightness: 100, ..l.clone() }.picture(&vec![leds; fans], 0.0, temp[l.source as usize]),
                 };
-                let mut report = vec![REPORT, 0x30 | port];
-                report.extend(list.iter().flat_map(|&c| rgb(c)));
-                self.pipe.colors(&report)?;
-                std::thread::sleep(PAUSE);
-                self.send(&[REPORT, 0x10 | port, mode, speed, 0, brightness])?;
+                let speed = match l.pace { Pace::Slowest => 2, Pace::Slow => 1, Pace::Normal => 0, Pace::Fast => 255, Pace::Fastest => 254 };
+                let brightness = match l.brightness { b if b <= 0 => 8, 1..=24 => 4, 25..=49 => 3, 50..=74 => 2, 75..=99 => 1, _ => 0 };
+                let mut colors = vec![REPORT, 0x30 | port];
+                colors.extend(list.iter().flat_map(|&c| [(c >> 16) as u8, c as u8, (c >> 8) as u8])); // the hub wants red, blue, green
+                self.pending.push_back((Some(colors), vec![REPORT, 0x10 | port, code.unwrap_or(1), speed, (l.left && l.mode.directed()) as u8, brightness]));
             }
-            self.send(&[REPORT, 0x60, 0, if matches!(self.product, 0xA103 | 0xA105) { 4 } else { 1 }])?;
+            if any { self.pending.push_back((None, vec![REPORT, 0x60, 0, if matches!(self.product, 0xA103 | 0xA105) { 4 } else { 1 }])); }
         }
-        log(&format!("Lian Li hub: lights set to {:?}", l.mode));
+    }
+
+    /// Sends the next piece of the lighting. True while there is more.
+    pub fn light_step(&mut self) -> Result<bool, String> {
+        let Some((colors, command)) = self.pending.pop_front() else { return Ok(false) };
+        if let Some(c) = colors {
+            self.pipe.colors(&c)?;
+            std::thread::sleep(PAUSE);
+        }
+        self.send(&command)?;
+        Ok(!self.pending.is_empty())
+    }
+
+    /// The same effect on both rings, at once.
+    pub fn set_light(&mut self, l: &Light) -> Result<(), String> {
+        self.queue_light(l, l, [None; 3]);
+        while self.light_step()? {}
         Ok(())
     }
 
@@ -164,8 +212,8 @@ pub fn find() -> Vec<String> {
 
 fn product_of(path: &str) -> Option<u32> { u32::from_str_radix(path.to_lowercase().split("pid_").nth(1)?.get(..4)?, 16).ok() }
 
-/// The name of the first known hub that is plugged in.
-pub fn plugged() -> Option<&'static str> { find().iter().find_map(|p| name(product_of(p)?)) }
+/// The first known hub that is plugged in, by its product id.
+pub fn plugged() -> Option<u32> { find().iter().filter_map(|p| product_of(p)).find(|&p| name(p).is_some()) }
 
 /// Product ids of the Lian Li devices Windows sees, such as "a102".
 pub fn products() -> Vec<String> {
@@ -276,6 +324,8 @@ pub struct SimHubState {
     /// The colour list and effect of each port, as last sent.
     pub port_colors: [Vec<u8>; 8],
     pub port_mode: [u8; 8],
+    /// Speed, direction and brightness of each port.
+    pub port_how: [[u8; 3]; 8],
     pub commits: usize,
     /// Fail every command, as an unplugged hub does.
     pub gone: bool,
@@ -290,7 +340,7 @@ impl HubPipe for SimHub {
         match r[1] {
             0x10 if r[2] == 0x62 => for g in 0..4 { if r[3] & (0x10 << g) != 0 { s.motherboard[g] = r[3] & (1 << g) != 0; } },
             0x20..=0x23 => s.speed[(r[1] & 3) as usize] = r[3],
-            0x10..=0x17 => s.port_mode[(r[1] & 7) as usize] = r[2],
+            0x10..=0x17 => { s.port_mode[(r[1] & 7) as usize] = r[2]; s.port_how[(r[1] & 7) as usize] = [r[3], r[4], r[5]]; }
             0x60 => s.commits += 1,
             _ => {}
         }

@@ -190,7 +190,9 @@ fn settings_file() {
     s.fan.mode = SpeedMode::Custom;
     s.fan.custom = vec![c(25, 33)];
     s.fan.cpu_custom = vec![c(30, 40), Point { temp: 80.5, duty: 90.0 }];
-    s.ring_light = Light { mode: Mode::Fade, colors: vec![0xFF0000, 0x00FF00], brightness: 40, pace: Pace::Fast };
+    s.ring_light = Light { mode: Mode::Fade, colors: vec![0xFF0000, 0x00FF00], brightness: 40, pace: Pace::Fast, ..Default::default() };
+    s.fan_light = Light { mode: Mode::Temperature, pace: Pace::Fastest, left: true, source: TempSource::Liquid, ..Default::default() };
+    s.outer_light = Some(Light { mode: Mode::Paint, paint: vec![0, 0x0000FF, 0xABCDEF], ..Default::default() });
     s.remember(crate::settings::Saved { path: r"C:\x\one.gif".into(), fill: true, area: None });
     s.remember(crate::settings::Saved { path: r"C:\x\two & <b>.mp4".into(), fill: false, area: Some(Area { x: 0.3, y: 0.7, size: 2.5 }) });
     s.remember(crate::settings::Saved { path: r"C:\X\ONE.gif".into(), fill: false, area: None });
@@ -488,7 +490,7 @@ fn light_commands() {
     let p = pipe();
     let mut d = open(&p);
     assert_eq!((d.rings(Zone::Ring), d.rings(Zone::Fans)), (&[24][..], &[8, 8, 8][..]));
-    let solid = Light { mode: Mode::Solid, colors: vec![0x102030], brightness: 50, pace: Pace::Normal };
+    let solid = Light { mode: Mode::Solid, colors: vec![0x102030], brightness: 50, pace: Pace::Normal, ..Default::default() };
     d.set_lights(Zone::Ring, &solid.frame(&[24], 0.0), true).unwrap();
     {
         let s = sim(&p);
@@ -522,6 +524,61 @@ fn light_effects() {
     assert_eq!([0.0, 3.0, 6.0].map(|t| f.frame(&[1], t)[0]), [0xFF0000, 0x800080, 0x0000FF]);
     let b = l(Mode::Breathing, &[0xFF0000, 0x00FF00]);
     assert!(b.frame(&[1], 3.0)[0] == 0xFF0000 && b.frame(&[1], 9.0)[0] == 0x00FF00 && b.frame(&[1], 5.999)[0] >> 16 < 30);
+}
+
+#[test]
+fn every_effect_draws() {
+    use crate::light::MODES;
+    for (m, name) in MODES {
+        let mut l = Light { brightness: 100, ..Default::default() };
+        l.choose(m);
+        assert!(l.shown() >= m.colors().0, "{name} has the colours it needs");
+        let seen: Vec<Vec<u32>> = (0..80).map(|t| l.frame(&[24, 8], t as f64 * 0.25)).collect();
+        assert!(seen.iter().all(|f| f.len() == 32));
+        let dark = matches!(m, Mode::Unchanged | Mode::Off | Mode::Paint);
+        assert_eq!(seen.iter().flatten().all(|&c| c == 0), dark, "{name}");
+        assert_eq!(seen.windows(2).any(|w| w[0] != w[1]), l.animated(), "{name} moves");
+        if m.directed() && l.animated() {
+            let left = Light { left: true, ..l.clone() };
+            if !matches!(m, Mode::Stack | Mode::StackMulti | Mode::Render) { assert!((1..20).any(|t| left.frame(&[24], t as f64 * 0.3) != l.frame(&[24], t as f64 * 0.3)), "{name} has two directions"); }
+        }
+    }
+    assert_eq!([0.0, 30.0, 60.0, 90.0, 120.0].map(light::heat), [0x3D7BFF, 0x3D7BFF, 0x4FD18B, 0xEF4B5A, 0xEF4B5A]);
+    let warm = Light { mode: Mode::Temperature, ..Default::default() };
+    assert_eq!(warm.picture(&[2], 0.0, Some(60.0)), [0x4FD18B; 2]);
+    let mut p = Light { mode: Mode::Paint, paint: vec![0; 24], ..Default::default() };
+    p.paint[0] = 0xFF0000;
+    p.paint[12] = 0x00FF00;
+    let f = p.frame(&[8, 8], 0.0);
+    assert_eq!([f[0], f[4], f[8], f[12], f[1]], [0xFF0000, 0x00FF00, 0xFF0000, 0x00FF00, 0], "one ring is copied to each fan");
+}
+
+#[test]
+fn hub_effects() {
+    use crate::lianli::hub_modes;
+    let h = SimHub::default();
+    let mut hub = Hub::new(Box::new(h.clone()), 0xA102).unwrap();
+    let mut inner = Light { pace: Pace::Fastest, left: true, brightness: 100, ..Default::default() };
+    inner.choose(Mode::Tunnel);
+    let mut paint = Light { mode: Mode::Paint, paint: vec![0; 48], ..Default::default() };
+    paint.paint[13] = 0x112233;
+    hub.queue_light(&inner, &paint, [None; 3]);
+    while hub.light_step().unwrap() {}
+    {
+        let s = h.state.lock().unwrap();
+        assert_eq!((s.port_mode[0], s.port_mode[1], s.port_mode[7]), (0x29, 1, 1), "a ring each");
+        assert_eq!(s.port_how[0], [254, 1, 0]);
+        assert_eq!(s.port_colors[1][13 * 3..13 * 3 + 3], [0x11, 0x33, 0x22]);
+        assert_eq!(s.commits, 4);
+    }
+    let warm = Light { mode: Mode::Temperature, source: TempSource::Gpu, ..Default::default() };
+    hub.queue_light(&warm, &Light::default(), [None, Some(90.0), None]);
+    while hub.light_step().unwrap() {}
+    assert_eq!(h.state.lock().unwrap().port_colors[0][..3], [0xEF, 0x5A, 0x4B]);
+    assert_eq!(h.state.lock().unwrap().port_mode[1], 1, "a ring left as it is keeps what it had");
+    assert!(hub_modes(0xA102).contains(&Mode::Tunnel) && !hub_modes(0xA100).contains(&Mode::Tunnel));
+    assert!(!hub_modes(0xA102).contains(&Mode::Staggered) && !hub_modes(0xA100).contains(&Mode::ColorCycle), "Fade is that one already");
+    assert!(hub_modes(0xA104).is_empty() && hub_modes(0xA101) == [Mode::Meteor, Mode::Runway]);
 }
 
 #[test]
@@ -832,7 +889,7 @@ fn lian_li_commands() {
     assert!(r.iter().all(|&v| (2094..=2106).contains(&v)), "{r:?}");
     assert!((2094..=2106).contains(&Hub::mean_rpm(&r)));
     assert_eq!(Hub::mean_rpm(&[0, 1000, 0, 2000]), 1500);
-    hub.set_light(&Light { mode: Mode::Solid, colors: vec![0x102030], brightness: 60, pace: Pace::Normal }).unwrap();
+    hub.set_light(&Light { mode: Mode::Solid, colors: vec![0x102030], brightness: 60, pace: Pace::Normal, ..Default::default() }).unwrap();
     {
         let s = h.state.lock().unwrap();
         assert_eq!((s.port_colors[0].len(), s.port_colors[7].len()), (4 * 8 * 3, 4 * 12 * 3), "inner and outer ring of four fans per port");
@@ -840,7 +897,7 @@ fn lian_li_commands() {
         assert_eq!((s.port_mode, s.commits), ([1; 8], 4));
         assert_eq!(s.sent.iter().rev().find(|m| m[1] == 0x15).unwrap(), &vec![0xE0, 0x15, 1, 0, 0, 2]);
     }
-    hub.set_light(&Light { mode: Mode::Fade, colors: vec![0xFF0000, 0x0000FF], brightness: 100, pace: Pace::Fast }).unwrap();
+    hub.set_light(&Light { mode: Mode::Fade, colors: vec![0xFF0000, 0x0000FF], brightness: 100, pace: Pace::Fast, ..Default::default() }).unwrap();
     {
         let s = h.state.lock().unwrap();
         assert_eq!(s.port_mode, [24; 8]);

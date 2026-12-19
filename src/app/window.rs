@@ -3,7 +3,7 @@
 use crate::{ask, perform, with_app, Act, App, Preview};
 use kraken::curve::{self, Channel, Editor, SpeedMode, TempSource};
 use kraken::device::LcdKind;
-use kraken::light::{self, Light, Mode, Pace};
+use kraken::light::{self, Light, Mode};
 use kraken::paint::{rc, Align, Font, Rc};
 use kraken::settings::NightMode;
 use kraken::ui::*;
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 #[path = "pages.rs"]
 mod pages;
-pub use pages::{Tile, PRESETS, PRESET_MODES};
+pub use pages::{edit_light, Target, Tile, PRESETS, PRESET_MODES};
 
 // Numbers of the controls. Rows of options use the numbers after theirs too.
 const REPORT: u32 = 604;
@@ -35,6 +35,7 @@ const WIDEST: f32 = 1240.0;
 const ANIMATION: usize = 1;
 const CAM_CHECK: usize = 2;
 const COPIED: usize = 3;
+const LIGHTS_FRAME: usize = 4;
 /// Sent at each refresh of the screen while something glides.
 const FRAME: u32 = WM_APP + 20;
 
@@ -79,11 +80,15 @@ pub struct Win {
     pub wide: bool,
     /// The screen is dark: by hand, at night or while the PC is idle.
     pub dark: bool,
-    /// The curve being edited, 0 for the pump and 1 for the fans, and the same for the lights.
+    /// The curve being edited, 0 for the pump and 1 for the fans, and the zone of the lights being edited.
     edit: usize,
     light: usize,
-    /// The colour a swatch changes, for the ring and for the fans.
-    color_at: [usize; 2],
+    /// The rings being edited of fans that have two, and the colour a swatch changes.
+    rings: usize,
+    slot: usize,
+    /// Where the lights are shown, and since when they move.
+    light_at: Rc,
+    light_start: std::time::Instant,
     /// Which kinds of pictures the gallery shows.
     filter: usize,
     /// The gallery's small pictures, by their key, and the pictures whose file is gone.
@@ -123,7 +128,7 @@ impl Win {
         ui.c.resize(r.r, r.b);
         Win {
             hwnd, page: Page::Home, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, scroll_to: 0.0, gliding: None, fade: None, fade_soon: false, last_frame: std::time::Instant::now(), content: 0.0, view: Rc::default(), bar_grab: 0.0,
-            editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false, dark: false, edit: 0, light: 0, color_at: [0; 2], filter: 0, thumbs: HashMap::new(), gone: vec![],
+            editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false, dark: false, edit: 0, light: 0, rings: pages::BOTH, slot: 0, light_at: Rc::default(), light_start: std::time::Instant::now(), filter: 0, thumbs: HashMap::new(), gone: vec![],
             report_label: "Copy Diagnostic Report", test_note: "", autostart: false, overlay: false, rules_at: RECT::default(), icons, tracking: false,
         }
     }
@@ -670,6 +675,12 @@ unsafe extern "system" fn window_proc(h: H, msg: u32, wp: usize, l: isize) -> is
             match wp {
                 ANIMATION => if let Some(w) = &mut a.win { w.next_frame(); },
                 CAM_CHECK => a.check_cam(),
+                LIGHTS_FRAME => {
+                    KillTimer(h, wp);
+                    // While a page fades in, the timer only comes again.
+                    let now = a.win.as_ref().filter(|w| w.page == Page::Lighting && IsIconic(h) == 0 && IsWindowVisible(h) != 0).map(|w| (w.light_at, w.fade.is_none() && !w.fade_soon));
+                    match now { Some((r, true)) => draw_now(a, r), Some(_) => { SetTimer(h, LIGHTS_FRAME, 100, 0); } None => {} }
+                }
                 _ => { KillTimer(h, wp); if let Some(w) = &mut a.win { w.report_label = "Copy Diagnostic Report"; } a.redraw(); }
             }
             Act::None

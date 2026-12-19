@@ -34,14 +34,20 @@ const HEADER: u32 = 127;
 
 const TOGETHER: u32 = 200;
 const WHICH: u32 = 201;
-const EFFECT: u32 = 205;
 const COLOUR: u32 = 215;
 const ADD_COLOUR: u32 = 224;
 const SWATCH: u32 = 230;
 const CUSTOM: u32 = 240;
 const PACE: u32 = 241;
-const LEVEL: u32 = 245;
-const TEST: u32 = 246;
+const LEVEL: u32 = 247;
+const TEST: u32 = 248;
+const DIRECTION: u32 = 250;
+const RINGS: u32 = 252;
+const HEAT_FROM: u32 = 256;
+const FILL_ALL: u32 = 260;
+const CLEAR_ALL: u32 = 261;
+const LEDS: u32 = 262;
+const EFFECT: u32 = 270; // one for each of light::MODES
 
 const AUTOSTART: u32 = 601;
 const KEEP: u32 = 602;
@@ -93,13 +99,13 @@ fn kraken(a: &App) -> Option<Device> {
     let mut caps = vec!["Round Screen 640 × 640".to_string(), "Pump".into()];
     if !a.settings.lian_li { caps.push("Fan Header".into()); }
     caps.push("Pump Ring Lighting".into());
-    if a.lights.is_some_and(|l| l.1 > 0) && !a.settings.lian_li { caps.push("Fan Lighting".into()); }
+    if a.lights.as_ref().is_some_and(|l| !l.1.is_empty()) && !a.settings.lian_li { caps.push("Fan Lighting".into()); }
     Some(Device { kind: Kind::Kraken, name: "NZXT Kraken Elite V2".into(), short: "Kraken Elite V2".into(), connected, problem: !connected, state, detail: if connected { String::new() } else { a.link_detail.clone() }, caps })
 }
 
 /// A hub shows while it is plugged in, used or not, as this is where it is switched on.
 fn hub(a: &App) -> Option<Device> {
-    let name = format!("Lian Li {} Hub", a.hub_plugged?.trim_start_matches("UNI HUB "));
+    let name = format!("Lian Li {} Hub", kraken::lianli::name(a.hub_plugged?)?.trim_start_matches("UNI HUB "));
     let detail = match &a.hub { Some(Err(e)) if a.settings.lian_li => e.clone(), _ => String::new() };
     let connected = detail.is_empty();
     let (_, state) = link_state(a, if connected { Link::Connected } else { Link::Failed })?;
@@ -766,208 +772,412 @@ fn graph(a: &App, w: &mut Win, r: Rc, axis: f64) {
 
 // ---- Lighting ---------------------------------------------------------------------
 
-const SWATCHES: [(&str, u32); 7] = [("Cyan", light::DEFAULT_COLOR), ("White", 0xE8ECEF), ("Orange", 0xF0A35E), ("Red", 0xEF4B5A), ("Purple", 0xA970FF), ("Green", 0x4FD18B), ("Blue", 0x3D7BFF)];
-const EFFECTS: [(Mode, &str); 6] = [(Mode::Unchanged, "Don't Change"), (Mode::Off, "Off"), (Mode::Solid, "Solid"), (Mode::Breathing, "Breathing"), (Mode::Fade, "Fade"), (Mode::Rainbow, "Rainbow")];
+const SWATCHES: [(&str, u32); 8] = [("Cyan", light::DEFAULT_COLOR), ("White", 0xE8ECEF), ("Orange", 0xF0A35E), ("Red", 0xEF4B5A), ("Purple", 0xA970FF), ("Pink", 0xFF6FB5), ("Green", 0x4FD18B), ("Blue", 0x3D7BFF)];
+/// A light that is off, in a preview.
+const UNLIT: u32 = 0x262B33;
 
 /// The lighting in a few words.
 fn describe(l: &Light) -> String {
-    let name = EFFECTS.iter().find(|e| e.0 == l.mode).map_or("", |e| e.1);
+    let name = l.mode.name();
     match l.mode {
         Mode::Unchanged => "Not Changed".into(),
         Mode::Solid | Mode::Breathing | Mode::Fade => match l.shown() {
-            1 => format!("{name}, {}", l.colors.first().and_then(|c| SWATCHES.iter().find(|s| s.1 == *c)).map_or("Custom", |s| s.0)),
+            1 => format!("{name}, {}", SWATCHES.iter().find(|s| s.1 == l.color_at(0)).map_or("Custom", |s| s.0)),
             n => format!("{name}, {n} Colours"),
         },
         _ => name.into(),
     }
 }
 
-/// One of `n` lights as a still preview shows it.
+/// One of `n` lights as a small still picture shows it.
 fn led(l: &Light, i: usize, n: usize) -> u32 {
-    let color = |k: usize| l.colors.get(k % l.colors.len().max(1)).copied().unwrap_or(light::DEFAULT_COLOR);
-    let level = 0.35 + 0.65 * l.brightness as f32 / 100.0;
-    match l.mode {
-        Mode::Unchanged => 0x2F3640,
-        Mode::Off => 0x1F242B,
-        Mode::Solid => mix(CARD, color(0), level),
-        Mode::Breathing => mix(CARD, color(i / 2), if i % 2 == 0 { level } else { level * 0.5 }),
-        Mode::Fade => {
-            let at = i as f32 / n as f32 * l.colors.len().max(1) as f32;
-            mix(CARD, mix(color(at as usize), color(at as usize + 1), at.fract()), level)
+    if l.mode == Mode::Unchanged { return 0x2F3640; }
+    let c = Light { brightness: 35 + l.brightness * 65 / 100, ..l.clone() }.picture(&[n], 2.0, Some(50.0))[i];
+    mix(UNLIT, c, [16, 8, 0].iter().map(|s| c >> s & 255).max().unwrap_or(0) as f32 / 110.0)
+}
+
+/// The rings on a fan as its zone lights them: fan by fan, how many LEDs inside and outside.
+struct Zoned { name: &'static str, about: String, fans: bool, hub: Option<u32>, rings: [Vec<usize>; 2] }
+
+/// Every place with lights this app can set, of the devices connected now.
+fn zones(a: &App) -> Vec<Zoned> {
+    let mut v = vec![];
+    let ring = a.lights.as_ref().map_or(24, |l| l.0.iter().sum());
+    if ring > 0 { v.push(Zoned { name: "Pump Ring", about: format!("Kraken Elite V2 · {ring} LEDs"), fans: false, hub: None, rings: [vec![ring], vec![]] }); }
+    if a.settings.lian_li {
+        if let (Some(d), Some(p)) = (hub(a), a.hub_plugged) {
+            let (n, (inner, outer)) = (kraken::lianli::fans_per_group(p), kraken::lianli::rings(p));
+            v.push(Zoned { name: "Fans", about: format!("{}{}", d.name, if outer > 0 { " · Inner + Outer Rings" } else { "" }), fans: true, hub: Some(p), rings: [vec![inner; n], if outer > 0 { vec![outer; n] } else { vec![] }] });
         }
-        Mode::Rainbow => mix(CARD, Light { mode: Mode::Rainbow, brightness: 100, ..Default::default() }.frame(&[n], 0.0)[i], level),
+    } else if let Some((_, f)) = a.lights.as_ref().filter(|l| !l.1.is_empty()) {
+        v.push(Zoned { name: "Fans", about: format!("Kraken Fan Header · {} LEDs", f.iter().sum::<usize>()), fans: true, hub: None, rings: [f.clone(), vec![]] });
     }
+    v
+}
+
+/// Which lighting is being edited: the zone, and for fans with two rings which of them.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Target { pub fans: bool, pub rings: usize }
+pub const INNER: usize = 0;
+pub const OUTER: usize = 1;
+pub const BOTH: usize = 2;
+
+/// Changes the lighting a target stands for, and sends it.
+pub fn edit_light(a: &mut App, t: Target, f: impl Fn(&mut Light)) {
+    let z = zones(a).into_iter().find(|z| z.fans == t.fans);
+    let s = &mut a.settings;
+    let [inner, outer] = z.map(|z| z.rings).unwrap_or_default();
+    // A painting keeps a colour for each LED it has been made for.
+    let change = |l: &mut Light, rings: &[usize]| {
+        f(l);
+        let total = rings.iter().sum::<usize>();
+        if l.mode == Mode::Paint && l.paint.len() != total {
+            let mut p = Vec::with_capacity(total);
+            for &n in rings { for i in 0..n { p.push(l.painted(p.len(), total, i, n)); } }
+            l.paint = p;
+        }
+    };
+    if s.lights_together { change(&mut s.ring_light, &[light::PAINTED]); }
+    else if !t.fans { change(&mut s.ring_light, &inner); }
+    else if outer.is_empty() { change(&mut s.fan_light, &inner); }
+    else {
+        let mut o = s.outer_lighting().clone();
+        if t.rings != OUTER { change(&mut s.fan_light, &inner); }
+        if t.rings != INNER { change(&mut o, &outer); }
+        s.outer_light = (o != s.fan_light || o.mode == Mode::Paint).then_some(o);
+    }
+    a.lights_changed();
+}
+
+/// The temperature a light can follow, as last read.
+fn temp_now(a: &App, s: TempSource) -> Option<f64> {
+    match s { TempSource::Cpu => a.cpu, TempSource::Gpu => a.gpu_now.as_ref().and_then(|g| g.temperature), TempSource::Liquid => a.status.as_ref().map(|s| s.liquid) }
+}
+
+/// One light of the preview: its middle, its size, whether it is on the outer ring, and its place in all of them and in its own ring.
+struct Dot { x: f32, y: f32, r: f32, outer: bool, k: usize, i: usize, n: usize }
+
+/// Where the lights of a zone are in a square. LEDs run clockwise from the top.
+fn dots(z: &Zoned, b: Rc) -> Vec<Dot> {
+    let mut v = vec![];
+    let mut ring = |cx: f32, cy: f32, radius: f32, r: f32, outer: bool, k0: usize, n: usize| for i in 0..n {
+        let p = (i as f32 / n as f32 * 360.0 - 90.0).to_radians();
+        v.push(Dot { x: cx + radius * p.cos(), y: cy + radius * p.sin(), r, outer, k: k0 + i, i, n });
+    };
+    if !z.fans {
+        let n = z.rings[0][0];
+        ring(b.x + b.w / 2.0, b.y + b.h / 2.0, b.w * 0.43, (b.w * 1.1 / n as f32).min(b.w * 0.032), false, 0, n);
+        return v;
+    }
+    for (f, (cx, cy, cell)) in fan_places(z, b).into_iter().enumerate() {
+        let n = z.rings[0][f];
+        let two = !z.rings[1].is_empty();
+        ring(cx, cy, cell * if two { 0.23 } else { 0.38 }, cell * if two { 0.036 } else { 0.044 }, false, z.rings[0][..f].iter().sum(), n);
+        if two { ring(cx, cy, cell * 0.41, cell * 0.042, true, z.rings[1][..f].iter().sum(), z.rings[1][f]); }
+    }
+    v
+}
+
+/// The middle of each fan in the preview, and the space it has.
+fn fan_places(z: &Zoned, b: Rc) -> Vec<(f32, f32, f32)> {
+    let n = z.rings[0].len();
+    let cols = match n { 1 => 1, 2..=4 => 2, _ => 3 };
+    let cell = b.w / cols as f32;
+    let rows = n.div_ceil(cols);
+    let top = b.y + (b.h - rows as f32 * cell) / 2.0;
+    (0..n).map(|f| {
+        let row = f / cols;
+        let here = if row + 1 == rows { n - row * cols } else { cols };
+        let left = b.x + (b.w - here as f32 * cell) / 2.0;
+        (left + (f % cols) as f32 * cell + cell / 2.0, top + row as f32 * cell + cell / 2.0, cell)
+    }).collect()
 }
 
 pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
-    let mut y = at.y + heading(&mut w.ui, at, "Lighting", "Each device shows only the lights it has.");
+    let mut y = at.y + heading(&mut w.ui, at, "Lighting", "Pick a zone, then an effect. Only effects that zone can do are listed.");
     if !a.has_cooler() { return nothing_to_run(a, &mut w.ui, rc(at.x, y, at.w, 0.0), "lighting"); }
-    let lian = a.settings.lian_li;
-    let hub_name = hub(a).map(|d| d.name);
-    let fan_name = if lian { hub_name.clone().unwrap_or_default() } else { "Kraken Fans".into() };
-    let (ring_leds, fan_leds) = a.lights.unwrap_or((24, 0));
-    let has_fans = if lian { hub_name.is_some() } else { fan_leds > 0 };
-    let problem = match a.lights {
-        Some((0, 0)) if !lian => "The cooler reports no RGB lights.",
-        Some((0, _)) => "The cooler reports no lights on the pump.",
-        Some((_, 0)) if !lian => "The cooler reports no RGB fans. Fans connected to the motherboard or another controller cannot be lit from here.",
+    let zones = zones(a);
+    let problem = match &a.lights {
+        Some((r, f)) if r.is_empty() && f.is_empty() && !a.settings.lian_li => "The cooler reports no RGB lights.",
+        Some((r, _)) if r.is_empty() => "The cooler reports no lights on the pump.",
+        Some((_, f)) if f.is_empty() && !a.settings.lian_li => "The cooler reports no RGB fans. Fans connected to the motherboard or another controller cannot be lit from here.",
         _ => "",
     };
-    let together = a.settings.lights_together || !has_fans;
-    if together { w.light = 0; }
-    let which = w.light;
-    let before = if which == 1 { a.settings.fan_light.clone() } else { a.settings.ring_light.clone() };
-    let mut l = before.clone();
-    let (x, iw) = (at.x + 18.0, at.w - 36.0);
-    let uses = before.uses_colors();
-    let several = uses && before.mode != Mode::Solid;
-    let lit = uses || before.animated();
-    let ph = if problem.is_empty() { 0.0 } else { w.ui.c.measure(problem, Font::Normal, Some(iw)).1 + 12.0 };
-    let th = if w.test_note.is_empty() { 0.0 } else { w.ui.c.measure(w.test_note, Font::Normal, Some(iw)).1 + 12.0 };
-    let h = 18.0 + has_fans as u8 as f32 * 36.0 + (!together) as u8 as f32 * 46.0 + 62.0 + 14.0 + several as u8 as f32 * 66.0 + uses as u8 as f32 * 72.0 + lit as u8 as f32 * 68.0 + 36.0 + th + ph + 18.0;
-    w.ui.card(rc(at.x, y, at.w, h));
-    let bottom = y + h;
-    y += 18.0;
-    let u = &mut w.ui;
-    let mut changed = false;
-    if has_fans {
-        changed |= u.checkbox(TOGETHER, x, y, "Same Lighting on Every Device", &mut a.settings.lights_together).0;
-        y += 36.0;
+    if zones.is_empty() {
+        w.ui.card(rc(at.x, y, at.w, 60.0));
+        w.ui.note(at.x + 18.0, y + 20.0, at.w - 36.0, problem, WARN, Align::Left);
+        return y + 60.0;
     }
-    if !together {
-        u.label(rc(x, y, 60.0, 32.0), "Editing", Font::Normal, MUTED, Align::Left);
-        let mut cx = x + 60.0;
-        for (i, name) in ["Kraken Pump Ring", fan_name.as_str()].into_iter().enumerate() {
-            let tw = u.c.measure(name, Font::Normal, None).0 + 26.0;
-            if u.chip(WHICH + i as u32, rc(cx, y, tw, 32.0), name, which == i, 8.0, None) { w.light = i; }
-            cx += tw + 8.0;
-        }
-        y += 46.0;
-    }
-    small_label(u, x, y, iw, "Effect");
-    let mut cx = x;
-    for (i, (m, name)) in EFFECTS.into_iter().enumerate() {
-        let tw = u.c.measure(name, Font::Normal, None).0 + 30.0;
-        if u.chip(EFFECT + i as u32, rc(cx, y + 22.0, tw, 34.0), name, before.mode == m, 8.0, None) && before.mode != m { l.choose(m); changed = true; }
-        cx += tw + 6.0;
-    }
-    y += 76.0;
-    let pick = &mut w.color_at[which];
-    *pick = (*pick).min(before.shown().saturating_sub(1));
-    if several {
-        // The colours in use. A swatch below changes the one marked.
-        small_label(u, x, y, iw, if before.removable() { "Colours in Use (right-click one to remove it)" } else { "Colours in Use" });
-        let mut cx = x;
-        for (i, color) in before.colors.iter().copied().enumerate().take(before.shown()) {
-            let (id, r) = (COLOUR + i as u32, rc(cx, y + 20.0, 34.0, 34.0));
-            if u.press(id, r) { *pick = i; }
-            let remove = (u.ev == Ev::Right && u.over(r)) || (u.focus == id && u.key() == Some(VK_DELETE));
-            if remove && before.removable() && !changed { l.colors.remove(i); changed = true; }
-            swatch(u, id, r, color, *pick == i);
-            cx += 42.0;
-        }
-        if before.shown() < light::MAX_COLORS && u.quiet_button(ADD_COLOUR, rc(cx + 2.0, y + 22.0, 58.0, 30.0), "Add") {
-            l.colors.push(SWATCHES.iter().map(|s| s.1).find(|c| !before.colors.contains(c)).unwrap_or(light::DEFAULT_COLOR));
-            *pick = l.colors.len() - 1;
-            changed = true;
-        }
-        y += 66.0;
-    }
-    if uses {
-        let now = before.colors.get(*pick).copied().unwrap_or(light::DEFAULT_COLOR);
-        small_label(u, x, y, iw, "Colour");
-        let mut cx = x;
-        for (i, (_, color)) in SWATCHES.into_iter().enumerate() {
-            let (id, r) = (SWATCH + i as u32, rc(cx, y + 22.0, 34.0, 34.0));
-            if u.press(id, r) && now != color { if let Some(c) = l.colors.get_mut(*pick) { *c = color; changed = true; } }
-            swatch(u, id, r, color, now == color);
-            cx += 44.0;
-        }
-        let custom = !SWATCHES.iter().any(|s| s.1 == now);
-        if custom { swatch(u, 0, rc(cx, y + 22.0, 34.0, 34.0), now, true); cx += 44.0; }
-        if u.quiet_button(CUSTOM, rc(cx, y + 22.0, 88.0, 34.0), "Custom\u{2026}") { *act = Act::Color { fans: which == 1, index: Some(*pick), color: now }; }
-        y += 72.0;
-    }
-    if lit {
-        let mut lx = x;
-        if before.animated() {
-            const PACES: [Pace; 3] = [Pace::Slow, Pace::Normal, Pace::Fast];
-            small_label(u, x, y, 200.0, "Speed");
-            let (p, sw) = u.segments(PACE, x, y + 20.0, &["Slow", "Normal", "Fast"], PACES.iter().position(|p| *p == before.pace));
-            if let Some(i) = p { l.pace = PACES[i]; changed = true; }
-            lx += sw + 28.0;
-        }
-        let bw = (x + iw - lx).min(360.0);
-        small_label(u, lx, y, 100.0, "Brightness");
-        changed |= u.slider(LEVEL, rc(lx, y + 21.0, bw, 32.0), 5, 100, 10, &mut l.brightness);
-        u.label(rc(lx + bw - 60.0, y, 60.0, 16.0), &format!("{}%", l.brightness), Font::Fine, TEXT, Align::Right);
-        y += 68.0;
-    }
-    if u.quiet_button(TEST, rc(x, y, 110.0, 36.0), "Test Lights") {
-        let none = a.settings.ring_light.mode == Mode::Unchanged && a.settings.fan_lighting().mode == Mode::Unchanged;
-        w.test_note = if none { "Choose an effect first. The app only changes lights you have set." }
-            else if lian { "For 30 seconds the pump ring shows four equal quarters: red, green, blue, white. The hub's fans are left alone." }
-            else { "For 30 seconds the pump ring shows four equal quarters: red, green, blue, white. The fans are red, green and blue, each with one white light." };
-        if !none { a.worker.test_lights(); }
-    }
-    y += 36.0;
-    if th > 0.0 { w.ui.note(x, y + 12.0, iw, w.test_note, MUTED, Align::Left); y += th; }
-    if ph > 0.0 { w.ui.note(x, y + 12.0, iw, problem, WARN, Align::Left); }
-    if changed {
-        if l != before { if which == 1 { a.settings.fan_light = l; } else { a.settings.ring_light = l; } }
-        a.lights_changed();
-        w.ui.used = true;
-    }
+    w.light = w.light.min(zones.len() - 1);
 
-    // The lights themselves, one card for each device that has some.
-    y = bottom + 14.0;
-    let half = (at.w - 14.0) / 2.0;
-    let (ring, fans) = (a.settings.ring_light.clone(), a.settings.fan_lighting().clone());
-    let mut cards = vec![];
-    if ring_leds > 0 { cards.push((0, "Kraken Elite V2".to_string(), "Pump ring", ring)); }
-    if has_fans { cards.push((1, fan_name, "Fans", fans)); }
-    for (i, (kind, name, about, l)) in cards.iter().enumerate() {
-        let r = rc(at.x + i as f32 * (half + 14.0), y, half, 142.0);
+    // ---- one look for everything, and the zones ----
+    if zones.len() > 1 {
         let u = &mut w.ui;
-        u.card(r);
-        if !u.draws(r) { continue; }
-        let (cy, mut tx) = (r.y + r.h / 2.0, r.x + 146.0);
-        let dark = matches!(l.mode, Mode::Off | Mode::Unchanged);
-        if *kind == 0 {
-            for k in 0..16 {
-                let p = (k as f32 * 22.5).to_radians();
-                let (px, py) = (r.x + 73.0 + 46.0 * p.cos(), cy + 46.0 * p.sin());
-                let c = led(l, k, 16);
-                if !dark { u.c.round(rc(px - 9.0, py - 9.0, 18.0, 18.0), 9.0, c, 0.22); }
-                u.c.disc(px, py, 5.0, c);
-            }
-        } else {
-            for f in 0..3 {
-                let (fx, n) = (r.x + 39.0 + f as f32 * 44.0, 12);
-                for k in 0..n {
-                    let p = (k as f32 * 360.0 / n as f32).to_radians();
-                    let c = led(l, k, n);
-                    let (px, py) = (fx + 15.0 * p.cos(), cy + 15.0 * p.sin());
-                    if !dark { u.c.round(rc(px - 6.0, py - 6.0, 12.0, 12.0), 6.0, c, 0.16); }
-                    u.c.disc(px, py, 3.4, c);
+        let tw = u.c.measure("Same Lighting Everywhere", Font::Normal, None).0 + 24.0;
+        let mut on = a.settings.lights_together;
+        if u.checkbox(TOGETHER, at.right() - tw, at.y + 34.0, "Same Lighting Everywhere", &mut on).0 {
+            a.settings.lights_together = on;
+            let m = a.settings.ring_light.mode;
+            // An effect only one kind of light can do gives way to the nearest one all can.
+            if on && !m.common() { a.settings.ring_light.choose(if m.colors().1 == 0 { Mode::Rainbow } else { Mode::Breathing }); }
+            a.lights_changed();
+        }
+    }
+    let one = ((at.w - 10.0 * (zones.len() - 1) as f32) / zones.len() as f32).min(at.w / 2.0);
+    for (i, z) in zones.iter().enumerate() {
+        let (id, r) = (WHICH + i as u32, rc(at.x + i as f32 * (one + 10.0), y, one, 58.0));
+        let u = &mut w.ui;
+        if u.press(id, r) { w.light = i; w.slot = 0; w.test_note = ""; }
+        if u.draws(r) {
+            let lit = u.hover(id, r);
+            let k = u.ease_in(EASE_OWN | id as u64, (w.light == i) as u8 as f32, 0.02, r);
+            u.c.round(r, 12.0, mix(mix(BORDER, MUTED, lit * 0.4), ACCENT, k), 1.0);
+            u.c.round(r.grow(-1.5), 10.5, mix(CARD, 0x16232A, k), 1.0);
+            u.c.text(rc(r.x + 16.0, r.y + 9.0, r.w - 28.0, 21.0), z.name, Font::Bold, TEXT, Align::Left, false);
+            u.c.text(rc(r.x + 16.0, r.y + 30.0, r.w - 28.0, 18.0), &z.about, Font::Fine, MUTED, Align::Left, false);
+            u.ring(id, r, 12.0);
+        }
+    }
+    y += 72.0;
+
+    let z = &zones[w.light];
+    let together = a.settings.lights_together && zones.len() > 1;
+    let shared = a.settings.lights_together;
+    let two = !z.rings[1].is_empty() && !together;
+    if !two { w.rings = BOTH; }
+    let t = Target { fans: z.fans, rings: w.rings };
+    let of = |a: &App, outer: bool| if !z.fans { a.settings.ring_light.clone() } else if outer { a.settings.outer_lighting().clone() } else { a.settings.fan_lighting().clone() };
+    let l = of(a, two && w.rings == OUTER);
+
+    // ---- what the right side holds, to know its height before it is drawn ----
+    let left = if at.w < 820.0 { 300.0 } else { 380.0 };
+    let (rx, rw) = (at.x + left + 16.0, at.w - left - 16.0);
+    let (x, iw) = (rx + 18.0, rw - 36.0);
+    let mut groups: Vec<(&str, Vec<Mode>)> = vec![("SIMPLE", light::SIMPLE.to_vec())];
+    if !together { match z.hub { Some(p) => groups.push(("HUB EFFECTS", kraken::lianli::hub_modes(p))), None => groups.push(("MOVING", light::MOVING.to_vec())) } }
+    groups.push(("SMART", light::SMART.to_vec()));
+    groups.retain(|g| !g.1.is_empty());
+    let mut places: Vec<(Mode, Rc)> = vec![]; // from the top of the groups
+    let mut gy = 0.0;
+    let mut heads = vec![];
+    for (title, modes) in &groups {
+        heads.push((*title, gy));
+        gy += 22.0;
+        let mut cx = 0.0;
+        for &m in modes {
+            let tw = w.ui.c.measure(m.name(), Font::Normal, None).0 + 26.0;
+            if cx > 0.0 && cx + tw > iw { cx = 0.0; gy += 38.0; }
+            places.push((m, rc(cx, gy, tw, 32.0)));
+            cx += tw + 6.0;
+        }
+        gy += 46.0;
+    }
+    let (least, most) = l.mode.colors();
+    let uses = most > 0;
+    let warm = l.mode == Mode::Temperature;
+    let lit = !matches!(l.mode, Mode::Unchanged | Mode::Off);
+    let pal_w = SWATCHES.len() as f32 * 32.0 + 96.0;
+    let slots_w = l.shown().max(least) as f32 * 46.0 + (l.shown() < most) as u8 as f32 * 46.0 + 8.0;
+    let wrap = uses && slots_w + pal_w > iw;
+    let ph = if problem.is_empty() { 0.0 } else { w.ui.c.measure(problem, Font::Normal, Some(iw)).1 + 12.0 };
+    let rh = 18.0 + two as u8 as f32 * 48.0 + gy + lit as u8 as f32 * 12.0 + uses as u8 as f32 * (78.0 + wrap as u8 as f32 * 42.0) + (l.mode == Mode::Paint) as u8 as f32 * 46.0 + warm as u8 as f32 * 124.0 + lit as u8 as f32 * 128.0 + ph + 6.0;
+    let side = left - 80.0;
+    let note = if !w.test_note.is_empty() { w.test_note }
+        else if l.mode == Mode::Paint { "Pick a colour, then click or drag over the LEDs to paint them. Right-click turns one off." }
+        else if warm { "Blue when cool, red when hot. Updates about every second." }
+        else if z.hub.is_some() { "A sketch of one fan group; all groups look the same. Hub effects run on the hub itself, so they stay smooth." }
+        else if l.mode == Mode::Unchanged { "The lights stay as they are until you choose an effect." }
+        else { "Moving effects on the Kraken are drawn by the app, so it has to be running." };
+    let nh = w.ui.c.measure(note, Font::Fine, Some(left - 32.0)).1;
+    let h = rh.max(50.0 + side + 18.0 + nh + 14.0 + 38.0 + 16.0);
+
+    // ---- the preview ----
+    let card = rc(at.x, y, left, h);
+    let picture = rc(at.x + 40.0, y + 48.0, side, side);
+    {
+        let u = &mut w.ui;
+        u.card(card);
+        u.label(rc(at.x + 16.0, y + 14.0, 100.0, 20.0), "Preview", Font::Normal, MUTED, Align::Left);
+        u.label(rc(at.x + 116.0, y + 14.0, left - 132.0, 20.0), z.name, Font::Normal, MUTED, Align::Right);
+        let all = dots(z, picture);
+        let paint = l.mode == Mode::Paint;
+        if paint { u.grab(LEDS, picture.grow(10.0), Cursor::Hand); }
+        let stroke = paint && u.active == LEDS && matches!(u.ev, Ev::Down | Ev::Double | Ev::Move);
+        let erase = paint && u.ev == Ev::Right && u.over(picture.grow(10.0));
+        if stroke || erase {
+            let (mx, my) = u.mouse;
+            let far = |d: &Dot| (d.x - mx).hypot(d.y - my);
+            if let Some(d) = all.iter().min_by(|a, b| far(a).total_cmp(&far(b))).filter(|d| far(d) < d.r * 2.2 && (w.rings == BOTH || d.outer == (w.rings == OUTER))) {
+                let c = if erase { 0 } else { l.color_at(w.slot) };
+                // Both rings have paintings of their own; one look for everything is one ring of 24.
+                let t = Target { rings: if !two { BOTH } else if d.outer { OUTER } else { INNER }, ..t };
+                if of(a, d.outer).painted(d.k, z.rings[d.outer as usize].iter().sum(), d.i, d.n) != c {
+                    edit_light(a, t, |l| if shared {
+                        l.paint.resize(light::PAINTED, 0);
+                        let p = light::PAINTED;
+                        for k in d.i * p / d.n..((d.i + 1) * p / d.n).max(d.i * p / d.n + 1).min(p) { l.paint[k] = c; }
+                    } else if let Some(v) = l.paint.get_mut(d.k) { *v = c; });
+                    u.used = true;
                 }
             }
-            tx = r.x + 168.0;
         }
-        let tw = r.right() - tx - 14.0;
-        u.c.text(rc(tx, cy - 36.0, tw, 22.0), name, Font::Heading, TEXT, Align::Left, false);
-        u.c.text(rc(tx, cy - 12.0, tw, 18.0), about, Font::Fine, MUTED, Align::Left, false);
-        u.c.text(rc(tx, cy + 12.0, tw, 20.0), &describe(l), Font::Normal, 0xC9CFD5, Align::Left, false);
+        w.light_at = picture.grow(14.0);
+        if u.draws(w.light_at) {
+            let (cx, cy) = (picture.x + side / 2.0, picture.y + side / 2.0);
+            if !z.fans {
+                u.c.disc(cx, cy, side * 0.3, 0x1F242B);
+                u.c.disc(cx, cy, side * 0.3 - 8.0, 0x090B0D);
+                u.c.text(rc(cx - 40.0, cy - 10.0, 80.0, 20.0), "LCD", Font::Fine, DIM, Align::Center, false);
+            } else {
+                for (fx, fy, cell) in fan_places(z, picture) { u.c.disc(fx, fy, cell * 0.47, 0x111418); u.c.disc(fx, fy, cell * 0.1, 0x1F242B); }
+            }
+            let seconds = w.light_start.elapsed().as_secs_f64();
+            let pictures = [0, 1].map(|o| {
+                let l = of(a, o == 1);
+                if l.mode == Mode::Unchanged { vec![0x2F3640; z.rings[o].iter().sum()] }
+                else { Light { brightness: 35 + l.brightness * 65 / 100, ..l.clone() }.picture(&z.rings[o], seconds, temp_now(a, l.source)) }
+            });
+            for d in &all {
+                let c = pictures[d.outer as usize][d.k];
+                let level = [16, 8, 0].iter().map(|s| c >> s & 255).max().unwrap_or(0) as f32 / 110.0;
+                if level > 0.5 { u.c.round(rc(d.x - d.r * 1.9, d.y - d.r * 1.9, d.r * 3.8, d.r * 3.8), d.r * 1.9, c, 0.2); }
+                u.c.disc(d.x, d.y, d.r, mix(UNLIT, c, level));
+            }
+            // The preview moves by itself, a few times a second, while it is on the screen.
+            if of(a, false).animated() || of(a, true).animated() { unsafe { SetTimer(w.hwnd, LIGHTS_FRAME, 100, 0) }; }
+        }
+        let ny = y + h - 16.0 - 38.0 - 14.0 - nh;
+        if u.draws(rc(at.x + 16.0, ny, left - 32.0, nh)) { u.c.text(rc(at.x + 16.0, ny, left - 32.0, nh + 1.0), note, Font::Fine, MUTED, Align::Center, true); }
+        if u.quiet_button(TEST, rc(at.x + 16.0, y + h - 54.0, left - 32.0, 38.0), "Test Lights") {
+            let s = &a.settings;
+            let none = s.ring_light.mode == Mode::Unchanged && s.fan_lighting().mode == Mode::Unchanged;
+            w.test_note = if none { "Choose an effect first. The app only changes lights you have set." }
+                else if s.lian_li { "For 30 seconds the pump ring shows four equal quarters: red, green, blue, white. The hub's fans are left alone." }
+                else { "For 30 seconds the pump ring shows four equal quarters: red, green, blue, white. Fans are red, green and blue, each with one white light." };
+            if !none { a.worker.test_lights(); }
+        }
     }
-    y + 142.0
+
+    // ---- the effects and their settings ----
+    let mut ry = y + 18.0;
+    let u = &mut w.ui;
+    u.card(rc(rx, y, rw, h));
+    if two {
+        u.label(rc(x, ry, 50.0, 34.0), "Rings", Font::Normal, MUTED, Align::Left);
+        if let Some(i) = u.segments(RINGS, x + 50.0, ry, &["Inner", "Outer", "Both"], Some(w.rings)).0 { w.rings = i; w.slot = 0; }
+        ry += 48.0;
+    }
+    for (t, gy) in heads { u.label(rc(x, ry + gy, iw, 16.0), t, Font::Small, DIM, Align::Left); }
+    for (m, r) in places {
+        let id = EFFECT + light::MODES.iter().position(|v| v.0 == m).unwrap_or(0) as u32;
+        if u.chip(id, rc(x + r.x, ry + r.y, r.w, r.h), m.name(), l.mode == m, 8.0, None) && l.mode != m {
+            edit_light(a, t, |l| l.choose(m));
+            (w.slot, w.test_note) = (0, "");
+        }
+    }
+    ry += gy;
+    if lit { if u.draws(rc(x, ry, iw, 1.0)) { u.c.fill(rc(x, ry, iw, 1.0), 0x23272E); } ry += 12.0; }
+    if uses {
+        let n = l.shown().max(least);
+        w.slot = w.slot.min(n - 1);
+        let label = if l.mode == Mode::Paint { "Colours to Paint With".into() } else if least == most { format!("Colours ({most})") } else { format!("Colours (up to {most})") };
+        small_label(u, x, ry, iw, &format!("{label}{}", if l.removable() { ", right-click one to remove it" } else { "" }));
+        let mut cx = x;
+        for i in 0..n {
+            let (id, r) = (COLOUR + i as u32, rc(cx, ry + 22.0, 38.0, 38.0));
+            if u.press(id, r) { w.slot = i; }
+            let remove = (u.ev == Ev::Right && u.over(r)) || (u.focus == id && u.key() == Some(VK_DELETE));
+            if remove && l.removable() { edit_light(a, t, |l| if l.removable() && i < l.colors.len() { l.colors.remove(i); }); u.used = true; }
+            swatch(u, id, r, l.color_at(i), w.slot == i);
+            cx += 46.0;
+        }
+        if n < most {
+            if u.quiet_button(ADD_COLOUR, rc(cx, ry + 22.0, 38.0, 38.0), "+") {
+                edit_light(a, t, |l| { let c = SWATCHES.iter().map(|s| s.1).find(|c| !l.colors.contains(c)).unwrap_or(light::DEFAULT_COLOR); l.colors.push(c); });
+                w.slot = n;
+            }
+            cx += 46.0;
+        }
+        if wrap { cx = x; ry += 42.0; } else { cx += 8.0; }
+        let now = l.color_at(w.slot);
+        let slot = w.slot;
+        let put = |l: &mut Light, c: u32| { while l.colors.len() <= slot { l.colors.push(light::DEFAULT_COLOR); } l.colors[slot] = c; };
+        for (i, (_, color)) in SWATCHES.into_iter().enumerate() {
+            let (id, r) = (SWATCH + i as u32, rc(cx, ry + 28.0, 26.0, 26.0));
+            if u.press(id, r) && now != color { edit_light(a, t, |l| put(l, color)); }
+            if u.draws(r) {
+                let lit = u.hover(id, r);
+                u.c.disc(r.x + 13.0, r.y + 13.0, 12.0 + lit, color);
+                if now == color { u.c.outline(r.grow(2.0), 15.0, 1.5, TEXT, 1.0); }
+                u.ring(id, r, 13.0);
+            }
+            cx += 32.0;
+        }
+        if u.quiet_button(CUSTOM, rc(cx + 4.0, ry + 25.0, 86.0, 32.0), "Custom\u{2026}") { *act = Act::Color { target: t, index: slot, color: now }; }
+        ry += 78.0;
+        if l.mode == Mode::Paint {
+            if u.quiet_button(FILL_ALL, rc(x, ry - 4.0, 90.0, 34.0), "Fill All") { edit_light(a, t, |l| { let n = l.paint.len().max(1); l.paint = vec![now; n]; }); }
+            if u.quiet_button(CLEAR_ALL, rc(x + 98.0, ry - 4.0, 90.0, 34.0), "Clear All") { edit_light(a, t, |l| l.paint.fill(0)); }
+            ry += 46.0;
+        }
+    }
+    if warm {
+        const FROM: [TempSource; 3] = [TempSource::Cpu, TempSource::Gpu, TempSource::Liquid];
+        u.label(rc(x, ry, 100.0, 34.0), "Colour Follows", Font::Normal, MUTED, Align::Left);
+        if let Some(i) = u.segments(HEAT_FROM, x + 102.0, ry, &["CPU", "GPU", "Liquid"], FROM.iter().position(|s| *s == l.source)).0 { edit_light(a, t, |l| l.source = FROM[i]); }
+        let bar = rc(x, ry + 46.0, iw, 14.0);
+        if u.draws(rc(x, ry + 46.0, iw, 70.0)) {
+            let (lo, hi) = (light::HEAT[0].0, light::HEAT[4].0);
+            u.c.round(rc(bar.x, bar.y, 14.0, 14.0), 7.0, light::heat(lo), 1.0);
+            u.c.round(rc(bar.right() - 14.0, bar.y, 14.0, 14.0), 7.0, light::heat(hi), 1.0);
+            let (n, span) = (96, bar.w - 14.0);
+            for k in 0..n { let s = k as f32 / n as f32; u.c.fill(rc(bar.x + 7.0 + span * s, bar.y, span / n as f32 + 0.6, 14.0), light::heat(lo + (hi - lo) * s as f64)); }
+            for (k, (d, _)) in light::HEAT.iter().enumerate() {
+                let t = format!("{:.0}°", degrees(*d));
+                let tw = u.c.measure(&t, Font::Small, None).0;
+                u.c.text(rc(x + (iw - tw) * k as f32 / 4.0, ry + 63.0, tw + 2.0, 16.0), &t, Font::Small, DIM, Align::Left, false);
+            }
+            let text = match temp_now(a, l.source) {
+                Some(v) => {
+                    u.c.disc(x + 7.0, ry + 100.0, 7.0, light::heat(v));
+                    format!("Now {:.0}°, so the lights are this colour.", degrees(v))
+                }
+                None => { u.c.disc(x + 7.0, ry + 100.0, 7.0, 0x8A939D); "No reading yet, so the lights are grey.".into() }
+            };
+            u.c.text(rc(x + 22.0, ry + 90.0, iw - 22.0, 20.0), &text, Font::Normal, 0xC9CFD5, Align::Left, false);
+        }
+        ry += 124.0;
+    }
+    if lit {
+        let half = (iw - 14.0) / 2.0;
+        let (moves, directed) = (l.animated(), l.mode.directed());
+        small_label(u, x, ry, half, "Speed");
+        small_label(u, x + half + 14.0, ry, half, "Direction");
+        u.disabled = !moves;
+        let r = rc(x, ry + 20.0, half, 34.0);
+        if let Some(i) = u.segments_in(PACE, r, &["1", "2", "3", "4", "5"], light::PACES.iter().position(|p| *p == l.pace).filter(|_| moves)) { edit_light(a, t, |l| l.pace = light::PACES[i]); }
+        if !moves && u.draws(r) { u.c.round(r, 9.0, CARD, 0.6); }
+        u.disabled = !directed;
+        let r = rc(x + half + 14.0, ry + 20.0, half, 34.0);
+        if let Some(i) = u.segments_in(DIRECTION, r, &["Left", "Right"], directed.then_some(!l.left as usize)) { edit_light(a, t, |l| l.left = i == 0); }
+        if !directed && u.draws(r) { u.c.round(r, 9.0, CARD, 0.6); }
+        u.disabled = false;
+        ry += 68.0;
+        small_label(u, x, ry, 100.0, "Brightness");
+        u.label(rc(x + iw - 60.0, ry, 60.0, 16.0), &format!("{}%", l.brightness), Font::Fine, TEXT, Align::Right);
+        let mut b = l.brightness;
+        if u.slider(LEVEL, rc(x, ry + 18.0, iw, 32.0), 5, 100, 10, &mut b) { edit_light(a, t, |l| l.brightness = b); }
+        ry += 60.0;
+    }
+    if ph > 0.0 { u.note(x, ry, iw, problem, WARN, Align::Left); }
+    y + h
 }
 
 fn swatch(u: &mut Ui, id: u32, r: Rc, color: u32, on: bool) {
     if !u.draws(r) { return; }
-    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-    if on { u.c.disc(cx, cy, 17.0, TEXT); u.c.disc(cx, cy, 14.5, CARD); } else if id != 0 && u.hot == id { u.c.disc(cx, cy, 15.5, 0x3A424C); }
-    u.c.disc(cx, cy, if on { 13.0 } else { 14.0 }, color);
-    u.ring(id, r, 17.0);
+    if on { u.c.round(r, 10.0, TEXT, 1.0); u.c.round(r.grow(-2.0), 8.0, CARD, 1.0); } else if u.hot == id { u.c.round(r, 10.0, 0x3A424C, 1.0); }
+    u.c.round(r.grow(-3.0), 7.0, color, 1.0);
+    u.ring(id, r, 10.0);
 }
 
 // ---- Settings ---------------------------------------------------------------------

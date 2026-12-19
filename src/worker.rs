@@ -25,8 +25,8 @@ pub enum Event {
     ScreenDone(Option<String>),
     /// The cooler's own brightness and rotation (quarter turns), after connecting.
     Panel(i32, i32),
-    /// LED counts of the ring and the fans, after connecting.
-    Lights(usize, usize),
+    /// LED counts of each ring on the pump and on the fans, after connecting.
+    Lights(Vec<usize>, Vec<usize>),
     /// The Lian Li hub that drives the fans instead of the Kraken: its name, or why it is not
     /// driving them. None when the fans are on the Kraken.
     Hub(Option<Result<String, String>>),
@@ -55,7 +55,8 @@ struct Wants {
     brightness: i32,
     orientation: i32,
     screen: Option<LcdKind>,
-    lights: [Light; 2],
+    /// The pump ring, the fans, and the outer ring of fans on a hub.
+    lights: [Light; 3],
     test_until: Option<Instant>,
     /// The newest picture of the web page, as an image file.
     page: Option<Vec<u8>>,
@@ -106,7 +107,7 @@ impl Worker {
         let thread = std::thread::Builder::new().name("Kraken".into()).stack_size(256 * 1024).spawn(move || {
             let now = Instant::now();
             Run {
-                shared: s, open: Box::new(open), open_hub: Box::new(open_hub), hub: None, hub_retry: now, hub_told: None, liquid: None, hub_lights: true, read_cpu: Box::new(read_cpu), gpu, gpu_temp: Smoother::default(), next_gpu: now, tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
+                shared: s, open: Box::new(open), open_hub: Box::new(open_hub), hub: None, hub_retry: now, hub_told: None, liquid: None, hub_lights: true, hub_busy: false, hub_heat: None, read_cpu: Box::new(read_cpu), gpu, gpu_temp: Smoother::default(), next_gpu: now, tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
                 held: [None; 2], start: now, next_status: now, next_cpu: now, next_lights: Some(now), store: Store::No, repaint_until: now, cpu_logged: false,
                 live: Live::default(), not_found_logged: false,
             }.run()
@@ -124,7 +125,9 @@ impl Worker {
     /// Drives the fans through a Lian Li hub (true) or the Kraken's fan header (false).
     pub fn use_hub(&self, on: bool) { self.want(FAN | HUB, |w| w.hub = on); }
     pub fn set_speed(&self, ch: Channel, plan: Plan) { self.want(if ch == Channel::Pump { PUMP } else { FAN }, |w| w.plans[ch as usize] = Some(plan)); }
-    pub fn set_lights(&self, ring: Light, fans: Light) { self.want(LIGHTS, |w| w.lights = [ring, fans]); }
+    pub fn set_lights(&self, ring: Light, fans: Light) { self.set_all_lights(ring, fans.clone(), fans); }
+    /// The same with lighting of its own for the outer ring of the fans on a hub.
+    pub fn set_all_lights(&self, ring: Light, fans: Light, outer: Light) { self.want(LIGHTS, |w| w.lights = [ring, fans, outer]); }
     /// Shows the test picture for half a minute in the zones this program controls.
     pub fn test_lights(&self) { self.want(LIGHTS, |w| w.test_until = Some(Instant::now() + TEST_TIME)); }
     pub fn set_panel(&self, b: i32, o: i32) { self.want(PANEL, |w| { w.brightness = b; w.orientation = o; }); }
@@ -207,6 +210,10 @@ struct Run {
     liquid: Option<f64>,
     /// The hub's lights still have to be set.
     hub_lights: bool,
+    /// Lighting is on its way to the hub.
+    hub_busy: bool,
+    /// The colours Temperature Colour last sent to the hub, and when to look again.
+    hub_heat: Option<([u32; 2], Instant)>,
     read_cpu: Box<dyn FnMut() -> Reading>,
     gpu: gpu::Monitor,
     /// The graphics card's temperature, evened out, while a curve follows it.
@@ -293,7 +300,7 @@ impl Run {
                 self.shared.0.lock().unwrap().todo = ALL;
                 self.next_status = Instant::now();
                 (self.tell)(Event::Panel(d.brightness, d.orientation));
-                (self.tell)(Event::Lights(d.leds(Zone::Ring), d.leds(Zone::Fans)));
+                (self.tell)(Event::Lights(d.rings(Zone::Ring).to_vec(), d.rings(Zone::Fans).to_vec()));
                 (self.tell)(Event::Link(Link::Connected, format!("Firmware {}{}", d.firmware, if d.screen_available() { "" } else { ", screen upload unavailable" })));
                 Some(d)
             }
@@ -314,11 +321,11 @@ impl Run {
 
     /// Does what is due and returns when the next thing is.
     fn step(&mut self, d: &mut Device) -> Result<Instant, String> {
-        let (watched, follows_cpu, follows_gpu, streaming, use_hub) = {
+        let (watched, follows_cpu, follows_gpu, follows_liquid, streaming, use_hub) = {
             let mut w = self.shared.0.lock().unwrap();
             if std::mem::take(&mut w.refresh) { self.next_status = Instant::now(); self.next_cpu = self.next_status; }
-            let follows = |s| w.plans.iter().flatten().any(|p| p.chip.as_ref().is_some_and(|c| c.0 == s));
-            (w.watched, follows(TempSource::Cpu), follows(TempSource::Gpu), w.screen == Some(LcdKind::Web), w.hub)
+            let follows = |s| w.plans.iter().flatten().any(|p| p.chip.as_ref().is_some_and(|c| c.0 == s)) || w.lights.iter().any(|l| l.mode == Mode::Temperature && l.source == s);
+            (w.watched, follows(TempSource::Cpu), follows(TempSource::Gpu), w.lights.iter().any(|l| l.mode == Mode::Temperature && l.source == TempSource::Liquid), w.screen == Some(LcdKind::Web), w.hub)
         };
         self.hub_link(use_hub);
         // A web page gets the readings too.
@@ -347,11 +354,27 @@ impl Run {
         if self.hub_lights && self.hub.is_some() {
             // The hub runs its own effects, so the fans' lighting is sent once, when it changes.
             self.hub_lights = false;
-            let l = self.shared.0.lock().unwrap().lights[1].clone();
-            if let Some(Err(e)) = self.hub.as_mut().map(|h| h.set_light(&l)) { self.hub_lost(e); }
+            let [_, inner, outer] = self.shared.0.lock().unwrap().lights.clone();
+            let temps = self.temps();
+            self.hub_heat = [&inner, &outer].into_iter().find(|l| l.mode == Mode::Temperature).map(|_| ([&inner, &outer].map(|l| heat_of(l, temps)), Instant::now() + SECOND));
+            if let Some(h) = self.hub.as_mut() { h.queue_light(&inner, &outer, temps); self.hub_busy = true; }
+        }
+        // Temperature Colour is sent again once the colour has changed enough to see.
+        if let Some((sent, due)) = self.hub_heat.filter(|_| !self.hub_busy && self.hub.is_some()) {
+            if Instant::now() >= due {
+                let lights = self.shared.0.lock().unwrap().lights.clone();
+                let temps = self.temps();
+                let now = [heat_of(&lights[1], temps), heat_of(&lights[2], temps)];
+                self.hub_heat = Some((sent, Instant::now() + SECOND));
+                if (0..2).any(|i| far(sent[i], now[i])) { self.hub_lights = true; }
+            }
+        }
+        // One piece of the hub's lighting at a time, so pictures for the screen are not held up.
+        if self.hub_busy {
+            match self.hub.as_mut().map(|h| h.light_step()) { Some(Ok(more)) => self.hub_busy = more, Some(Err(e)) => { self.hub_busy = false; self.hub_lost(e); } None => self.hub_busy = false }
         }
         if Instant::now() >= self.next_status {
-            self.next_status = Instant::now() + if watched { SECOND } else if use_hub { HUB_CHECK } else { IDLE_CHECK };
+            self.next_status = Instant::now() + if watched { SECOND } else if use_hub || follows_liquid { HUB_CHECK } else { IDLE_CHECK };
             let mut s = d.status()?;
             self.liquid = Some(s.liquid);
             if use_hub {
@@ -371,6 +394,8 @@ impl Run {
         if uses_cpu { until = until.min(self.next_cpu); }
         if follows_gpu { until = until.min(self.next_gpu); }
         if let Some(t) = self.lights(d)? { until = until.min(t); }
+        if self.hub_busy || (self.hub_lights && self.hub.is_some()) { until = Instant::now(); }
+        if let Some((_, t)) = self.hub_heat.filter(|_| self.hub.is_some()) { until = until.min(t); }
         if streaming { if let Some(t) = self.stream(d)? { until = until.min(t); } } else { self.live = Live::default(); }
         Ok(until)
     }
@@ -460,6 +485,9 @@ impl Run {
         let (source, c) = plan.chip.as_ref()?;
         Some((c, if *source == TempSource::Gpu { self.gpu_temp.value } else { self.cpu.value }?))
     }
+
+    /// The temperatures lights may follow, in the order of `TempSource`.
+    fn temps(&self) -> [Option<f64>; 3] { [self.cpu.value, self.gpu_temp.value, self.liquid] }
 
     /// Opens the hub while it is wanted, and hands it back to the motherboard once it is not.
     fn hub_link(&mut self, on: bool) {
@@ -569,16 +597,17 @@ impl Run {
         let before_screen = self.store == Store::BeforeScreen;
         let store = before_screen || store_at.is_some_and(|t| now >= t);
         if store { self.store = Store::No; }
-        let (mut moving, mut any) = (false, false);
+        let (mut moving, mut warm, mut any) = (false, false, false);
         for (zone, l) in [Zone::Ring, Zone::Fans].into_iter().zip(&lights) {
             let rings = d.rings(zone).to_vec();
             if l.mode == Mode::Unchanged || rings.is_empty() { continue; }
             any = true;
-            let picture = if testing { light::test_pattern(&rings) } else { l.frame(&rings, (now - self.start).as_secs_f64()) };
+            let picture = if testing { light::test_pattern(&rings) } else { l.picture(&rings, (now - self.start).as_secs_f64(), self.temps()[l.source as usize]) };
             d.set_lights(zone, &picture, store && !testing && (before_screen || !l.animated()))?;
             moving |= l.animated();
+            warm |= l.mode == Mode::Temperature;
         }
-        self.next_lights = any.then(|| now + if moving && !testing { LIGHT_INTERVAL } else if now < self.repaint_until { SECOND } else { REFRESH });
+        self.next_lights = any.then(|| now + if moving && !testing { LIGHT_INTERVAL } else if warm || now < self.repaint_until { SECOND } else { REFRESH });
         if let Some(t) = test.filter(|_| any) {
             if testing { self.next_lights = self.next_lights.map(|n| n.min(t)); }
             else {
@@ -589,3 +618,8 @@ impl Run {
         Ok([self.next_lights, if let Store::At(t) = self.store { Some(t) } else { None }].into_iter().flatten().min())
     }
 }
+
+fn heat_of(l: &Light, temps: [Option<f64>; 3]) -> u32 { if l.mode == Mode::Temperature { temps[l.source as usize].map_or(0, light::heat) } else { 0 } }
+
+/// Two colours differ enough to see.
+fn far(a: u32, b: u32) -> bool { [16, 8, 0].iter().any(|s| (a >> s & 255).abs_diff(b >> s & 255) >= 6) }
