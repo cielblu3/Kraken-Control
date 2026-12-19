@@ -75,8 +75,51 @@ fn fonts() -> Fonts {
             for p in list.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("ttf") || x.eq_ignore_ascii_case("otf"))) { f.load_file(&p); }
         }
     }
-    log(&format!("Layout: fonts ready in {} ms", t.elapsed().as_millis()));
+    // Fonts that programs installed from elsewhere, known only to the registry.
+    for path in registry_fonts() { f.load_file(&path); }
+    log(&format!("Layout: {} fonts ready in {} ms", f.count(), t.elapsed().as_millis()));
     f
+}
+
+/// Font files listed in the registry that are not in the usual font folders.
+fn registry_fonts() -> Vec<PathBuf> {
+    let mut out = vec![];
+    let windows = std::env::var_os("SYSTEMROOT").map(|r| PathBuf::from(r).join("Fonts")).unwrap_or_else(|| PathBuf::from(r"C:\Windows\Fonts"));
+    for root in [HKLM, HKCU] {
+        unsafe {
+            let mut k = 0;
+            if RegOpenKeyExW(root, kraken::util::wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts").as_ptr(), 0, KEY_READ, &mut k) != 0 { continue; }
+            for i in 0..4000 {
+                let (mut name, mut data) = ([0u16; 512], [0u16; 1024]);
+                let (mut nl, mut dl, mut kind) = (name.len() as u32, (data.len() * 2) as u32, 0u32);
+                let r = RegEnumValueW(k, i, name.as_mut_ptr(), &mut nl, std::ptr::null_mut(), &mut kind, data.as_mut_ptr() as *mut u8, &mut dl);
+                if r == 259 { break; }
+                if r != 0 || (kind != 1 && kind != 2) { continue; }
+                let text = String::from_utf16_lossy(&data[..(dl as usize / 2)]).trim_end_matches('\0').to_string();
+                let p = PathBuf::from(&text);
+                // A bare file name is in the Windows font folder, which is read already.
+                if p.is_absolute() && !p.starts_with(&windows) && p.is_file() { out.push(p); }
+            }
+            RegCloseKey(k);
+        }
+    }
+    out
+}
+
+/// Notes in the log what a layout needs and what it got, so a layout that looks wrong can be looked into.
+fn describe(l: &Layout, r: &mut Renderer) {
+    let bg = &l.background;
+    let mut lines = vec![format!("Layout: \"{}\", {} elements, background {}{}", l.name, l.elements.len(), bg.s("type"),
+        match bg.s("type") { "media" => format!(" {}", bg.s("media")), "slides" => format!(" of {} pictures", bg.list("slides").len()), _ => String::new() })];
+    let mut seen = vec![];
+    for e in &l.elements {
+        let font = e.s("font");
+        if font.is_empty() || seen.contains(&font.to_string()) { continue; }
+        seen.push(font.to_string());
+        let p = r.fonts.pick(font, 400.0, false);
+        lines.push(format!("Layout: font \"{font}\" is drawn with {}", r.fonts.describe(&p)));
+    }
+    for l in lines { log(&l); }
 }
 
 fn local_time() -> Clock {
@@ -119,6 +162,7 @@ fn run(canvas: Canvas, frames: Frames, tell: Tell, rx: Receiver<Cmd>) {
     let mut pics = WinMedia::default();
     let mut gather = Gather { times: (0, 0), load: 0.0, clock: None, gpu: None };
     let mut layout = load(canvas.0, canvas.1);
+    describe(&layout, &mut r);
     let mut px = Pixmap::new(canvas.0, canvas.1).unwrap();
     let (mut fps, mut watched) = *SETTINGS.lock().unwrap();
     let mut last_pixels: Vec<u8> = vec![];
@@ -132,7 +176,7 @@ fn run(canvas: Canvas, frames: Frames, tell: Tell, rx: Receiver<Cmd>) {
         match rx.recv_timeout(wait) {
             Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
             Ok(Cmd::Canvas(c)) => if c != canvas { canvas = c; px = Pixmap::new(c.0, c.1).unwrap(); layout = load(c.0, c.1); force = true; next_frame = Instant::now(); },
-            Ok(Cmd::Reload) => { layout = load(canvas.0, canvas.1); pics.clear(); force = true; next_frame = Instant::now(); }
+            Ok(Cmd::Reload) => { layout = load(canvas.0, canvas.1); describe(&layout, &mut r); pics.clear(); force = true; next_frame = Instant::now(); }
             Ok(Cmd::Fps(f)) => fps = f,
             Ok(Cmd::Watch(on)) => { watched = on; shown_at = None; }
             Ok(Cmd::Again) => if !last_jpeg.is_empty() { tell.send(Msg::WebPicture(last_jpeg.clone())); },

@@ -19,7 +19,7 @@ pub struct Pick {
     pub synth_italic: bool,
 }
 
-struct Slot { data: Data, index: u32, upem: f32, ascent: f32, descent: f32, wght_axis: Option<(f32, f32)>, wdth_axis: Option<(f32, f32)> }
+struct Slot { id: fontdb::ID, data: Data, index: u32, upem: f32, ascent: f32, descent: f32, wght_axis: Option<(f32, f32)>, wdth_axis: Option<(f32, f32)> }
 
 #[derive(Clone)]
 struct Glyph { advance: f32, path: Option<Path> }
@@ -66,6 +66,18 @@ impl Fonts {
     pub fn load_data(&mut self, data: Vec<u8>) { self.db.load_font_data(data); self.changed(); }
     fn changed(&mut self) { self.picks.clear(); self.fallbacks = None; }
 
+    /// The font a pick ended up with, for the log: its name and file.
+    pub fn describe(&self, p: &Pick) -> String {
+        let Some(s) = self.slots.get(p.slot) else { return "no font at all".into() };
+        let Some(f) = self.db.face(s.id) else { return "?".into() };
+        let file = match &f.source { fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), _ => "memory".into() };
+        format!("{} {} ({file}){}{}{}", f.families.first().map_or("?", |n| n.0.as_str()), p.wght.map_or(f.weight.0 as f32, |w| w), if p.synth_bold { ", made bolder" } else { "" }, if p.synth_italic { ", slanted" } else { "" },
+            p.wdth.map_or(String::new(), |w| format!(", width {w}")))
+    }
+
+    /// How many font faces were found.
+    pub fn count(&self) -> usize { self.db.len() }
+
     /// The names of the font families there are, sorted.
     pub fn families(&self) -> Vec<String> {
         let mut v: Vec<String> = self.db.faces().filter_map(|f| f.families.first().map(|n| n.0.clone())).collect();
@@ -88,7 +100,7 @@ impl Fonts {
             _ => (face.ascender() as f32, (face.descender() as f32).abs()),
         };
         drop(face);
-        self.slots.push(Slot { data, index, upem, ascent, descent, wght_axis, wdth_axis });
+        self.slots.push(Slot { id, data, index, upem, ascent, descent, wght_axis, wdth_axis });
         self.by_id.insert(id, self.slots.len() - 1);
         Some(self.slots.len() - 1)
     }
@@ -191,6 +203,8 @@ impl Fonts {
         for c in text.chars() {
             if c == '\n' || c == '\r' { continue; }
             let mut found = self.with_face(&pick, |f| f.glyph_index(c).map(|g| g.0)).flatten().map(|g| (pick, g));
+            // A font that lists a letter but has no outline for it (bitmap or colour-only fonts) counts as lacking it.
+            if let Some((p, g)) = found { if !c.is_whitespace() && self.glyph(&p, g).path.is_none() { found = None; } }
             if found.is_none() && !c.is_whitespace() && !c.is_control() {
                 let fb = fallbacks.get_or_insert_with(|| self.fallbacks(pick.wght.unwrap_or(if pick.synth_bold { 700.0 } else { 400.0 }), pick.synth_italic));
                 found = fb.iter().find_map(|p| self.with_face(p, |f| f.glyph_index(c).map(|g| (*p, g.0))).flatten());

@@ -284,6 +284,7 @@ extern "system" {
     pub fn RegDeleteValueW(k: H, name: *const u16) -> i32;
     pub fn RegDeleteTreeW(k: H, sub: *const u16) -> i32;
     pub fn RegEnumKeyExW(k: H, i: u32, name: *mut u16, len: *mut u32, r: Ptr, class: *mut u16, class_len: *mut u32, time: Ptr) -> i32;
+    pub fn RegEnumValueW(k: H, i: u32, name: *mut u16, len: *mut u32, r: Ptr, kind: *mut u32, data: *mut u8, data_len: *mut u32) -> i32;
     pub fn ConvertStringSecurityDescriptorToSecurityDescriptorW(s: *const u16, rev: u32, out: *mut Ptr, len: *mut u32) -> i32;
     pub fn OpenSCManagerW(machine: *const u16, db: *const u16, access: u32) -> H;
     pub fn OpenServiceW(m: H, name: *const u16, access: u32) -> H;
