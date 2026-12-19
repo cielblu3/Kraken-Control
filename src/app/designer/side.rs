@@ -256,6 +256,7 @@ impl Ed {
                 self.redraw();
             }
         }
+        let mut over_any = false;
         for row in 0..n {
             let i = n - 1 - row;
             let r = rc(x - 6.0, *y, w + 12.0, 38.0);
@@ -265,8 +266,22 @@ impl Ed {
             let (lock_r, eye_r) = (rc(r.right() - 56.0, r.y + 9.0, 22.0, 22.0), rc(r.right() - 30.0, r.y + 9.0, 22.0, 22.0));
             let lit = self.ui.hover(id, r);
             let over_row = self.ui.over(r);
+            over_any |= over_row;
+            // The row under the mouse changed: both rows are drawn again, so the lock and eye show only on the one under it.
+            if over_row && self.ui.ev == Ev::Move && self.layer_hover != Some(i) {
+                self.layer_hover = Some(i);
+                self.redraw();
+            }
+            let on = self.sel.contains(&i);
+            let grouped = !e.s("group").is_empty();
+            let rr = if grouped { rc(r.x + 10.0, r.y, r.w - 10.0, r.h) } else { r };
+            // The row's back goes first, under its buttons.
+            if self.ui.draws(r) {
+                if on { self.ui.c.round(rr, 8.0, PICKED_EDGE, 1.0); self.ui.c.round(rr.grow(-1.0), 7.0, PICK_BACK, 1.0); }
+                else if lit > 0.0 { self.ui.c.round(rr, 8.0, CARD, lit); }
+            }
             if !renaming {
-                let show_buttons = over_row || lit > 0.0;
+                let show_buttons = over_row;
                 if (show_buttons || e.b("locked")) && self.icon_button(id + 1, lock_r, if e.b("locked") { side::LOCK } else { side::UNLOCK }, if e.b("locked") { ACCENT } else { MUTED2 }) {
                     let v = !e.b("locked"); self.l.elements[i].set("locked", V::B(v)); self.changed();
                 }
@@ -292,11 +307,6 @@ impl Ed {
                 _ => {}
             }
             if self.ui.draws(r) {
-                let on = self.sel.contains(&i);
-                let grouped = !e.s("group").is_empty();
-                let rr = if grouped { rc(r.x + 10.0, r.y, r.w - 10.0, r.h) } else { r };
-                if on { self.ui.c.round(rr, 8.0, PICKED_EDGE, 1.0); self.ui.c.round(rr.grow(-1.0), 7.0, PICK_BACK, 1.0); }
-                else if lit > 0.0 { self.ui.c.round(rr, 8.0, CARD, lit); }
                 if grouped { self.ui.c.fill(rc(r.x + 6.0, r.y + 4.0, 2.0, r.h - 8.0), PICKED_EDGE); }
                 let ix = rr.x + 8.0;
                 self.icon(side::type_icon(&e), rc(ix, r.y + 10.0, 18.0, 18.0), SOFT2, 1.8);
@@ -317,6 +327,7 @@ impl Ed {
             }
             *y += 38.0;
         }
+        if !over_any && self.ui.ev == Ev::Move && self.layer_hover.take().is_some() { self.redraw(); }
         *y += 8.0;
         if self.ui.button(LAYER - 1, rc(x, *y, w, 32.0), "Background", Some(RAISED)) { self.select(vec![]); }
         *y += 42.0;

@@ -139,6 +139,8 @@ pub struct Ed {
     right_height: f32,
     /// A layer being dragged to another place in the list, and where it would go.
     layer_drag: Option<(usize, Option<usize>, f32)>,
+    /// The layer row under the mouse, whose lock and eye show.
+    layer_hover: Option<usize>,
     /// An element being dragged from the Add panel onto the screen.
     add_drag: Option<(&'static str, (f32, f32), bool)>,
     thumbs: HashMap<String, (Vec<u32>, usize, usize)>,
@@ -181,7 +183,7 @@ pub fn open(canvas: Canvas, tell: Tell) {
         past: vec![], future: vec![], told_dirty: None, zoom: None, pan: (0.0, 0.0), k: 1.0, at: (0.0, 0.0), view: Rc::default(), snap: true, grid: false, space: false,
         theme: 0, recolour: true, panel: Panel::Add, tab: "data", kept: vec![], fonts: default_fonts(), r, media: AsyncMedia::default(), readings: gather_readings(), held: false,
         stage: vec![], stage_wh: (0, 0), canvas_px: None, layers: None, view_back: None, stage_dirty: true, moving: false, boxes: vec![], drag: None, guides: vec![], band: None, tip: None, popup: None, edit: None,
-        toast: None, left_scroll: 0.0, left_height: 0.0, right_scroll: 0.0, right_height: 0.0, layer_drag: None, add_drag: None, thumbs: HashMap::new(),
+        toast: None, left_scroll: 0.0, left_height: 0.0, right_scroll: 0.0, right_height: 0.0, layer_drag: None, layer_hover: None, add_drag: None, thumbs: HashMap::new(),
         icons: HashMap::new(), faces: HashMap::new(), picking: None, tracking: false,
     });
     ed.snapshot();
