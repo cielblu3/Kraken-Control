@@ -8,17 +8,27 @@ use std::time::Instant;
 
 pub const BACK: u32 = 0x0D0F12;
 pub const CARD: u32 = 0x16191E;
-pub const BORDER: u32 = 0x23282F;
+pub const BORDER: u32 = 0x262B33;
+/// The sidebar, and the hollow that options sit in.
+pub const SIDE: u32 = 0x101317;
+pub const WELL: u32 = 0x0F1215;
+/// A chosen option: its back, its text and its edge.
+pub const PICKED: u32 = 0x1D3A41;
+pub const ON_PICKED: u32 = 0x9FEAF6;
+pub const PICKED_EDGE: u32 = 0x2F6F7B;
+pub const EDGE: u32 = 0x2A2F36;
 pub const RAISED: u32 = 0x232830;
 pub const CHOSEN: u32 = 0x333A44;
-pub const TEXT: u32 = 0xE9ECEF;
-pub const SOFT: u32 = 0xB4BBC3;
-pub const MUTED: u32 = 0x8C959F;
-pub const ACCENT: u32 = 0x4FD1E8;
-pub const PRIMARY: u32 = 0x3EC6DE;
+pub const TEXT: u32 = 0xE6E8EB;
+pub const SOFT: u32 = 0xB8BFC7;
+pub const MUTED: u32 = 0xA3ABB4;
+pub const ACCENT: u32 = 0x3EC6E0;
+pub const PRIMARY: u32 = 0x3EC6E0;
 /// Text on the primary colour.
-pub const ON_PRIMARY: u32 = 0x062027;
+pub const ON_PRIMARY: u32 = 0x062026;
 pub const WARN: u32 = 0xF6C892;
+/// Axis labels and the like.
+pub const DIM: u32 = 0x8A939D;
 pub const LIVE: u32 = 0xF0A35E;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -173,7 +183,7 @@ impl Ui {
     pub fn ease_from(&mut self, key: u64, v: f32) { self.eased.insert(key, (v, Instant::now())); }
 
     /// How far a control's hover has faded in, from 0 to 1.
-    fn hover(&mut self, id: u32, r: Rc) -> f32 { let on = (self.hot == id) as u8 as f32; self.ease_in(id as u64, on, 0.02, r) }
+    pub fn hover(&mut self, id: u32, r: Rc) -> f32 { let on = (self.hot == id) as u8 as f32; self.ease_in(id as u64, on, 0.02, r) }
 
     /// Place of the control with the focus.
     pub fn focus_place(&self) -> Option<Rc> { self.stops.iter().find(|s| s.0 == self.focus).map(|s| s.1) }
@@ -258,13 +268,7 @@ impl Ui {
             let b = rc(x, y + 3.0, 16.0, 16.0);
             let lit = self.hover(id, r);
             let k = self.ease_in(EASE_OWN | id as u64, *on as u8 as f32, 0.02, r);
-            if k < 1.0 { self.c.outline(b, 5.0, 1.4, mix(MUTED, TEXT, lit), 1.0 - k); }
-            if k > 0.0 {
-                self.c.round(b, 5.0, ACCENT, k);
-                let ink = mix(ACCENT, BACK, k);
-                self.c.line((x + 4.2, y + 11.2), (x + 7.0, y + 14.0), 1.8, ink);
-                self.c.line((x + 7.0, y + 14.0), (x + 12.0, y + 8.2), 1.8, ink);
-            }
+            self.tick(b, k, lit);
             self.c.text(rc(x + 24.0, y, w, 22.0), t, Font::Normal, mix(SOFT, TEXT, lit), Align::Left, false);
             self.ring(id, r, 4.0);
         }
@@ -273,38 +277,137 @@ impl Ui {
 
     /// A row of options. Gives the one just picked. The options take the numbers after `id`.
     pub fn segments(&mut self, id: u32, x: f32, y: f32, options: &[&str], chosen: Option<usize>) -> (Option<usize>, f32) {
-        const H: f32 = 32.0;
-        let widths: Vec<f32> = options.iter().map(|t| self.c.measure(t, Font::Normal, None).0 + 22.0).collect();
-        let all = rc(x, y, widths.iter().sum::<f32>() + 4.0, H);
+        let widths: Vec<f32> = options.iter().map(|t| self.c.measure(t, Font::Normal, None).0 + 24.0).collect();
+        let w = widths.iter().sum::<f32>() + 6.0;
+        (self.options(id, rc(x, y, w, 34.0), options, &widths, chosen), w)
+    }
+
+    /// The same filling a width, with options equally wide.
+    pub fn segments_in(&mut self, id: u32, r: Rc, options: &[&str], chosen: Option<usize>) -> Option<usize> {
+        let one = (r.w - 6.0) / options.len().max(1) as f32;
+        self.options(id, r, options, &vec![one; options.len()], chosen)
+    }
+
+    fn options(&mut self, id: u32, all: Rc, options: &[&str], widths: &[f32], chosen: Option<usize>) -> Option<usize> {
+        const PAD: f32 = 3.0;
+        const ROUND: f32 = 7.0;
+        let h = all.h - 2.0 * PAD;
         if self.draws(all) {
-            self.c.round(all, H / 2.0, BACK, 1.0);
-            self.c.outline(all, H / 2.0, 1.0, BORDER, 1.0);
-            // The chosen option's pill slides to a new choice.
+            self.c.round(all, ROUND + 2.0, WELL, 1.0);
+            // The chosen option's back slides to a new choice.
             if let Some(c) = chosen.filter(|c| *c < widths.len()) {
-                let (tx, tw) = (x + 2.0 + widths[..c].iter().sum::<f32>(), widths[c]);
-                let px = self.ease_in(EASE_GLIDE | (id as u64) << 1, tx - x, 0.3, all) + x;
+                let (tx, tw) = (PAD + widths[..c].iter().sum::<f32>(), widths[c]);
+                let px = self.ease_in(EASE_GLIDE | (id as u64) << 1, tx, 0.3, all) + all.x;
                 let pw = self.ease_in(EASE_GLIDE | (id as u64) << 1 | 1, tw, 0.3, all);
-                let r = rc(px, y + 2.0, pw, H - 4.0);
-                self.c.round(r, r.h / 2.0, ACCENT, 0.16);
-                self.c.outline(r, r.h / 2.0, 1.0, ACCENT, 0.55);
+                self.c.round(rc(px, all.y + PAD, pw, h), ROUND, PICKED, 1.0);
             }
         }
         let mut picked = None;
-        let mut at = x + 2.0;
-        for (i, (t, w)) in options.iter().zip(&widths).enumerate() {
+        let mut at = all.x + PAD;
+        for (i, (t, w)) in options.iter().zip(widths).enumerate() {
             let one = id + i as u32;
-            let r = rc(at, y + 2.0, *w, H - 4.0);
+            let r = rc(at, all.y + PAD, *w, h);
             if self.press(one, r) && chosen != Some(i) { picked = Some(i); }
             if self.draws(r) {
                 let on = chosen == Some(i);
                 let lit = self.hover(one, r);
-                if !on && lit > 0.0 { self.c.round(r, r.h / 2.0, RAISED, lit); }
-                self.c.text(r, t, if on { Font::Bold } else { Font::Normal }, if on { 0xD8F7FC } else { mix(SOFT, TEXT, lit) }, Align::Center, false);
-                self.ring(one, r, r.h / 2.0);
+                if !on && lit > 0.0 { self.c.round(r, ROUND, RAISED, lit); }
+                self.c.text(r, t, Font::Normal, if on { ON_PICKED } else { mix(SOFT, TEXT, lit) }, Align::Center, false);
+                self.ring(one, r, ROUND);
             }
             at += w;
         }
-        (picked, all.w)
+        picked
+    }
+
+    /// An option that stands by itself, with its own edge. `mark` is a colour shown in front of the text.
+    pub fn chip(&mut self, id: u32, r: Rc, t: &str, on: bool, radius: f32, mark: Option<u32>) -> bool {
+        let hit = self.press(id, r);
+        if self.draws(r) {
+            let lit = self.hover(id, r);
+            let k = self.ease_in(EASE_OWN | id as u64, on as u8 as f32, 0.02, r);
+            self.c.round(r, radius, mix(EDGE, PICKED_EDGE, k.max(lit * 0.5)), 1.0);
+            self.c.round(r.grow(-1.0), radius - 1.0, mix(mix(CARD, RAISED, lit), PICKED, k), 1.0);
+            let color = mix(mix(SOFT, TEXT, lit), ON_PICKED, k);
+            match mark {
+                Some(m) => {
+                    self.c.round(rc(r.x + 12.0, r.y + r.h / 2.0 - 1.5, 14.0, 3.0), 1.5, m, 1.0);
+                    self.c.text(rc(r.x + 34.0, r.y, r.w - 38.0, r.h), t, Font::Normal, color, Align::Left, false);
+                }
+                None => self.c.text(rc(r.x + 4.0, r.y, r.w - 8.0, r.h), t, Font::Normal, color, Align::Center, false),
+            }
+            self.ring(id, r, radius);
+        }
+        hit
+    }
+
+    /// A button without a fill.
+    pub fn quiet_button(&mut self, id: u32, r: Rc, t: &str) -> bool {
+        let hit = self.press(id, r);
+        if self.draws(r) {
+            let lit = self.hover(id, r);
+            if lit > 0.0 { self.c.round(r, 10.0, RAISED, lit * 0.7); }
+            self.c.outline(r, 10.0, 1.0, mix(EDGE, MUTED, lit * 0.6), 1.0);
+            self.c.text(r, t, Font::Normal, mix(0xC9CFD5, TEXT, lit), Align::Center, false);
+            self.ring(id, r, 10.0);
+        }
+        hit
+    }
+
+    /// A button that opens a menu under itself.
+    pub fn drop_down(&mut self, id: u32, r: Rc, t: &str) -> bool {
+        let hit = self.button(id, r, "", Some(RAISED));
+        self.label(rc(r.x + 12.0, r.y, r.w - 36.0, r.h), t, Font::Normal, TEXT, Align::Left);
+        self.label(rc(r.right() - 26.0, r.y, 18.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
+        hit
+    }
+
+    /// A setting: its name, a line about it, and a box to tick on the right. All of it can be pressed.
+    pub fn setting(&mut self, id: u32, r: Rc, t: &str, about: &str, on: &mut bool) -> bool {
+        let hit = self.press(id, r);
+        if hit { *on = !*on; }
+        if self.draws(r) {
+            let lit = self.hover(id, r);
+            self.c.text(rc(r.x, r.y + 11.0, r.w - 34.0, 20.0), t, Font::Medium, TEXT, Align::Left, false);
+            self.c.text(rc(r.x, r.y + 31.0, r.w - 34.0, 18.0), about, Font::Fine, MUTED, Align::Left, false);
+            let k = self.ease_in(EASE_OWN | id as u64, *on as u8 as f32, 0.02, r);
+            self.tick(rc(r.right() - 20.0, r.y + r.h / 2.0 - 9.0, 18.0, 18.0), k, lit);
+            self.ring(id, rc(r.right() - 20.0, r.y + r.h / 2.0 - 9.0, 18.0, 18.0), 5.0);
+        }
+        hit
+    }
+
+    /// The same in one line.
+    pub fn switch(&mut self, id: u32, r: Rc, t: &str, on: &mut bool) -> bool {
+        let hit = self.press(id, r);
+        if hit { *on = !*on; }
+        if self.draws(r) {
+            let lit = self.hover(id, r);
+            self.c.text(rc(r.x, r.y, r.w - 34.0, r.h), t, Font::Medium, TEXT, Align::Left, false);
+            let b = rc(r.right() - 20.0, r.y + r.h / 2.0 - 9.0, 18.0, 18.0);
+            let k = self.ease_in(EASE_OWN | id as u64, *on as u8 as f32, 0.02, r);
+            self.tick(b, k, lit);
+            self.ring(id, b, 5.0);
+        }
+        hit
+    }
+
+    /// The box of a checkbox, ticked from 0 to 1.
+    fn tick(&mut self, b: Rc, k: f32, lit: f32) {
+        if k < 1.0 { self.c.outline(b, 5.0, 1.4, mix(0x5A636E, TEXT, lit), 1.0 - k); }
+        if k <= 0.0 { return; }
+        self.c.round(b, 5.0, ACCENT, k);
+        let ink = mix(ACCENT, ON_PRIMARY, k);
+        let at = |x: f32, y: f32| (b.x + x * b.w / 16.0, b.y + y * b.h / 16.0);
+        self.c.line(at(4.2, 8.2), at(7.0, 11.0), 1.8, ink);
+        self.c.line(at(7.0, 11.0), at(12.0, 5.2), 1.8, ink);
+    }
+
+    /// A line drawing, in a colour.
+    pub fn icon(&mut self, i: Icon, r: Rc, color: u32) {
+        if !self.draws(r) { return; }
+        let k = r.w / 24.0;
+        for l in i.lines() { for p in l.windows(2) { self.c.line((r.x + p[0].0 * k, r.y + p[0].1 * k), (r.x + p[1].0 * k, r.y + p[1].1 * k), 1.8 * k.max(0.75), color); } }
     }
 
     pub fn slider(&mut self, id: u32, r: Rc, lo: i32, hi: i32, big: i32, value: &mut i32) -> bool {
@@ -334,6 +437,46 @@ impl Ui {
             self.ring(id, r, 6.0);
         }
         *value != before
+    }
+}
+
+/// The app's line drawings, on a grid of 24 by 24.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Icon { Home, Screen, Cooling, Lighting, Settings, Globe, Play, Picture, Layout, Power, More }
+
+impl Icon {
+    fn lines(self) -> Vec<Vec<(f32, f32)>> {
+        /// Part of a circle or an ellipse, between two angles in degrees, clockwise from the right.
+        fn arc(x: f32, y: f32, rx: f32, ry: f32, from: f32, to: f32) -> Vec<(f32, f32)> {
+            let n = ((to - from).abs() / 18.0).ceil().max(2.0) as i32;
+            (0..=n).map(|i| { let a = (from + (to - from) * i as f32 / n as f32).to_radians(); (x + rx * a.cos(), y + ry * a.sin()) }).collect()
+        }
+        match self {
+            Icon::Home => vec![vec![(3.0, 11.0), (12.0, 3.0), (21.0, 11.0), (21.0, 20.5), (15.0, 20.5), (15.0, 15.0), (9.0, 15.0), (9.0, 20.5), (3.0, 20.5), (3.0, 11.0)]],
+            Icon::Screen => vec![arc(12.0, 12.0, 9.0, 9.0, 0.0, 360.0), vec![(12.0, 8.0), (12.0, 12.0), (15.0, 14.0)]],
+            Icon::Cooling => {
+                let mut v = vec![arc(12.0, 12.0, 2.0, 2.0, 0.0, 360.0)];
+                // Four blades, each a loop that starts and ends at the hub.
+                for q in 0..4 {
+                    let blade = [(12.0f32, 10.0f32), (12.4, 6.5), (13.8, 3.8), (16.0, 3.0), (17.8, 4.2), (17.6, 7.0), (16.0, 9.0), (14.0, 10.0)];
+                    v.push(blade.iter().map(|&(x, y)| { let (dx, dy) = (x - 12.0, y - 12.0); match q { 0 => (x, y), 1 => (12.0 - dy, 12.0 + dx), 2 => (12.0 - dx, 12.0 - dy), _ => (12.0 + dy, 12.0 - dx) } }).collect());
+                }
+                v
+            }
+            Icon::Lighting => {
+                let mut bulb = vec![(9.0, 16.0), (8.6, 14.4)];
+                bulb.extend(arc(12.0, 9.0, 6.0, 6.0, 130.0, 410.0));
+                bulb.extend([(15.4, 14.4), (15.0, 16.0), (9.0, 16.0)]);
+                vec![bulb, vec![(9.0, 18.5), (15.0, 18.5)], vec![(10.0, 21.0), (14.0, 21.0)]]
+            }
+            Icon::Settings => vec![vec![(4.0, 7.0), (14.0, 7.0)], vec![(18.0, 7.0), (20.0, 7.0)], vec![(4.0, 17.0), (8.0, 17.0)], vec![(12.0, 17.0), (20.0, 17.0)], vec![(16.0, 5.0), (16.0, 9.0)], vec![(10.0, 15.0), (10.0, 19.0)]],
+            Icon::Globe => vec![arc(12.0, 12.0, 9.0, 9.0, 0.0, 360.0), arc(12.0, 12.0, 4.0, 9.0, 0.0, 360.0), vec![(3.0, 12.0), (21.0, 12.0)]],
+            Icon::Play => vec![vec![(8.0, 5.0), (19.0, 12.0), (8.0, 19.0), (8.0, 5.0)]],
+            Icon::Picture => vec![vec![(3.0, 5.0), (21.0, 5.0), (21.0, 19.0), (3.0, 19.0), (3.0, 5.0)], vec![(3.0, 16.0), (9.0, 10.5), (14.0, 15.5), (16.5, 13.0), (21.0, 17.0)], arc(16.0, 9.0, 1.4, 1.4, 0.0, 360.0)],
+            Icon::Layout => vec![arc(12.0, 13.0, 8.0, 8.0, 150.0, 390.0), vec![(12.0, 13.0), (15.5, 8.5)]],
+            Icon::Power => vec![vec![(12.0, 3.0), (12.0, 12.0)], arc(12.0, 12.5, 8.0, 8.0, -45.0, 225.0)],
+            Icon::More => [6.0, 12.0, 18.0].iter().map(|&x| vec![(x, 12.0), (x + 0.1, 12.0)]).collect(),
+        }
     }
 }
 

@@ -4,17 +4,18 @@
 
 mod apps;
 mod picker;
-mod gpu;
 mod menu;
 mod overlay;
 mod prompt;
+mod thumbs;
+mod tray;
 mod update;
 mod web;
 mod window;
 
 use kraken::area::Area;
 use kraken::cpu::{self, Reading};
-use kraken::curve::Channel;
+use kraken::curve::{Channel, Speed, SpeedMode, TempSource};
 use kraken::device::{Device, LcdKind, Status};
 use kraken::media::{self, MediaFile};
 use kraken::paint;
@@ -22,13 +23,15 @@ use kraken::settings::{media_cache, Look, NightMode, Settings, Target};
 use kraken::util::*;
 use kraken::win::*;
 use kraken::worker::{Event, Link, Worker, MEDIA_FILE};
-use kraken::{deepcool, diag, layout, sim, ui, usb};
+use kraken::{deepcool, diag, gpu, layout, sim, ui, usb};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use window::Win;
+use std::time::{Duration, Instant};
+use window::{Tile, Win};
 
 /// What other threads report to the window thread.
 pub enum Msg {
@@ -58,6 +61,10 @@ pub enum Msg {
     Update(String),
     /// A program was chosen to switch profiles for.
     PickedApp(Option<String>),
+    /// A small picture for the gallery, by its key.
+    Thumb(String, Vec<u16>),
+    /// Pictures in the gallery whose file is gone.
+    Gone(Vec<String>),
 }
 
 #[derive(Default)]
@@ -78,14 +85,18 @@ pub enum Act {
     ChooseArea,
     /// Opens the "Position and Size" window for a picture read on another thread.
     OpenPicker(MediaFile, Area, Option<(usize, usize)>),
-    /// The menu of saved pictures, at this place in the window.
-    SavedMenu(RECT),
+    /// Puts something from the gallery on the screen, or takes it out of the gallery.
+    Show(Tile),
+    Forget(Tile),
+    /// The menu of what can be added to the gallery, at this place in the window.
+    AddMenu(RECT),
+    /// The menu of presets for the pump or the fans alone.
+    ModeMenu(Channel, RECT),
+    /// The preview takes the shape of the LT360 Vision's screen (true) or the Kraken's.
+    PreviewDeep(bool),
     WebPage,
     /// The LCD designer's window.
     OpenDesigner,
-    /// The drop-down for what the screen shows, at this place in the window.
-    ShowMenu(RECT),
-    Temperature,
     Fill(bool),
     /// Pictures a second of the web page.
     FrameRate(u32),
@@ -105,10 +116,51 @@ pub enum Act {
     HourMenu(bool, RECT),
     GetUpdate,
     SkipUpdate,
+    OpenWindow,
+    /// The small panel above the tray.
+    OpenPanel,
+    ClosePanel,
 }
 
 /// A program from the list is running: what to go back to when it closes.
 pub struct Auto { app: String, before: Look, profile: String }
+impl Auto { pub fn app(&self) -> &str { &self.app } }
+
+/// The last minute of each reading, one a second, for the small graphs on the Home page.
+#[derive(Default)]
+pub struct History { last: Option<Instant>, v: [VecDeque<f32>; 6] }
+
+impl History {
+    pub const KEPT: usize = 60;
+    pub const CPU: usize = 0;
+    pub const GPU: usize = 1;
+    pub const LIQUID: usize = 2;
+    pub const LOAD: usize = 3;
+    pub const PUMP: usize = 4;
+    pub const FANS: usize = 5;
+
+    pub fn of(&self, i: usize) -> &VecDeque<f32> { &self.v[i] }
+
+    /// Adds one of each. After a pause, when nobody looked, it starts over.
+    fn add(&mut self, now: [Option<f64>; 6]) {
+        if self.last.is_some_and(|t| t.elapsed() > Duration::from_secs(10)) { self.v = Default::default(); }
+        self.last = Some(Instant::now());
+        for (v, n) in self.v.iter_mut().zip(now) {
+            let Some(n) = n else { continue };
+            if v.len() == Self::KEPT { v.pop_front(); }
+            v.push_back(n as f32);
+        }
+    }
+}
+
+/// A processor's or graphics card's name without what every one of its kind has in it.
+pub fn short_chip(name: &str) -> String {
+    let mut n = name.split(" @").next().unwrap_or(name).replace("(R)", "").replace("(TM)", "");
+    for w in ["AMD Radeon ", "NVIDIA GeForce ", "Intel Core ", "Intel ", "NVIDIA ", "AMD "] { if let Some(r) = n.strip_prefix(w) { n = r.to_string(); break; } }
+    let mut out: Vec<&str> = vec![];
+    for w in n.split_whitespace() { if w.ends_with("-Core") || matches!(w, "Processor" | "CPU" | "Graphics" | "with") { if out.is_empty() { continue; } break; } out.push(w); }
+    if out.is_empty() { name.trim().to_string() } else { out.join(" ") }
+}
 
 pub struct App {
     pub host: H,
@@ -131,6 +183,25 @@ pub struct App {
     pub cpu: Option<f64>,
     pub cpu_now: Reading,
     pub lights: Option<(usize, usize)>,
+    /// The graphics card, read on a thread of its own while something needs it.
+    gpu: gpu::Monitor,
+    pub gpu_now: Option<gpu::Reading>,
+    /// Looks in a row without a graphics card's temperature.
+    gpu_missing: u32,
+    pub cpu_name: String,
+    /// From 0 to 1, and the counts it is worked out from.
+    pub cpu_load: Option<f64>,
+    cpu_times: (u64, u64),
+    pub history: History,
+    /// The designer's layouts, and the name of the one in use.
+    pub layouts: Vec<layout::Kept>,
+    pub layout_now: String,
+    /// When the page on the screen has settled enough for its small picture.
+    thumb_due: Option<Instant>,
+    /// The preview shows the LT360 Vision's screen though a Kraken is connected too.
+    preview_deep: bool,
+    pub panel_window: Option<tray::Panel>,
+    panel_closed: Option<Instant>,
     /// The cooler's own brightness and rotation.
     panel: (i32, i32),
     /// Whether the cooler has told its brightness yet.
@@ -145,8 +216,8 @@ pub struct App {
     pub picking: bool,
     pub win: Option<Win>,
     place: Option<RECT>,
-    /// What the drop-down shows while a choice is not applied yet.
-    choice: Option<window::Show>,
+    /// A picture was chosen and is on its way to the screen, which still shows a web page.
+    switching: bool,
     pub auto: Option<Auto>,
     /// The brightness the night or idle schedule holds the screen at.
     pub dark: Option<i32>,
@@ -163,6 +234,7 @@ pub const FAN_TIMER: usize = 3;
 const APPS_TIMER: usize = 4;
 const SCHEDULE_TIMER: usize = 5;
 const UPDATE_TIMER: usize = 6;
+const LIVE_TIMER: usize = 7;
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
@@ -179,7 +251,7 @@ fn main() {
     if args.first().is_some_and(|a| a == "--pick") { return pick_file(&args); }
     // --demo simulates a Kraken; --lt360 adds a simulated LT360 Vision and --no-kraken leaves the Kraken out.
     let demo = has("--demo");
-    // KRAKEN_DEMO_NAME=x runs a second demo beside the first, with its own folder (for testing).
+    // KRAKEN_DEMO_NAME=x runs a second demo beside the first, with its own folder and without taking the focus (for testing).
     let other = std::env::var("KRAKEN_DEMO_NAME").ok().filter(|n| demo && !n.is_empty() && n.len() <= 16 && n.chars().all(|c| c.is_ascii_alphanumeric()));
     let suffix = match &other { Some(n) => format!(".Demo.{n}"), None if demo => ".Demo".to_string(), None => String::new() };
     if demo { let _ = FOLDER.set(std::env::temp_dir().join(format!("KrakenControlDemo{}", other.as_deref().unwrap_or("")))); }
@@ -245,25 +317,28 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
         let mut sensor = cpu::Reader::new(cpu::SHARED_NAME);
         deepcool::Screen::start(deepcool::open_usb, move || sensor.read(), tell_deep)
     };
+    let monitor = if demo { sim::gpu() } else { gpu::Monitor::real() };
     let worker = if demo && no_kraken {
-        Worker::start(|| Ok(None), || Ok(None), sim::cpu, tell_worker)
+        Worker::start(|| Ok(None), || Ok(None), sim::cpu, monitor.clone(), tell_worker)
     } else if demo {
         let pipe = sim::SimPipe::default();
         pipe.sim.lock().unwrap().save_live = Some(folder().join("live.jpg"));
         let hub = kraken::lianli::SimHub::default();
-        Worker::start(move || Device::new(Box::new(pipe.clone())).map(Some), move || kraken::lianli::Hub::new(Box::new(hub.clone()), 0xA102).map(Some), sim::cpu, tell_worker)
+        Worker::start(move || Device::new(Box::new(pipe.clone())).map(Some), move || kraken::lianli::Hub::new(Box::new(hub.clone()), 0xA102).map(Some), sim::cpu, monitor.clone(), tell_worker)
     } else {
         let mut sensor = cpu::Reader::new(cpu::SHARED_NAME);
-        Worker::start(|| usb::Usb::open()?.map(|u| Device::new(Box::new(u))).transpose(), kraken::lianli::UsbHub::open, move || sensor.read(), tell_worker)
+        Worker::start(|| usb::Usb::open()?.map(|u| Device::new(Box::new(u))).transpose(), kraken::lianli::UsbHub::open, move || sensor.read(), monitor.clone(), tell_worker)
     };
     let settings = Settings::load();
     let mut app = App {
         host, worker, deep, deep_link: Link::Searching, deep_detail: String::new(), demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
-        cpu: None, cpu_now: Reading::default(), lights: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
-        convert_job: Default::default(), preview_job: Default::default(), picking: false, win: None, place: None, choice: None, settings,
+        cpu: None, cpu_now: Reading::default(), lights: None, gpu: monitor, gpu_now: None, gpu_missing: 0, cpu_name: String::new(), cpu_load: None, cpu_times: (0, 0), history: History::default(),
+        layouts: vec![], layout_now: String::new(), thumb_due: None, preview_deep: false, panel_window: None, panel_closed: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
+        convert_job: Default::default(), preview_job: Default::default(), picking: false, win: None, place: None, switching: false, settings,
         auto: None, dark: None, update: None, update_told: false,
     };
+    FAHRENHEIT.store(app.settings.fahrenheit, Ordering::Relaxed);
     app.worker.use_hub(app.settings.lian_li);
     app.send_speed(Channel::Pump);
     app.send_speed(Channel::Fan);
@@ -275,6 +350,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     app.deep_sync();
     if s.screen == LcdKind::Web { app.worker.show(LcdKind::Web); web::show(&s.web, app.screen_canvas(), app.frames(), app.tell.clone()); }
     else if s.screen == LcdKind::Temperature { app.worker.show(s.screen); }
+    else if s.screen == LcdKind::Stats { app.show_stored(); }
     else if s.screen != LcdKind::None {
         // Without the converted picture, which an app's picture replaced at the last quit, make it again.
         convert = !media_cache().is_file() && Path::new(&s.media).is_file();
@@ -302,19 +378,23 @@ fn open_window() {
         a.win = Some(Win::new(a.place));
         let wide = a.preview_wide();
         let on = !a.demo && kraken::util::autostart::is_on(&a.exe);
-        if let Some(w) = &mut a.win { w.wide = wide; w.autostart = on; }
-        a.worker.watch(true);
-        web::watch(true);
+        a.layouts = layout::kept();
+        a.layout_now = std::fs::read_to_string(layout::layout_path()).map(|t| layout::shown_name(&t)).unwrap_or_default();
+        a.thumb_due = Some(Instant::now() + SETTLE);
+        let hub = a.demo || !kraken::lianli::find().is_empty();
+        if let Some(w) = &mut a.win { w.wide = wide; w.autostart = on; w.hub_seen = hub; }
+        a.fill_thumbs();
+        a.watch();
         let s = &a.settings;
         if matches!(s.screen, LcdKind::Gif | LcdKind::Static) {
             if Path::new(&s.media).is_file() { let (p, area) = (s.media.clone(), s.area); a.open_media(&p, false, area); }
-        } else if s.screen == LcdKind::None { a.info.0 = "Drop a GIF, image or video here, or choose one.".into(); }
-        else if s.screen == LcdKind::Web { a.info.0 = "Showing a web page.".into(); web::picture_again(); }
+        } else if s.screen == LcdKind::None { a.info.0 = "Drop a GIF, image or video here, or pick something on the Screen page.".into(); }
+        else if s.screen == LcdKind::Web { web::picture_again(); }
         a.check_cam();
         Act::None
     });
     let h = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| w.hwnd))).unwrap_or(0);
-    unsafe { ShowWindow(h, 1); SetForegroundWindow(h); }
+    bring(h, 1);
 }
 
 pub fn perform(act: Act) {
@@ -322,7 +402,7 @@ pub fn perform(act: Act) {
         Act::None => {}
         Act::Quit | Act::Close => {
             let mut quit = matches!(act, Act::Quit);
-            let mut h = 0;
+            let (mut h, mut panel) = (0, 0);
             with_app(|a| {
                 quit |= !a.settings.keep_running;
                 if quit {
@@ -336,18 +416,18 @@ pub fn perform(act: Act) {
                     let mut r = RECT::default();
                     unsafe { if IsIconic(h) == 0 && GetWindowRect(h, &mut r) != 0 { a.place = Some(r); } }
                     a.preview_job.fetch_add(1, Ordering::Relaxed);
-                    a.worker.watch(false);
-                    web::watch(false);
+                    a.watch();
                 }
+                if quit { panel = a.panel_window.take().map_or(0, |p| p.hwnd); }
                 if quit { a.convert_job.fetch_add(1, Ordering::Relaxed); a.tray(2, None); }
                 else if a.settings.show_tray && !a.settings.tray_hint_shown {
                     a.settings.tray_hint_shown = true;
                     a.settings.save();
-                    a.tray(1, Some(("Kraken Control is still running", "Right-click the tray icon to quit.")));
+                    a.tray(1, Some(("Kraken Control is still running", "Click the tray icon for temperatures and profiles, right-click it to quit.")));
                 }
                 Act::None
             });
-            unsafe { if h != 0 { DestroyWindow(h); } }
+            unsafe { for h in [h, panel] { if h != 0 { DestroyWindow(h); } } }
             if quit {
                 web::stop();
                 overlay::stop();
@@ -393,20 +473,46 @@ pub fn perform(act: Act) {
             };
             picker::open(owner, m, start, shape, tell);
         }
-        Act::SavedMenu(r) => {
-            let Some((owner, saved, now)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, a.settings.saved.clone(), a.settings.media.clone())))) else { return };
-            let Some(choice) = window::saved_menu(owner, r, &saved, &now) else { return };
-            with_app(|a| {
-                match choice {
-                    window::SavedChoice::Show(i) => if let Some(s) = a.settings.saved.get(i).cloned() {
-                        if !Path::new(&s.path).is_file() { a.set_info("That file is gone. It was moved or deleted.", true); return Act::None; }
-                        a.settings.fill = s.fill;
-                        a.open_media(&s.path, true, s.area);
-                    },
-                    window::SavedChoice::Forget(i) => if i < a.settings.saved.len() { a.settings.saved.remove(i); a.save_soon(); a.redraw(); },
-                }
-                Act::None
+        Act::Show(t) => with_app(|a| { a.show_tile(t); Act::None }),
+        Act::Forget(t) => {
+            let owner = owner();
+            if let Tile::Layout(n) = &t {
+                const YES_NO: u32 = 4 | 0x30;
+                const YES: i32 = 6;
+                if message(owner, &format!("Delete the layout \"{n}\"? This cannot be undone."), "Kraken Control", YES_NO) != YES { return; }
+            }
+            with_app(|a| { a.forget_tile(&t); Act::None });
+        }
+        Act::AddMenu(r) => match window::add_menu(owner(), r) { 1 => perform(Act::ChooseFile), 2 => perform(Act::WebPage), _ => {} },
+        Act::ModeMenu(ch, r) => {
+            let Some(now) = APP.with(|a| a.borrow().as_ref().map(|a| a.speed(ch).mode)) else { return };
+            let Some(m) = window::mode_menu(owner(), r, now) else { return };
+            with_app(|a| { a.speed_mut(ch).choose(ch, m); a.speed_soon(ch); a.redraw(); Act::None });
+        }
+        Act::PreviewDeep(on) => with_app(|a| { a.preview_deep = on; a.sync_preview(); Act::None }),
+        Act::OpenWindow => { perform(Act::ClosePanel); open_window(); }
+        Act::OpenPanel => {
+            let h = APP.with(|a| {
+                let mut a = a.try_borrow_mut().ok()?;
+                let a = a.as_mut()?;
+                // The click that closed it must not open it again.
+                if a.panel_window.is_some() || a.panel_closed.is_some_and(|t| t.elapsed() < Duration::from_millis(300)) { return None; }
+                tray::open(a);
+                a.watch();
+                a.panel_window.as_ref().map(|p| p.hwnd)
             });
+            if let Some(h) = h { bring(h, 5); }
+        }
+        Act::ClosePanel => {
+            let h = APP.with(|a| {
+                let mut a = a.try_borrow_mut().ok()?;
+                let a = a.as_mut()?;
+                let p = a.panel_window.take()?;
+                a.panel_closed = Some(Instant::now());
+                a.watch();
+                Some(p.hwnd)
+            });
+            if let Some(h) = h { unsafe { DestroyWindow(h) }; }
         }
         Act::WebPage => {
             let Some((url, tell)) = APP.with(|a| a.borrow().as_ref().map(|a| (a.settings.web_custom.clone(), a.tell.clone()))) else { return };
@@ -416,29 +522,6 @@ pub fn perform(act: Act) {
             let Some((canvas, tell)) = APP.with(|a| a.borrow().as_ref().map(|a| (a.cooler_canvas(), a.tell.clone()))) else { return };
             web::open_designer(canvas, tell);
         }
-        Act::ShowMenu(r) => {
-            let Some((owner, now, deep_only)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, a.showing(), a.deep_only())))) else { return };
-            let Some(show) = window::show_menu(owner, r, now, deep_only) else { return };
-            let next = ask(|a| {
-                a.choice = Some(show);
-                a.redraw();
-                match show {
-                    window::Show::Temperature => Act::Temperature,
-                    window::Show::Web if a.settings.web_custom.is_empty() => Act::WebPage,
-                    window::Show::Web => { let u = a.settings.web_custom.clone(); a.show_web(u); Act::None }
-                    window::Show::Designer => { a.show_web(layout::URL.to_string()); Act::OpenDesigner }
-                    window::Show::Picture if Path::new(&a.settings.media).is_file() && !matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static) => {
-                        let (p, area) = (a.settings.media.clone(), a.settings.area);
-                        a.open_media(&p, true, area);
-                        Act::None
-                    }
-                    window::Show::Picture if matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static) => Act::None,
-                    window::Show::Picture => Act::ChooseFile,
-                }
-            });
-            perform(next);
-        }
-        Act::Temperature => with_app(|a| { a.show_temperature(); Act::None }),
         Act::Fill(f) => with_app(|a| { a.set_fill(f); Act::None }),
         Act::FrameRate(n) => with_app(|a| { a.settings.web_fps = n; web::set_frame_rate(n); a.save_soon(); a.redraw(); Act::None }),
         Act::Turn(t) => with_app(|a| { a.set_turns(t); Act::None }),
@@ -549,17 +632,143 @@ pub fn perform(act: Act) {
     }
 }
 
-impl App {
-    pub fn redraw(&self) { if let Some(w) = &self.win { unsafe { InvalidateRect(w.hwnd, std::ptr::null(), 0) }; } }
+/// Shows a window and gives it the focus, except in a second demo, which runs beside somebody's work.
+fn bring(h: H, how: i32) {
+    const WITHOUT_FOCUS: i32 = 4;
+    let quiet = std::env::var_os("KRAKEN_DEMO_NAME").is_some() && std::env::args().any(|a| a == "--demo");
+    unsafe { if quiet { ShowWindow(h, WITHOUT_FOCUS); } else { ShowWindow(h, how); SetForegroundWindow(h); } }
+}
 
-    /// What the drop-down shows.
-    pub fn showing(&self) -> window::Show {
-        self.choice.unwrap_or(match self.settings.screen {
-            LcdKind::Web if layout::is_designer(&self.settings.web) => window::Show::Designer,
-            LcdKind::Web => window::Show::Web,
-            LcdKind::Temperature => window::Show::Temperature,
-            _ => window::Show::Picture,
-        })
+/// The main window, for menus and message boxes to belong to.
+fn owner() -> H { APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| w.hwnd))).unwrap_or(0) }
+
+const LOADING: &str = "Loading the page";
+
+/// How long a page may take to load and settle before its small picture is taken.
+const SETTLE: Duration = Duration::from_secs(4);
+
+impl App {
+    pub fn redraw(&self) {
+        tray::redraw(self); if let Some(w) = &self.win { unsafe { InvalidateRect(w.hwnd, std::ptr::null(), 0) }; } }
+
+    // ---- cooling ----
+
+    pub fn speed(&self, ch: Channel) -> &Speed { if ch == Channel::Pump { &self.settings.pump } else { &self.settings.fan } }
+    pub fn speed_mut(&mut self, ch: Channel) -> &mut Speed { if ch == Channel::Pump { &mut self.settings.pump } else { &mut self.settings.fan } }
+
+    /// The preset both the pump and the fans run on, by its place in the window's list.
+    /// With a curve shaped for one of them it is Custom.
+    pub fn preset(&self) -> Option<usize> {
+        let (p, f) = (self.settings.pump.mode, self.settings.fan.mode);
+        let m = if p == f { p } else if p == SpeedMode::Custom || f == SpeedMode::Custom { SpeedMode::Custom } else { return None };
+        window::PRESET_MODES.iter().position(|x| *x == m)
+    }
+
+    /// Sets the pump and the fans to a preset.
+    pub fn choose_preset(&mut self, i: usize) {
+        for ch in [Channel::Pump, Channel::Fan] { self.speed_mut(ch).choose(ch, window::PRESET_MODES[i]); self.speed_soon(ch); }
+        self.redraw();
+    }
+
+    /// The temperature a curve goes by now.
+    pub fn temp_of(&self, s: TempSource) -> Option<f64> {
+        match s { TempSource::Cpu => self.cpu.or(self.cpu_now.temp), TempSource::Gpu => self.gpu_now.as_ref().and_then(|g| g.temperature), TempSource::Liquid => self.status.map(|s| s.liquid) }
+    }
+
+    // ---- readings for the window and the tray's panel ----
+
+    /// Asks for readings while a window shows them, and only then.
+    fn watch(&self) {
+        let on = self.win.is_some() || self.panel_window.is_some();
+        self.worker.watch(on);
+        self.gpu.want(gpu::FOR_WINDOW, on);
+        web::watch(self.win.is_some());
+        unsafe { if on { SetTimer(self.host, LIVE_TIMER, 40, 0); } else { KillTimer(self.host, LIVE_TIMER); } }
+    }
+
+    /// New readings came: they are drawn together a moment later, as several come at once.
+    fn live_soon(&self) { if self.win.is_some() || self.panel_window.is_some() { unsafe { SetTimer(self.host, LIVE_TIMER, 40, 0) }; } }
+
+    fn show_live(&mut self) {
+        // Without a cooler no readings come, so it goes on by itself, for the load and the graphics card.
+        if self.win.is_some() || self.panel_window.is_some() { unsafe { SetTimer(self.host, LIVE_TIMER, 1500, 0) }; }
+        if self.history.last.is_none_or(|t| t.elapsed() > Duration::from_millis(700)) {
+            let (mut idle, mut kernel, mut user) = (0u64, 0u64, 0u64);
+            unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
+            let total = kernel + user;
+            let (all, rest) = (total.wrapping_sub(self.cpu_times.1), idle.wrapping_sub(self.cpu_times.0));
+            if self.cpu_times.1 != 0 && all > 0 { self.cpu_load = Some((all.saturating_sub(rest) as f64 / all as f64).clamp(0.0, 1.0)); }
+            self.cpu_times = (idle, total);
+            if self.cpu_name.is_empty() { self.cpu_name = short_chip(&kraken::sensor::cpu_name().1); }
+            // A page that stands still sent its only picture before it was due.
+            if self.settings.screen == LcdKind::Web && self.win.is_some() && self.thumb_due.is_some_and(|t| Instant::now() >= t) { web::picture_again(); }
+            let note = self.cpu_note().is_some();
+            self.gpu_now = self.gpu.latest();
+            let t = self.gpu_now.as_ref().and_then(|g| g.temperature);
+            self.gpu_missing = if t.is_some() { 0 } else { self.gpu_missing.saturating_add(1) };
+            if self.settings.screen == LcdKind::Stats { overlay::gpu(t); }
+            let s = self.status;
+            self.history.add([self.cpu_now.temp, t, s.map(|s| s.liquid), self.cpu_load.map(|l| l * 100.0), s.map(|s| s.pump_rpm as f64), s.map(|s| s.fan_rpm as f64)]);
+            if note != self.cpu_note().is_some() { self.redraw(); }
+        }
+        tray::refresh(self);
+        self.redraw_live();
+    }
+
+    // ---- the gallery ----
+
+    fn fill_thumbs(&self) {
+        let Some(w) = &self.win else { return };
+        let pictures = self.settings.saved.iter().map(|s| s.path.clone()).collect();
+        let others = self.layouts.iter().map(|l| thumbs::layout_key(&l.name)).chain(self.settings.pages.iter().map(|p| thumbs::page_key(p))).collect();
+        thumbs::fill(pictures, others, w.thumb_px(), self.tell.clone());
+    }
+
+    fn show_tile(&mut self, t: Tile) {
+        match t {
+            Tile::Temperature => self.show_stats(LcdKind::Temperature),
+            Tile::Stats => self.show_stats(LcdKind::Stats),
+            Tile::Page(u) => self.show_web(u),
+            Tile::Picture(p) => {
+                if !Path::new(&p).is_file() {
+                    if let Some(w) = self.win.as_mut().filter(|w| !w.gone.contains(&p)) { w.gone.push(p); }
+                    self.set_info("That file is gone. It was moved or deleted.", true);
+                    return;
+                }
+                self.show_picture(&p);
+            }
+            Tile::Layout(n) => {
+                let Some(k) = self.layouts.iter().find(|k| k.name == n) else { return };
+                let r = std::fs::read_to_string(&k.path).map_err(|e| format!("The layout could not be read: {e}")).and_then(|t| layout::save(&t));
+                if let Err(e) = r { self.set_info(&e, true); return; }
+                self.layout_now = n;
+                // An open designer shows it too, unless that would lose changes made there.
+                if !web::designer_unsaved() { web::designer_reply("reload", ""); }
+                self.thumb_due = Some(Instant::now() + SETTLE);
+                if layout::is_designer(&self.settings.web) && self.settings.screen == LcdKind::Web { self.switching = false; web::reload_screen(); self.redraw(); }
+                else { self.show_web(layout::URL.to_string()); }
+            }
+        }
+    }
+
+    fn forget_tile(&mut self, t: &Tile) {
+        match t {
+            Tile::Picture(p) => self.settings.saved.retain(|s| s.path != *p),
+            Tile::Page(u) => { self.settings.pages.retain(|p| p != u); if self.settings.web_custom == *u { self.settings.web_custom.clear(); } }
+            Tile::Layout(n) => {
+                if let Some(k) = self.layouts.iter().find(|k| k.name == *n) { if let Err(e) = std::fs::remove_file(&k.path) { self.set_info(&format!("The layout could not be deleted: {e}"), true); } }
+                self.layouts = layout::kept();
+            }
+            _ => {}
+        }
+        self.save_soon();
+        self.redraw();
+    }
+
+    /// Turns the cooler's screen off by hand, or on again.
+    pub fn set_screen_on(&mut self, on: bool) {
+        self.settings.screen_off = !on;
+        self.schedule_changed();
     }
 
     /// Tells the LT360 Vision's screen what to show.
@@ -567,7 +776,7 @@ impl App {
         let s = &self.settings;
         let source = match s.screen {
             LcdKind::Web => deepcool::Source::Web,
-            LcdKind::Temperature => deepcool::Source::Temperature,
+            LcdKind::Temperature | LcdKind::Stats => deepcool::Source::Temperature,
             LcdKind::Gif | LcdKind::Static if Path::new(&s.media).is_file() => deepcool::Source::Picture { path: s.media.clone(), fill: s.fill, area: s.area },
             _ => deepcool::Source::Off,
         };
@@ -576,8 +785,8 @@ impl App {
     }
 
     /// The preview takes the LT360 Vision's wide shape when that is the cooler connected.
-    /// With a Kraken, or with nothing connected, it stays the Kraken's round screen.
-    pub fn preview_wide(&self) -> bool { self.deep_only() }
+    /// With both, the Screen page picks one; with nothing connected it stays the Kraken's round screen.
+    pub fn preview_wide(&self) -> bool { self.deep_only() || (self.preview_deep && self.deep_link == Link::Connected) }
 
     /// The connected screen's size and shape, as the preview takes it.
     pub fn cooler_canvas(&self) -> web::Canvas {
@@ -696,11 +905,12 @@ impl App {
                     // A profile with a designer layout puts it back, and an open designer shows it too.
                     if layout::is_designer(&l.web) && !l.layout.is_empty() && before.layout != l.layout {
                         if let Err(e) = layout::save(&l.layout) { log(&format!("Profile: the layout could not be put back: {e}")); }
+                        self.layout_now = layout::shown_name(&l.layout);
                         web::designer_reply("reload", "");
                     }
                     if before.screen == LcdKind::Web && before.web == l.web { web::reload_screen(); } else { self.show_web(l.web.clone()); }
                 }
-                LcdKind::Temperature => self.show_temperature(),
+                LcdKind::Temperature | LcdKind::Stats => self.show_stats(l.screen),
                 LcdKind::Gif | LcdKind::Static if Path::new(&l.media).is_file() => { self.settings.fill = l.fill; self.open_media(&l.media, true, l.area); }
                 LcdKind::Gif | LcdKind::Static => self.set_info("The profile's picture is gone. It was moved or deleted.", true),
                 _ => {}
@@ -765,9 +975,13 @@ impl App {
 
     /// Shows the converted picture, or the readings drawn over it, sent live.
     fn show_stored(&mut self) {
-        if self.overlay_wanted() {
+        if self.settings.screen == LcdKind::Stats {
+            overlay::start("", None, true, self.turns(), self.worker.frames(), self.gpu.clone());
+            overlay::pause(self.dark == Some(0));
+            self.worker.show(LcdKind::Web);
+        } else if self.overlay_wanted() {
             let s = &self.settings;
-            overlay::start(&s.media, s.area, s.fill, self.turns(), self.worker.frames(), self.demo);
+            overlay::start(&s.media, s.area, s.fill, self.turns(), self.worker.frames(), self.gpu.clone());
             overlay::pause(self.dark == Some(0));
             self.worker.show(LcdKind::Web);
         } else {
@@ -781,6 +995,7 @@ impl App {
     /// The brightness the schedule wants now, if any.
     fn scheduled(&self) -> Option<i32> {
         let s = &self.settings;
+        if s.screen_off { return Some(0); }
         if s.idle_off > 0 && self.auto.is_none() {
             let mut info = [8u32, 0];
             let idle = unsafe { if GetLastInputInfo(&mut info) != 0 { GetTickCount().wrapping_sub(info[1]) } else { 0 } };
@@ -802,7 +1017,7 @@ impl App {
             self.settings.brightness = self.panel.0;
             self.save_soon();
         }
-        log(&format!("Screen: {}", match want { Some(0) => "off by schedule".into(), Some(b) => format!("dimmed to {b}%"), None => "back to normal".into() }));
+        log(&format!("Screen: {}", match want { Some(0) => "off".into(), Some(b) => format!("dimmed to {b}%"), None => "back to normal".into() }));
         self.dark = want;
         overlay::pause(want == Some(0));
         self.send_panel();
@@ -870,30 +1085,32 @@ impl App {
         overlay::stop();
         self.convert_job.fetch_add(1, Ordering::Relaxed);
         self.preview_job.fetch_add(1, Ordering::Relaxed);
-        self.choice = None;
+        self.switching = false;
         let same = self.settings.screen == LcdKind::Web && self.settings.web == url;
-        if !layout::is_designer(&url) { self.settings.web_custom.clone_from(&url); }
+        if !layout::is_designer(&url) { self.settings.web_custom.clone_from(&url); self.settings.remember_page(&url); }
         (self.settings.screen, self.settings.web) = (LcdKind::Web, url);
         self.settings.save();
-        if same { return; }
+        if same { self.redraw(); return; }
+        self.thumb_due = Some(Instant::now() + SETTLE);
         if let Some(w) = &mut self.win { w.set_preview(Preview::default()); }
-        self.set_info("Loading the page", false);
+        self.set_info(LOADING, false);
         self.worker.show(LcdKind::Web);
         self.deep_sync();
         web::show(&self.settings.web, self.screen_canvas(), self.frames(), self.tell.clone());
     }
 
-    fn show_temperature(&mut self) {
+    /// The temperature screen of the cooler itself, or the CPU and GPU temperatures drawn here.
+    fn show_stats(&mut self, kind: LcdKind) {
         overlay::stop();
-        self.choice = None;
+        self.switching = false;
         self.leave_web();
         self.convert_job.fetch_add(1, Ordering::Relaxed);
         self.preview_job.fetch_add(1, Ordering::Relaxed);
-        self.settings.screen = LcdKind::Temperature;
+        self.settings.screen = kind;
         self.save_soon();
         if let Some(w) = &mut self.win { w.set_preview(Preview::default()); }
         self.set_info("", false);
-        self.worker.show(LcdKind::Temperature);
+        if kind == LcdKind::Stats { self.show_stored(); } else { self.worker.show(kind); }
         self.deep_sync();
     }
 
@@ -910,7 +1127,9 @@ impl App {
         self.deep_sync();
         self.canvas_changed();
         self.save_soon();
+        if self.settings.screen == LcdKind::Stats { self.show_stored(); }
         self.reconvert();
+        self.redraw();
     }
 
     fn reconvert(&mut self) {
@@ -924,9 +1143,10 @@ impl App {
     /// Without `chosen` the area goes by the Fill setting.
     pub fn open_media(&mut self, path: &str, send: bool, chosen: Option<Area>) {
         let preview_size = self.win.as_ref().map(|w| w.preview_dims());
+        let thumb = self.win.as_ref().filter(|w| send || !w.thumbs.contains_key(path)).map(|w| w.thumb_px());
         let preview = self.preview_job.fetch_add(1, Ordering::Relaxed) + 1;
         let convert = if send { self.set_progress("Preparing", 0.0); self.convert_job.fetch_add(1, Ordering::Relaxed) + 1 } else { 0 };
-        if send && self.settings.screen == LcdKind::Web { self.choice = Some(window::Show::Picture); }
+        self.switching = send && self.settings.screen == LcdKind::Web;
         let (previews, converts) = (self.preview_job.clone(), self.convert_job.clone());
         let (path, fill, turns, tell) = (path.to_string(), self.settings.fill, self.turns(), self.tell.clone());
         std::thread::spawn(move || {
@@ -937,6 +1157,7 @@ impl App {
                     return tell.send(Msg::Failed(convert, e));
                 }
             };
+            if let Some(px) = thumb { thumbs::make(&m, &path, px, &tell); }
             let area = chosen.unwrap_or(if fill { Area::FILLED } else { m.whole() });
             if let Some((pw, ph)) = preview_size {
                 const MOST_MEMORY: usize = 14 << 20;
@@ -983,10 +1204,10 @@ impl App {
                 Msg::Worker(e) => self.worker_news(e),
                 Msg::Preview(job, p) => if job == self.preview_job.load(Ordering::Relaxed) { if let Some(w) = &mut self.win { w.set_preview(p); } self.redraw(); },
                 Msg::Progress(job, p) => if current(job) { self.set_progress("Preparing", p) },
-                Msg::Failed(job, e) => if job == 0 || current(job) { self.choice = None; self.set_info(&e, true) },
+                Msg::Failed(job, e) => if job == 0 || current(job) { self.switching = false; self.set_info(&e, true) },
                 Msg::Converted { job, kind, path, area, note } => if current(job) {
                     self.leave_web();
-                    self.choice = None;
+                    self.switching = false;
                     (self.settings.screen, self.settings.media, self.settings.area) = (kind, path.clone(), area);
                     let fill = self.settings.fill;
                     self.settings.remember(kraken::settings::Saved { path, fill, area });
@@ -994,19 +1215,19 @@ impl App {
                     self.show_stored();
                     self.deep_sync();
                     self.sent_note = note;
-                    if self.deep_only() { let t = format!("On the screen.{}", self.sent_note); self.set_info(&t, false); }
+                    if self.deep_only() { let t = self.sent_note.trim().to_string(); self.set_info(&t, false); }
                     else { self.set_progress(if self.link == Link::Connected { "Sending to the screen" } else { "Will be sent when the cooler connects" }, 0.0); }
                 },
-                Msg::Picked(p) => { self.picking = false; if let Some(p) = p { self.open_media(&p, true, None); } else { self.choice = None; self.redraw(); } }
+                Msg::Picked(p) => { self.picking = false; if let Some(p) = p { self.open_media(&p, true, None); } else { self.redraw(); } }
                 Msg::AreaReady(m, start, shape) => return Act::OpenPicker(m, start, shape),
                 Msg::AreaChosen(a) => { self.picking = false; if a.is_some() { let p = self.settings.media.clone(); self.open_media(&p, true, a); } }
                 Msg::WebChosen(url) => self.show_web(url),
                 // Not once another choice is on its way: its preview would be painted over.
-                Msg::WebPicture(png) => if self.settings.screen == LcdKind::Web && matches!(self.showing(), window::Show::Web | window::Show::Designer) { self.web_picture(&png) },
+                Msg::WebPicture(png) => if self.settings.screen == LcdKind::Web && !self.switching { self.web_picture(&png) },
                 Msg::WebProblem(e) => self.set_info(&e, true),
                 Msg::Designer(m) => self.designer_message(&m),
                 Msg::DesignerReply(name, text) => web::designer_reply(&name, &text),
-                Msg::WebLoaded => if self.settings.screen == LcdKind::Web && (self.info.1 || self.deep_only()) { self.set_info("", false) },
+                Msg::WebLoaded => if self.settings.screen == LcdKind::Web && (self.info.1 || self.deep_only() || self.info.0 == LOADING) { self.set_info("", false) },
                 Msg::Deep(deepcool::Event::Link(l, d)) => {
                     (self.deep_link, self.deep_detail) = (l, d);
                     if l != Link::Connected && self.link != Link::Connected { self.cpu_now = Reading::default(); }
@@ -1019,7 +1240,7 @@ impl App {
                     web::cpu_power(r.power);
                     overlay::cpu(r.temp);
                     self.cpu_now = r;
-                    self.redraw_live();
+                    self.live_soon();
                 },
                 Msg::Update(tag) => if tag != self.settings.update_skipped && self.settings.check_updates {
                     if self.win.is_none() && self.settings.show_tray && !self.update_told {
@@ -1029,6 +1250,10 @@ impl App {
                     self.update = Some(tag);
                     self.redraw();
                 },
+                Msg::Thumb(key, px) => if let Some(w) = &mut self.win {
+                    if px.len() == w.thumb_px().pow(2) { w.gone.retain(|g| *g != key); w.thumbs.insert(key, px); self.redraw(); }
+                },
+                Msg::Gone(files) => if let Some(w) = &mut self.win { w.gone = files; self.redraw(); },
                 Msg::PickedApp(p) => {
                     self.picking = false;
                     let name = p.as_deref().and_then(|p| Path::new(p.trim()).file_name()).map(|n| n.to_string_lossy().into_owned());
@@ -1056,18 +1281,19 @@ impl App {
                 self.sync_preview();
                 self.redraw();
             }
-            Event::Status(s) => { web::readings(Some(s.liquid), self.cpu); web::cooler(Some(s.pump_rpm as f64), Some(s.fan_rpm as f64)); self.deep.set_liquid(Some(s.liquid)); overlay::liquid(s.liquid); self.status = Some(s); self.redraw_live(); }
+            Event::Status(s) => { web::readings(Some(s.liquid), self.cpu); web::cooler(Some(s.pump_rpm as f64), Some(s.fan_rpm as f64)); self.deep.set_liquid(Some(s.liquid)); overlay::liquid(s.liquid); self.status = Some(s); self.live_soon(); }
             Event::Cpu(t, r) => {
                 web::readings(None, t);
                 overlay::cpu(t);
                 web::cpu_power(r.power);
                 let was = self.cpu_note();
                 (self.cpu, self.cpu_now) = (t, r);
-                if self.cpu_note() == was { self.redraw_live() } else { self.redraw() }
+                if self.cpu_note() != was { self.redraw() }
+                self.live_soon();
             }
             Event::Upload(p) => self.set_progress("Sending to the screen", p),
             Event::ScreenDone(Some(problem)) => self.set_info(&problem, true),
-            Event::ScreenDone(None) => { let t = if self.settings.screen == LcdKind::Temperature { String::new() } else { format!("On the screen.{}", self.sent_note) }; self.set_info(&t, false); }
+            Event::ScreenDone(None) => { let t = if matches!(self.settings.screen, LcdKind::Gif | LcdKind::Static) { self.sent_note.trim().to_string() } else { String::new() }; self.set_info(&t, false); }
             Event::Panel(b, o) => {
                 self.panel = (b, o);
                 if !self.panel_seen { self.panel_seen = true; self.check_schedule(); }
@@ -1076,7 +1302,7 @@ impl App {
                 self.redraw();
             }
             Event::Lights(r, f) => { self.lights = Some((r, f)); self.redraw(); }
-            Event::Hub(h) => { self.hub = h; self.redraw_live(); }
+            Event::Hub(h) => { self.hub = h; self.redraw(); }
         }
     }
 
@@ -1090,6 +1316,12 @@ impl App {
             "dirty" => web::designer_dirty(text == "1"),
             "save" | "show" | "close" => match layout::save(text) {
                 Ok(()) => {
+                    // Kept by its name too, for the gallery.
+                    if let Err(e) = layout::keep(text) { log(&e); }
+                    self.layouts = layout::kept();
+                    self.layout_now = layout::shown_name(text);
+                    self.thumb_due = Some(Instant::now() + SETTLE);
+                    self.redraw();
                     if name == "show" {
                         if layout::is_designer(&self.settings.web) && self.settings.screen == LcdKind::Web { web::reload_screen(); }
                         else { self.show_web(layout::URL.to_string()); }
@@ -1135,15 +1367,22 @@ impl App {
         let (pw, ph) = w.preview_dims();
         let mut px = vec![];
         if pw != ph { m.render_fit(0, pw, ph, false, &mut px) } else { m.render(0, pw, m.whole(), 0, &mut px) }
+        if self.thumb_due.is_some_and(|t| Instant::now() >= t) {
+            self.thumb_due = None;
+            let key = if layout::is_designer(&self.settings.web) { thumbs::layout_key(&self.layout_now) } else { thumbs::page_key(&self.settings.web) };
+            thumbs::make(&m, &key, w.thumb_px(), &self.tell);
+        }
         let first = w.has_no_picture();
         w.set_preview(Preview { size: pw, height: if pw != ph { ph } else { 0 }, frames: vec![paint::small_colors(&px, pw)], delays: vec![0] });
         if first { self.redraw() } else { w.draw_picture_now(); }
     }
 
-    /// Why CPU curves do not work at the moment.
+    /// Why CPU or GPU curves do not work at the moment.
     pub fn cpu_note(&self) -> Option<String> {
-        let missing = self.link == Link::Connected && self.cpu.is_none() && !self.cpu_now.detail.is_empty() && (self.settings.pump.wants_cpu() || self.settings.fan.wants_cpu());
-        missing.then(|| format!("No CPU temperature, so speeds follow the liquid for now. {}", self.cpu_now.detail))
+        if self.link != Link::Connected { return None; }
+        let wants = |s| self.settings.pump.wants(s) || self.settings.fan.wants(s);
+        if self.cpu.is_none() && !self.cpu_now.detail.is_empty() && wants(TempSource::Cpu) { return Some(format!("No CPU temperature, so speeds follow the liquid for now. {}", self.cpu_now.detail)); }
+        (self.gpu_missing > 5 && wants(TempSource::Gpu)).then(|| "No GPU temperature, so speeds that follow the GPU go by the liquid for now.".to_string())
     }
 
     /// Draws only the places that show readings, one by one, as Windows would join them into one large area.
@@ -1154,17 +1393,22 @@ impl App {
     }
 }
 
+thread_local! { static DOUBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
 unsafe extern "system" fn host_proc(h: H, msg: u32, w: usize, l: isize) -> isize {
     const RESUMED: usize = 0x12;
     match msg {
         NEWS => with_app(|a| a.news()),
-        TRAY if l as u32 == WM_LBUTTONDBLCLK => open_window(),
+        // The second release of a double-click follows the window's opening and must not open the panel over it.
+        TRAY if l as u32 == WM_LBUTTONUP => { if !DOUBLE.replace(false) { perform(Act::OpenPanel); } }
+        TRAY if l as u32 == WM_LBUTTONDBLCLK => { DOUBLE.set(true); perform(Act::OpenWindow); }
         TRAY if l as u32 == WM_RBUTTONUP => tray_menu(h),
         WM_TIMER => {
             KillTimer(h, w);
             with_app(|a| {
                 match w {
                     SAVE_TIMER => a.settings.save(),
+                    LIVE_TIMER => a.show_live(),
                     PUMP_TIMER => a.send_speed(Channel::Pump),
                     FAN_TIMER => a.send_speed(Channel::Fan),
                     APPS_TIMER => { a.check_apps(); a.arm_timers(); }

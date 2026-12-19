@@ -66,6 +66,14 @@ pub fn cpu() -> Reading {
     Reading { temp: Some(if s % 40.0 < 15.0 { 74.0 } else { 48.0 } + 4.0 * s.sin()), detail: "Simulated CPU".into(), power: Some(40.0 + 20.0 * (s * 0.3).sin()) }
 }
 
+/// A graphics card that works along.
+pub fn gpu() -> crate::gpu::Monitor {
+    crate::gpu::Monitor::new(|| Some(Box::new(|| {
+        let s = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+        crate::gpu::Reading { name: "Simulated GPU".into(), load: Some(0.7 + 0.2 * (s * 0.2).sin()), temperature: Some(56.0 + 5.0 * (s * 0.1).sin()), power: Some(205.0 + 25.0 * (s * 0.2).sin()), ..Default::default() }
+    })))
+}
+
 impl Sim {
     /// What the panel is showing, bulk header included.
     pub fn displayed(&self) -> Option<&Vec<u8>> {

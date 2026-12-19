@@ -22,6 +22,8 @@ pub struct Settings {
     pub media: String,
     /// The web page shown in Web mode.
     pub web: String,
+    /// Web pages shown before, newest first.
+    pub pages: Vec<String>,
     /// The last web page address typed, kept while the designer's layout is shown.
     pub web_custom: String,
     /// The designer's layout (its JSON) kept with a profile. Empty in the settings themselves: the
@@ -50,6 +52,10 @@ pub struct Settings {
     pub night: Night,
     /// Minutes without input after which the screen turns off, or 0.
     pub idle_off: u32,
+    /// The screen is turned off by hand, until it is turned on again.
+    pub screen_off: bool,
+    /// Temperatures in the window and on the screens this app draws are in °F.
+    pub fahrenheit: bool,
     pub check_updates: bool,
     /// Writes what happens to log.txt, for finding problems. On for a new install.
     pub log: bool,
@@ -119,9 +125,9 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             pump: Speed::default(), fan: Speed::default(), lian_li: false, ring_light: Light::default(), fan_light: Light::default(), lights_together: true,
-            screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), layout: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
+            screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), pages: vec![], layout: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
-            overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, check_updates: true, log: true, update_skipped: String::new(),
+            overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, screen_off: false, fahrenheit: false, check_updates: true, log: true, update_skipped: String::new(),
         }
     }
 }
@@ -133,7 +139,10 @@ pub fn media_cache() -> PathBuf { folder().join("screen.bin") }
 impl Settings {
     pub fn load() -> Settings {
         let Ok(text) = std::fs::read_to_string(path()) else { return Settings::default() };
-        Self::parse(&text).unwrap_or_else(|| { log("Settings could not be read, using defaults"); Settings::default() })
+        let mut s = Self::parse(&text).unwrap_or_else(|| { log("Settings could not be read, using defaults"); Settings::default() });
+        // Versions before 3.0 kept only the last page.
+        if s.pages.is_empty() && !s.web_custom.is_empty() { s.pages.push(s.web_custom.clone()); }
+        s
     }
 
     pub fn save(&self) {
@@ -147,6 +156,13 @@ impl Settings {
         self.saved.retain(|o| !o.path.eq_ignore_ascii_case(&s.path));
         self.saved.insert(0, s);
         self.saved.truncate(MAX_SAVED);
+    }
+
+    /// Puts a web page first in the ones shown before.
+    pub fn remember_page(&mut self, url: &str) {
+        self.pages.retain(|p| p != url);
+        self.pages.insert(0, url.to_string());
+        self.pages.truncate(MAX_SAVED);
     }
 
     pub fn look(&self) -> Look {
@@ -172,6 +188,13 @@ impl Settings {
         look_text(&mut s, &self.look(), "  ");
         let _ = write!(s, "  <WebFrameRate>{}</WebFrameRate>\r\n", self.web_fps);
         if !self.web_custom.is_empty() { let _ = write!(s, "  <CustomWebPage>{}</CustomWebPage>\r\n", escape(&self.web_custom)); }
+        if !self.pages.is_empty() {
+            s.push_str("  <WebPages>\r\n");
+            for p in &self.pages { let _ = write!(s, "    <Page>{}</Page>\r\n", escape(p)); }
+            s.push_str("  </WebPages>\r\n");
+        }
+        if self.screen_off { s.push_str("  <ScreenOff>true</ScreenOff>\r\n"); }
+        if self.fahrenheit { s.push_str("  <Fahrenheit>true</Fahrenheit>\r\n"); }
         if self.lian_li { s.push_str("  <FanController>LianLi</FanController>\r\n"); }
         if !self.saved.is_empty() {
             s.push_str("  <Saved>\r\n");
@@ -227,10 +250,13 @@ impl Settings {
                 "FanLight" => s.fan_light = light(n),
                 "FanController" => s.lian_li = n.text == "LianLi",
                 "LightsTogether" => s.lights_together = n.text == "true",
-                "Screen" => s.screen = pick(&n.text, &[LcdKind::None, LcdKind::Temperature, LcdKind::Static, LcdKind::Gif], s.screen),
+                "Screen" => s.screen = pick(&n.text, &[LcdKind::None, LcdKind::Temperature, LcdKind::Stats, LcdKind::Static, LcdKind::Gif], s.screen),
                 "MediaPath" => s.media = n.text.clone(),
                 "WebPage" => { s.web = n.text.clone(); if n.attribute("show") == Some("true") && !s.web.is_empty() { s.screen = LcdKind::Web; } }
                 "CustomWebPage" => s.web_custom = n.text.clone(),
+                "WebPages" => s.pages = n.children.iter().filter(|p| p.name == "Page" && !p.text.is_empty()).map(|p| p.text.clone()).take(MAX_SAVED).collect(),
+                "ScreenOff" => s.screen_off = n.text == "true",
+                "Fahrenheit" => s.fahrenheit = n.text == "true",
                 "Layout" => s.layout = n.text.clone(),
                 "WebFrameRate" => s.web_fps = match n.text.parse().unwrap_or(15) { ..=22 => 15, 23..=45 => 30, _ => 60 },
                 "Fill" => s.fill = n.text == "true",
@@ -275,8 +301,8 @@ impl Settings {
 /// The parts of the file that a profile keeps too.
 fn look_text(s: &mut String, l: &Look, ind: &str) {
     for (name, v) in [("Pump", &l.pump), ("Fan", &l.fan)] {
-        let _ = write!(s, "{ind}<{name}>\r\n{ind}  <Source>{:?}</Source>\r\n{ind}  <CpuCustom>{}</CpuCustom>\r\n{ind}  <Mode>{:?}</Mode>\r\n{ind}  <FixedDuty>{}</FixedDuty>\r\n{ind}  <MaxDuty>{}</MaxDuty>\r\n{ind}  <Custom>{}</Custom>\r\n{ind}</{name}>\r\n",
-            v.source, curve_text(&v.cpu_custom), v.mode, v.fixed, v.max, curve_text(&v.custom));
+        let _ = write!(s, "{ind}<{name}>\r\n{ind}  <Source>{:?}</Source>\r\n{ind}  <CpuCustom>{}</CpuCustom>\r\n{ind}  <GpuCustom>{}</GpuCustom>\r\n{ind}  <Mode>{:?}</Mode>\r\n{ind}  <FixedDuty>{}</FixedDuty>\r\n{ind}  <MaxDuty>{}</MaxDuty>\r\n{ind}  <Custom>{}</Custom>\r\n{ind}</{name}>\r\n",
+            v.source, curve_text(&v.cpu_custom), curve_text(&v.gpu_custom), v.mode, v.fixed, v.max, curve_text(&v.custom));
     }
     for (name, v) in [("RingLight", &l.ring_light), ("FanLight", &l.fan_light)] {
         let colors: String = v.colors.iter().map(|c| format!("<int>{c}</int>")).collect();
@@ -301,10 +327,11 @@ fn speed(n: &Node) -> Speed {
     let d = Speed::default();
     Speed {
         mode: pick(n.value("Mode"), &[Quiet, Balanced, Performance, Custom, Fixed], d.mode),
-        source: pick(n.value("Source"), &[TempSource::Cpu, TempSource::Liquid], d.source),
+        source: pick(n.value("Source"), &[TempSource::Cpu, TempSource::Gpu, TempSource::Liquid], d.source),
         fixed: n.value("FixedDuty").parse().unwrap_or(d.fixed).clamp(0, 100),
         max: n.value("MaxDuty").parse().unwrap_or(d.max).clamp(30, 100),
         cpu_custom: n.curve("CpuCustom"),
+        gpu_custom: n.curve("GpuCustom"),
         custom: n.curve("Custom"),
     }
 }

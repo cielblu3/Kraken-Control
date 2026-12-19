@@ -1,52 +1,36 @@
 //! The main window.
 
 use crate::{ask, perform, with_app, Act, App, Preview};
-use kraken::curve::{self, Channel, Editor, Speed, SpeedMode, TempSource};
+use kraken::curve::{self, Channel, Editor, SpeedMode, TempSource};
 use kraken::device::LcdKind;
 use kraken::light::{self, Light, Mode, Pace};
 use kraken::paint::{rc, Align, Font, Rc};
 use kraken::settings::NightMode;
 use kraken::ui::*;
-use kraken::util::{autostart, narrow};
+use kraken::util::{autostart, degrees, narrow, unit};
 use kraken::win::*;
 use kraken::worker::Link;
+use std::collections::HashMap;
+
+#[path = "pages.rs"]
+mod pages;
+pub use pages::{Tile, PRESETS, PRESET_MODES};
 
 // Numbers of the controls. Rows of options use the numbers after theirs too.
-const CHOOSE: u32 = 1;
-const AREA: u32 = 2;
-const MENU: u32 = 3;
-const SAVED: u32 = 5;
-const RATE: u32 = 90;
-const WEB: u32 = 4;
-const FILL: u32 = 10;
-const TURN: u32 = 15;
-const BRIGHT: u32 = 20;
-const PUMP: u32 = 100;
-const FAN: u32 = 200;
-const FAN_ON: u32 = 250;
-const TOGETHER: u32 = 300;
-const TEST: u32 = 301;
-const RING_LIGHT: u32 = 400;
-const FAN_LIGHT: u32 = 500;
-const AUTOSTART: u32 = 601;
-const KEEP: u32 = 602;
-const TRAY: u32 = 603;
 const REPORT: u32 = 604;
 const QUIT: u32 = 605;
-const PROFILE: u32 = 606;
-const RULES: u32 = 607;
-const NIGHT: u32 = 610;
-const FROM: u32 = 615;
-const TO: u32 = 616;
-const IDLE: u32 = 620;
-const UPDATES: u32 = 625;
-const LOG: u32 = 626;
-const OVERLAY: u32 = 630;
-const GET_UPDATE: u32 = 910;
-const NAV: u32 = 920;
-const SKIP_UPDATE: u32 = 911;
-const FIXED: u32 = 900; // from here on outside the scrolling part
-const BAR: u32 = 900;
+const GET_UPDATE: u32 = 9010;
+const SKIP_UPDATE: u32 = 9011;
+const NAV: u32 = 9020;
+const PROFILES: u32 = 9030;
+const PROFILE_MENU: u32 = 9045;
+const FIXED: u32 = 9000; // from here on outside the scrolling part
+const BAR: u32 = 9000;
+
+/// The sidebar's width, the space around a page, and the widest a page gets.
+const SIDEBAR: f32 = 212.0;
+const MARGIN: f32 = 28.0;
+const WIDEST: f32 = 1240.0;
 
 const ANIMATION: usize = 1;
 const CAM_CHECK: usize = 2;
@@ -54,15 +38,16 @@ const COPIED: usize = 3;
 /// Sent at each refresh of the screen while something glides.
 const FRAME: u32 = WM_APP + 20;
 
-const PICTURE: f32 = 244.0;
+/// Across the cooler's screen in the preview.
+const PICTURE: f32 = 216.0;
 /// The LT360 Vision's preview, in the screen's shape of 854 by 480.
-const WIDE: (f32, f32) = (282.0, 158.5);
-const RING_BACK: u32 = 0x07080A;
+const WIDE: (f32, f32) = (240.0, 135.0);
+const RING_BACK: u32 = 0x090B0D;
 
-/// The pages of the window, picked at its top.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Page { Home, Devices, Settings }
-const PAGES: [Page; 3] = [Page::Home, Page::Devices, Page::Settings];
+/// The pages of the window, picked in its sidebar.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Page { Home, Screen, Cooling, Lighting, Settings }
+const PAGES: [(Page, &str, Icon); 5] = [(Page::Home, "Home", Icon::Home), (Page::Screen, "Screen", Icon::Screen), (Page::Cooling, "Cooling", Icon::Cooling), (Page::Lighting, "Lighting", Icon::Lighting), (Page::Settings, "Settings", Icon::Settings)];
 
 pub struct Win {
     pub hwnd: H,
@@ -92,6 +77,20 @@ pub struct Win {
     picture_at: (f32, f32),
     /// The preview shows the LT360 Vision's wide screen.
     pub wide: bool,
+    /// The screen is dark: by hand, at night or while the PC is idle.
+    pub dark: bool,
+    /// The curve being edited, 0 for the pump and 1 for the fans, and the same for the lights.
+    edit: usize,
+    light: usize,
+    /// The colour a swatch changes, for the ring and for the fans.
+    color_at: [usize; 2],
+    /// Which kinds of pictures the gallery shows.
+    filter: usize,
+    /// The gallery's small pictures, by their key, and the pictures whose file is gone.
+    pub thumbs: HashMap<String, Vec<u16>>,
+    pub gone: Vec<String>,
+    /// A Lian Li hub is plugged in, whether or not it is used.
+    pub hub_seen: bool,
     report_label: &'static str,
     test_note: &'static str,
     pub autostart: bool,
@@ -99,7 +98,7 @@ pub struct Win {
     pub overlay: bool,
     /// Where the button of the apps menu is, for the menu that follows it.
     rules_at: RECT,
-    icons: [H; 3],
+    icons: [H; 2],
     tracking: bool,
 }
 
@@ -108,12 +107,14 @@ impl Drop for Win { fn drop(&mut self) { for i in self.icons { if i != 0 { unsaf
 impl Win {
     pub fn new(place: Option<RECT>) -> Win {
         const ORDINARY: u32 = 0x00CF0000;
-        let hwnd = create_window("KrakenControlWindow", "Kraken Control", window_proc, ORDINARY, (984.0, 801.0), 0);
+        let hwnd = create_window("KrakenControlWindow", "Kraken Control", window_proc, ORDINARY, (1180.0, 744.0), 0);
         let s = display_scale();
-        let icons = unsafe { [app_icon(GetSystemMetrics(49)), app_icon(GetSystemMetrics(11)), app_icon((30.0 * s) as i32)] };
+        let icons = unsafe { [app_icon(GetSystemMetrics(49)), app_icon(GetSystemMetrics(11))] };
         unsafe {
-            for (i, icon) in icons[..2].iter().enumerate() { SendMessageW(hwnd, WM_SETICON, i, *icon); }
+            for (i, icon) in icons.iter().enumerate() { SendMessageW(hwnd, WM_SETICON, i, *icon); }
             if let Some(p) = place { SetWindowPos(hwnd, 0, p.l, p.t, p.r - p.l, p.b - p.t, 0x14); }
+            const TITLE_COLOUR: u32 = 35; // on Windows 11; refused elsewhere
+            DwmSetWindowAttribute(hwnd, TITLE_COLOUR, &0x0E0C0A, 4);
             DragAcceptFiles(hwnd, 1);
             SetTimer(hwnd, CAM_CHECK, 5000, 0);
         }
@@ -124,7 +125,7 @@ impl Win {
         ui.c.resize(r.r, r.b);
         Win {
             hwnd, page: Page::Home, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, scroll_to: 0.0, gliding: None, fade: None, fade_soon: false, last_frame: std::time::Instant::now(), content: 0.0, view: Rc::default(), bar_grab: 0.0,
-            editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false,
+            editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false, dark: false, edit: 0, light: 0, color_at: [0; 2], filter: 0, thumbs: HashMap::new(), gone: vec![], hub_seen: false,
             report_label: "Copy Diagnostic Report", test_note: "", autostart: false, overlay: false, rules_at: RECT::default(), icons, tracking: false,
         }
     }
@@ -133,6 +134,17 @@ impl Win {
     pub fn preview_dims(&self) -> (usize, usize) {
         let s = self.ui.c.scale;
         if self.wide { ((WIDE.0 * s).round() as usize, (WIDE.1 * s).round() as usize) } else { let n = (PICTURE * s).round() as usize; (n, n) }
+    }
+
+    /// Across a thumbnail in display pixels.
+    pub fn thumb_px(&self) -> usize { (crate::thumbs::SIZE * self.ui.c.scale).round() as usize }
+
+    /// Goes to a page.
+    pub fn go(&mut self, p: Page) {
+        self.page = p;
+        (self.scroll, self.scroll_to) = (0.0, 0.0);
+        (self.fade, self.fade_soon) = (None, true);
+        self.ui.used = true;
     }
 
     fn picture_rect(&self) -> Rc { let (w, h) = if self.wide { WIDE } else { (PICTURE, PICTURE) }; rc(self.picture_at.0, self.picture_at.1, w, h) }
@@ -157,8 +169,8 @@ impl Win {
 
     /// Draws only the picture, at once.
     pub fn draw_picture_now(&mut self) {
-        // Only Home shows the screen; the other pages must not get it painted over them.
-        if self.page != Page::Home || self.fade.is_some() || self.preview.frames.is_empty() || unsafe { IsIconic(self.hwnd) } != 0 { return; }
+        // The other pages must not get the picture painted over them.
+        if !matches!(self.page, Page::Home | Page::Screen) || self.dark || self.fade.is_some() || self.preview.frames.is_empty() || unsafe { IsIconic(self.hwnd) } != 0 { return; }
         let r = self.picture_rect().and(&self.view);
         if r.h <= 0.0 { return; }
         self.ui.c.set_clip(Some(r));
@@ -290,45 +302,14 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     let (width, height) = w.ui.size();
     if ev == Ev::Draw { w.ui.c.fill(rc(0.0, 0.0, width, height), BACK); }
 
-    // ---- header and footer ----
-    let deep = a.deep_link == Link::Connected;
-    let (text, dot) = match a.link {
-        Link::Connected if a.demo && deep => ("Demo mode, simulated coolers", LIVE),
-        Link::Connected if a.demo => ("Demo mode, simulated cooler", LIVE),
-        Link::Connected if deep => ("Kraken Elite V2 and LT360 Vision connected", 0x5CCB8A),
-        _ if deep && a.demo => ("Demo mode, simulated LT360 Vision", LIVE),
-        _ if deep => ("LT360 Vision connected, screen only", 0x5CCB8A),
-        Link::Connected => ("Kraken Elite V2 connected", 0x5CCB8A),
-        Link::NotFound => ("Cooler not found", 0xE5705F),
-        Link::Failed => ("Connection problem", 0xE5705F),
-        Link::Searching => ("Looking for the cooler", MUTED),
-    };
+    sidebar(a, &mut w, &mut act, height);
     let u = &mut w.ui;
-    if u.draws(rc(0.0, 0.0, width, 62.0)) {
-        if w.icons[2] != 0 { u.c.icon(w.icons[2], rc(24.0, 18.0, 30.0, 30.0)); }
-        u.c.text(rc(65.0, 18.0, 300.0, 30.0), "Kraken Control", Font::Title, TEXT, Align::Left, false);
-    }
-    let nav_x = 65.0 + u.c.measure("Kraken Control", Font::Title, None).0 + 28.0;
-    if let Some(i) = u.segments(NAV, nav_x, 17.0, &["Home", "Devices", "Settings"], PAGES.iter().position(|p| *p == w.page)).0 {
-        w.page = PAGES[i];
-        (w.scroll, w.scroll_to) = (0.0, 0.0);
-        (w.fade, w.fade_soon) = (None, true);
-        u.used = true;
-    }
-    if u.draws(rc(0.0, 0.0, width, 62.0)) {
-        let tw = u.c.measure(text, Font::Normal, None).0;
-        let pill = rc(width - 24.0 - tw - 40.0, 17.0, tw + 40.0, 33.0);
-        u.c.round(pill, 16.5, BORDER, 1.0);
-        u.c.round(pill.grow(-1.0), 15.5, CARD, 1.0);
-        u.c.text(rc(pill.x + 26.0, 18.0, tw + 2.0, 30.0), text, Font::Normal, SOFT, Align::Left, false);
-        u.c.disc(pill.x + 15.0, 33.5, 7.0, dot);
-        u.c.disc(pill.x + 15.0, 33.5, 7.0, CARD);
-        u.c.round(rc(pill.x + 8.0, 26.5, 14.0, 14.0), 7.0, dot, 0.25);
-        u.c.disc(pill.x + 15.0, 33.5, 4.0, dot);
-    }
-    let mut top = 62.0;
+    let full = width - SIDEBAR;
+    let inner = (full - 2.0 * MARGIN).min(WIDEST);
+    let left = SIDEBAR + ((full - inner) / 2.0).floor();
+    let mut top = 0.0;
     let mut banner = match a.link {
-        _ if a.deep_only() => "The LT360 Vision's pump, fans and lights run from the motherboard, so set them in the BIOS or the motherboard's app. Here you can set its screen. Pump, Fans and Lighting are greyed out because they are for a Kraken Elite V2.".to_string(),
+        _ if a.deep_only() => String::new(),
         Link::NotFound if w.products.is_empty() => "Windows does not see any NZXT device on this PC. Check that this is the PC with the Kraken and that its USB cable is plugged into the motherboard.".to_string(),
         Link::NotFound => format!("Found NZXT device {}, but not the Kraken Elite V2 (1e71:3012). Please copy the diagnostic report below and send it.", w.products.iter().map(|p| format!("1e71:{p}")).collect::<Vec<_>>().join(", ")),
         Link::Failed => format!("{} Trying again every few seconds.", a.link_detail),
@@ -337,26 +318,28 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     if a.deep_link == Link::Failed { banner = format!("{}{}LT360 Vision: {}", banner, if banner.is_empty() { "" } else { "\n" }, a.deep_detail); }
     if w.cam { banner = format!("NZXT CAM is running and will fight this app for the cooler. Quit it from its tray icon and turn off its Start with Windows option.{}{banner}", if banner.is_empty() { "" } else { "\n" }); }
     if !banner.is_empty() {
-        let h = u.c.measure(&banner, Font::Normal, Some(width - 76.0)).1 + 20.0;
-        let r = rc(24.0, top, width - 48.0, h);
-        if u.draws(r) { u.c.round(r, 8.0, 0x3A2A17, 1.0); u.c.text(rc(38.0, top + 10.0, width - 76.0, h), &banner, Font::Normal, WARN, Align::Left, true); }
-        top += h + 14.0;
+        top += 16.0;
+        let h = u.c.measure(&banner, Font::Normal, Some(inner - 32.0)).1 + 22.0;
+        let r = rc(left, top, inner, h);
+        if u.draws(r) { u.c.round(r, 10.0, 0x3A2A17, 1.0); u.c.text(rc(left + 16.0, top + 11.0, inner - 32.0, h), &banner, Font::Normal, WARN, Align::Left, true); }
+        top += h;
     }
     if let Some(tag) = a.update.clone() {
-        let r = rc(24.0, top, width - 48.0, 46.0);
+        top += 16.0;
+        let r = rc(left, top, inner, 46.0);
         if u.draws(r) {
-            u.c.round(r, 8.0, 0x12313A, 1.0);
-            u.c.text(rc(38.0, top, width - 300.0, 46.0), &format!("Kraken Control {} is out.", tag.trim_start_matches('v')), Font::Normal, TEXT, Align::Left, false);
+            u.c.round(r, 10.0, PICKED, 1.0);
+            u.c.text(rc(left + 16.0, top, inner - 260.0, 46.0), &format!("Kraken Control {} is out.", tag.trim_start_matches('v')), Font::Normal, TEXT, Align::Left, false);
         }
         if u.button(GET_UPDATE, rc(r.right() - 214.0, top + 6.0, 110.0, 34.0), "Download", Some(PRIMARY)) { act = Act::GetUpdate; }
         if u.button(SKIP_UPDATE, rc(r.right() - 96.0, top + 6.0, 86.0, 34.0), "Not Now", Some(RAISED)) { act = Act::SkipUpdate; }
-        top += 46.0 + 14.0;
+        top += 46.0;
     }
 
     let y = height;
 
     // ---- the scrolling part ----
-    let view = rc(0.0, top, width, (y - top).max(0.0));
+    let view = rc(SIDEBAR, top, full, (y - top).max(0.0));
     w.view = view;
     let most = (w.content - view.h).max(0.0);
     if let Ev::Wheel(d) = ev { if u.over(view) { w.scroll_to = w.scroll_to.clamp(0.0, most) - d * 90.0; } }
@@ -380,11 +363,15 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     w.ui.set_view(view);
     w.live.clear();
     w.overlay = a.overlay_wanted();
+    w.dark = a.dark == Some(0);
+    let at = rc(left, origin + 24.0, inner, view.h);
     let bottom = match w.page {
-        Page::Home => home_page(a, &mut w, &mut act, origin, width),
-        Page::Devices => devices_page(a, &mut w, origin, width),
-        Page::Settings => settings_page(a, &mut w, &mut act, origin, width),
-    };
+        Page::Home => pages::home(a, &mut w, at),
+        Page::Screen => pages::screen(a, &mut w, &mut act, at),
+        Page::Cooling => pages::cooling(a, &mut w, &mut act, at),
+        Page::Lighting => pages::lighting(a, &mut w, &mut act, at),
+        Page::Settings => pages::settings(a, &mut w, &mut act, at),
+    } + 24.0;
     w.content = bottom - origin;
     if ev == Ev::Draw {
         let vp = w.ui.c.to_px(view);
@@ -425,403 +412,102 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     act
 }
 
-/// The cooler's screen, profiles, readings, pump, fans and lighting. Returns the lower end.
-fn home_page(a: &mut App, w: &mut Win, act: &mut Act, origin: f32, width: f32) -> f32 {
-    let (connected, deep) = (a.link == Link::Connected, a.deep_link == Link::Connected);
-    let left = screen_card(a, w, act, rc(24.0, origin, 330.0, 0.0));
-    let left = profiles_card(a, w, act, rc(24.0, left + 16.0, 330.0, 0.0)) + 12.0;
-
-    let (x, cw) = (370.0, width - 24.0 - 370.0);
-    let mut y = origin;
-    let mut temps = vec![];
-    if let Some(t) = a.cpu_now.temp.filter(|_| connected || deep) { temps.push(("CPU", format!("{t:.0} °C"))); }
-    if let Some(s) = a.status { temps.push(("Liquid", format!("{:.1} °C", s.liquid))); }
-    // Each reading in its own chip.
-    let mut cx = x;
-    for (name, value) in &temps {
-        let (nw, vw) = (w.ui.c.measure(name, Font::Normal, None).0, w.ui.c.measure("100.0 °C", Font::Medium, None).0);
-        let r = rc(cx, y, nw + vw + 40.0, 36.0);
-        if w.ui.draws(r) {
-            w.ui.c.round(r, 18.0, BORDER, 1.0);
-            w.ui.c.round(r.grow(-1.0), 17.0, CARD, 1.0);
-            w.ui.c.text(rc(r.x + 16.0, r.y, nw + 2.0, r.h), name, Font::Normal, MUTED, Align::Left, false);
-            w.ui.c.text(rc(r.x + nw + 26.0, r.y, vw + 2.0, r.h), value, Font::Medium, TEXT, Align::Left, false);
-        }
-        w.live.push(r);
-        cx += r.w + 10.0;
+/// How many devices answer, for the line at the top of a page and in the tray's panel, and its dot.
+pub fn connected_line(a: &App) -> (String, u32) {
+    let n = pages::devices(a, false).iter().filter(|d| d.connected).count();
+    let many = format!("{n} device{}", if n == 1 { "" } else { "s" });
+    match a.link {
+        _ if n > 0 && a.demo => (format!("{many}, demo"), LIVE),
+        _ if n > 0 => (format!("{many} connected"), ACCENT),
+        Link::Searching => ("Looking for devices".into(), MUTED),
+        Link::Failed => ("Connection problem".into(), BAD),
+        _ => ("No device connected".into(), BAD),
     }
-    if temps.is_empty() { w.live.push(rc(x, y, cw, 36.0)); }
-    y += 50.0;
-    if let Some(t) = a.cpu_note() { y += w.ui.note(x + 4.0, y, cw - 8.0, &t, WARN, Align::Left) + 12.0; }
-
-    // Only the screen of an LT360 Vision is connected to the PC, so the rest can't be used.
-    let greyed = a.deep_only();
-    let greyed_from = y;
-    w.ui.disabled = greyed;
-    for (i, ch) in [Channel::Pump, Channel::Fan].into_iter().enumerate() {
-        let mut now = a.status.map(|s| if i == 0 { format!("{} rpm · {}%", s.pump_rpm, s.pump_duty) } else { format!("{} rpm · {}%", s.fan_rpm, s.fan_duty) }).unwrap_or_default();
-        let lian_li = i == 1 && a.settings.lian_li;
-        match &a.hub {
-            Some(Err(_)) if lian_li => now = "Lian Li hub not found".into(),
-            None if lian_li && connected => now = "Looking for the hub".into(),
-            _ => {}
-        }
-        let s = if i == 0 { &mut a.settings.pump } else { &mut a.settings.fan };
-        let temp = if s.source == TempSource::Cpu { a.cpu } else { a.status.map(|s| s.liquid) };
-        let (h, changed) = speed_card(&mut w.ui, &mut w.live, &mut w.editors[i], rc(x, y, cw, 0.0), ch, s, &now, temp);
-        if changed { a.speed_soon(ch); }
-        if lian_li {
-            // The fans run from a Lian Li hub, chosen on the Devices page.
-            let fx = x + 18.0 + w.ui.c.measure("Fans", Font::Heading, None).0 + 12.0;
-            w.ui.label(rc(fx, y + 18.0, 200.0, 22.0), "via Lian Li hub", Font::Normal, MUTED, Align::Left);
-        }
-        y += h + 16.0;
-    }
-    y += lighting_card(a, w, act, rc(x, y, cw, 0.0)) + 12.0;
-    w.ui.disabled = false;
-    if greyed {
-        let r = rc(x - 2.0, greyed_from - 2.0, cw + 4.0, y - 12.0 - greyed_from + 4.0);
-        if w.ui.draws(r) { w.ui.c.round(r, 15.0, BACK, 0.62); }
-    }
-    y += w.ui.note(x + 4.0, y, cw - 8.0, "Drag a point to move it, double-click to add one, and right-click to remove one. The highest point of a curve is the fastest it will run.\n\nCPU curves need this app running. If it is closed, or the CPU temperature can't be read, the cooler follows its liquid temperature instead. Once the liquid reaches 59 °C, the pump and fans always run at 100% to keep the cooler safe.", MUTED, Align::Left) + 12.0;
-    y.max(left)
 }
 
-/// A device's name and, on the right, how it is doing.
-fn device_head(u: &mut Ui, x: f32, y: f32, iw: f32, name: &str, state: &str, dot: u32) {
-    u.label(rc(x, y, iw, 22.0), name, Font::Heading, TEXT, Align::Left);
-    let tw = u.c.measure(state, Font::Normal, None).0;
-    let r = rc(x + iw - tw - 2.0, y, tw + 2.0, 22.0);
-    u.label(r, state, Font::Normal, SOFT, Align::Left);
-    if u.draws(rc(r.x - 18.0, y, 12.0, 22.0)) { u.c.disc(r.x - 12.0, y + 11.0, 4.5, dot); }
-}
-
-const GOOD: u32 = 0x5CCB8A;
 const BAD: u32 = 0xE5705F;
+const IDLE_DOT: u32 = 0x4A525C;
 
-/// Each kind of device the app can run, with what it does and how it is doing. Returns the lower end.
-fn devices_page(a: &mut App, w: &mut Win, origin: f32, width: f32) -> f32 {
-    let cw = (width - 48.0).min(896.0);
-    let (x, iw) = (24.0 + 18.0, cw - 36.0);
-    let mut y = origin;
+/// The pages, the profiles and the devices connected, along the left edge.
+fn sidebar(a: &App, w: &mut Win, act: &mut Act, height: f32) {
     let u = &mut w.ui;
-    let demo = a.demo;
-    let link = |l: Link| match l {
-        Link::Connected if demo => ("Simulated", LIVE),
-        Link::Connected => ("Connected", GOOD),
-        Link::NotFound => ("Not Connected", MUTED),
-        Link::Failed => ("Connection Problem", BAD),
-        Link::Searching => ("Looking", MUTED),
-    };
-    let tall = |u: &Ui, t: &str| if t.is_empty() { 0.0 } else { u.c.measure(t, Font::Normal, Some(iw)).1 + 8.0 };
-
-    // NZXT Kraken Elite V2.
-    let (state, dot) = link(a.link);
-    let about = "Runs the screen, the pump, the fans on its fan header and the lighting.";
-    let now = a.status.map(|s| format!("Liquid {:.1} °C    Pump {} rpm    Fans {} rpm", s.liquid, s.pump_rpm, s.fan_rpm)).unwrap_or_default();
-    let detail = if a.link == Link::Failed { a.link_detail.clone() } else { String::new() };
-    let h = 18.0 + 22.0 + 10.0 + tall(u, about) + if now.is_empty() { 0.0 } else { 26.0 } + tall(u, &detail) + 10.0;
-    u.card(rc(24.0, y, cw, h));
-    device_head(u, x, y + 18.0, iw, "NZXT Kraken Elite V2", state, dot);
-    let mut iy = y + 50.0;
-    iy += u.note(x, iy, iw, about, MUTED, Align::Left) + 8.0;
-    if !now.is_empty() { let r = rc(x, iy, iw, 20.0); u.label(r, &now, Font::Medium, TEXT, Align::Left); w.live.push(r); iy += 26.0; }
-    if !detail.is_empty() { u.note(x, iy, iw, &detail, WARN, Align::Left); }
-    y += h + 16.0;
-
-    // Lian Li UNI FAN hub.
-    let on = a.settings.lian_li;
-    let (state, dot, detail) = match &a.hub {
-        _ if !on => ("Off", MUTED, String::new()),
-        Some(Ok(name)) => ("Connected", GOOD, name.clone()),
-        Some(Err(e)) => ("Not Found", BAD, e.clone()),
-        None => ("Looking", MUTED, String::new()),
-    };
-    let about = if on { "Lian Li: the fans on a UNI FAN hub (SL, AL, SL-INF or V2) follow the fan curve and the fans' lighting while this app runs. The hub plays the lighting effects itself, so they look a little different from the pump ring, and Test Lights leaves them alone. Close L-Connect first. When this app closes, the hub keeps the speed the liquid asks for at that moment." }
-        else { "Fans on a UNI FAN hub (SL, AL, SL-INF or V2) can follow the fan curve and the fans' lighting instead of the Kraken's fan header. The pump stays on the Kraken." };
-    let h = 18.0 + 22.0 + 14.0 + 22.0 + 12.0 + tall(u, &detail) + tall(u, about) + 10.0;
-    u.card(rc(24.0, y, cw, h));
-    device_head(u, x, y + 18.0, iw, "Lian Li UNI FAN Hub", state, dot);
-    let mut iy = y + 54.0;
-    let mut use_hub = on;
-    if u.checkbox(FAN_ON, x, iy, "Run the Fans From This Hub", &mut use_hub).0 { a.settings.lian_li = use_hub; a.fan_controller_changed(); }
-    iy += 34.0;
-    if !detail.is_empty() { iy += u.note(x, iy, iw, &detail, if a.hub.as_ref().is_some_and(|h| h.is_err()) { WARN } else { TEXT }, Align::Left) + 8.0; }
-    u.note(x, iy, iw, about, MUTED, Align::Left);
-    y += h + 16.0;
-
-    // DeepCool LT360 Vision.
-    let (state, dot) = link(a.deep_link);
-    let about = "Runs the screen only. Its pump, fans and lights are run by the motherboard, so set them in the BIOS or the motherboard's app.";
-    let detail = if a.deep_link == Link::Failed { a.deep_detail.clone() } else { String::new() };
-    let h = 18.0 + 22.0 + 10.0 + tall(u, about) + tall(u, &detail) + 10.0;
-    u.card(rc(24.0, y, cw, h));
-    device_head(u, x, y + 18.0, iw, "DeepCool LT360 Vision", state, dot);
-    let iy = y + 50.0 + u.note(x, y + 50.0, iw, about, MUTED, Align::Left) + 8.0;
-    if !detail.is_empty() { u.note(x, iy, iw, &detail, WARN, Align::Left); }
-    y += h + 12.0;
-    y
-}
-
-/// How the app behaves, and the screen's schedule. Returns the lower end.
-fn settings_page(a: &mut App, w: &mut Win, act: &mut Act, origin: f32, width: f32) -> f32 {
-    let cw = ((width - 48.0 - 16.0) / 2.0).min(440.0);
-    let left = general_card(a, w, act, rc(24.0, origin, cw, 0.0));
-    let right = schedule_card(a, w, act, rc(24.0 + cw + 16.0, origin, cw, 0.0));
-    left.max(right) + 12.0
-}
-
-/// What the screen shows, as the drop-down names it.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Show { Picture, Web, Designer, Temperature }
-/// Without a Kraken there is no liquid temperature, so the screen shows the CPU's.
-pub fn show_names(deep_only: bool) -> [&'static str; 4] { ["GIF or Image", "Web Integration", "LCD Designer", if deep_only { "CPU Temperature" } else { "Liquid Temperature" }] }
-
-/// The picture and everything about the cooler's screen. Returns its lower end.
-fn screen_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
-    let (x, iw) = (at.x + 18.0, at.w - 36.0);
-    let info = a.info.0.clone();
-    let ih = if info.is_empty() { 18.0 } else { w.ui.c.measure(&info, Font::Normal, Some(iw)).1.max(18.0) };
-    let show = a.showing();
-    let applied = matches!(a.settings.screen, LcdKind::Gif | LcdKind::Static);
-    let area = applied;
-    let saved = !a.settings.saved.is_empty();
-    let buttons = match show { Show::Picture => 1.0 + area as u8 as f32 + saved as u8 as f32, Show::Web | Show::Designer => 1.0, Show::Temperature => 0.0 };
-    let overlay_row = show == Show::Picture && applied && !w.wide;
-    let rows = if (show == Show::Picture && applied) || matches!(show, Show::Web | Show::Designer) { 3.0 } else { 2.0 } + overlay_row as u8 as f32;
-    let top = 0.0;
-    let pic_h = if w.wide { WIDE.1 + 12.0 } else { 270.0 };
-    let card = rc(at.x, at.y, at.w, 18.0 + top + pic_h + 12.0 + 18.0 + 3.0 + ih + 12.0 + 38.0 + buttons * 43.0 + 8.0 + rows * 38.0 + 14.0);
-    let picture = !w.preview.frames.is_empty();
-    w.ui.card(card);
-    let disc = if w.wide { rc(x, at.y + 18.0 + top, iw, pic_h) } else { rc(at.x + 30.0, at.y + 18.0 + top, 270.0, 270.0) };
-    w.picture_at = if w.wide { (disc.x + 6.0, disc.y + 6.0) } else { (disc.x + 13.0, disc.y + 13.0) };
-    if w.wide {
-        if w.ui.draws(disc) {
-            w.ui.c.round(disc, 13.0, 0x31373F, 1.0);
-            w.ui.c.round(disc.grow(-4.0), 10.0, 0, 1.0);
-            if picture { w.draw_picture(); } else {
-                // The temperature screen, as the LT360 Vision draws it.
-                let t = a.cpu_now.temp.map_or("--".into(), |t| format!("{t:.0}°"));
-                w.ui.c.text(rc(disc.x, disc.y + 22.0, disc.w, 20.0), "CPU", Font::Normal, MUTED, Align::Center, false);
-                w.ui.c.text(rc(disc.x, disc.y + 40.0, disc.w, 80.0), &t, Font::Huge, TEXT, Align::Center, false);
-                let mut d = vec![];
-                if let Some(s) = a.status { d.push(format!("Liquid {:.1} °C", s.liquid)); }
-                if let Some(p) = a.cpu_now.power { d.push(format!("{p:.0} W")); }
-                w.ui.c.text(rc(disc.x, disc.y + 122.0, disc.w, 22.0), &d.join("   "), Font::Medium, ACCENT, Align::Center, false);
-            }
+    let all = rc(0.0, 0.0, SIDEBAR, height);
+    if u.draws(all) {
+        u.c.fill(all, SIDE);
+        u.c.fill(rc(SIDEBAR - 1.0, 0.0, 1.0, height), 0x1C2026);
+    }
+    let (x, iw) = (12.0, SIDEBAR - 25.0);
+    let mut y = 18.0;
+    let mut go = None;
+    for (i, (page, name, icon)) in PAGES.into_iter().enumerate() {
+        let (id, r) = (NAV + i as u32, rc(x, y, iw, 44.0));
+        if u.press(id, r) { go = Some(page); }
+        if u.draws(r) {
+            let lit = u.hover(id, r);
+            let k = u.ease_in(EASE_OWN | id as u64, (w.page == page) as u8 as f32, 0.02, r);
+            if lit > 0.0 { u.c.round(r, 10.0, 0x171B20, lit); }
+            if k > 0.0 { u.c.round(r, 10.0, 0x1A2F34, k); }
+            let color = mix(mix(SOFT, TEXT, lit), ON_PICKED, k);
+            u.icon(icon, rc(r.x + 14.0, r.y + 12.0, 20.0, 20.0), color);
+            u.c.text(rc(r.x + 46.0, r.y, r.w - 50.0, r.h), name, Font::Medium, color, Align::Left, false);
+            u.ring(id, r, 10.0);
         }
-        if !picture { w.live.push(disc); }
-    } else if w.ui.draws(disc) {
-        w.ui.c.round(disc, 135.0, 0x31373F, 1.0);
-        w.ui.c.round(disc.grow(-5.0), 130.0, RING_BACK, 1.0);
-        if picture { w.draw_picture(); } else {
-            let t = a.status.map_or("--".into(), |s| format!("{:.0}", s.liquid));
-            w.ui.c.text(rc(disc.x, disc.y + 78.0, 270.0, 80.0), &t, Font::Huge, TEXT, Align::Center, false);
-            w.ui.c.text(rc(disc.x, disc.y + 162.0, 270.0, 20.0), "Liquid °C", Font::Normal, MUTED, Align::Center, false);
+        y += 48.0;
+    }
+
+    // From the lower end up: the devices, then as many profiles as fit.
+    let found: Vec<pages::Device> = pages::devices(a, false).into_iter().filter(|d| d.connected || d.problem).collect();
+    let rows = found.len().max(1) as f32;
+    let mut dy = height - 16.0 - rows * 22.0;
+    let devices_top = dy - 12.0;
+    if u.draws(rc(x, devices_top, iw, height - devices_top)) { u.c.fill(rc(x, devices_top, iw, 1.0), 0x1C2026); }
+    let lines: Vec<(String, u32)> = if found.is_empty() { vec![(connected_line(a).0, IDLE_DOT)] } else { found.iter().map(|d| (d.short.clone(), if d.problem { BAD } else { ACCENT })).collect() };
+    for (name, dot) in lines {
+        if u.draws(rc(x, dy, iw, 22.0)) { u.c.disc(x + 9.5, dy + 11.5, 3.5, dot); }
+        u.label(rc(x + 21.0, dy, iw - 21.0, 22.0), &name, Font::Fine, MUTED, Align::Left);
+        dy += 22.0;
+    }
+
+    let names: Vec<&str> = a.settings.profiles.iter().map(|p| p.name.as_str()).collect();
+    const ROW: f32 = 42.0;
+    const HEAD: f32 = 32.0;
+    let room = ((devices_top - 14.0 - y - HEAD) / ROW).floor().max(0.0) as usize;
+    let shown = if names.len() <= room { names.len() } else { room.saturating_sub(1) };
+    // One row for a button: to save the first profile, or to reach those that do not fit.
+    let button = if names.is_empty() { Some("Save Current\u{2026}") } else if shown < names.len() { Some("All Profiles\u{2026}") } else { None }.filter(|_| room > 0);
+    let mut py = devices_top - 14.0 - (shown + button.is_some() as usize) as f32 * ROW - HEAD;
+    let mut menu = None;
+    u.label(rc(x + 6.0, py, 100.0, 24.0), "PROFILE", Font::Small, DIM, Align::Left);
+    let more = rc(x + iw - 30.0, py, 30.0, 24.0);
+    if u.press(PROFILE_MENU, more) { menu = Some(more); }
+    if u.draws(more) {
+        let lit = u.hover(PROFILE_MENU, more);
+        if lit > 0.0 { u.c.round(more, 7.0, RAISED, lit); }
+        u.icon(Icon::More, rc(more.x + 7.0, more.y + 4.0, 16.0, 16.0), mix(MUTED, TEXT, lit));
+        u.ring(PROFILE_MENU, more, 7.0);
+    }
+    py += HEAD;
+    for (i, name) in names.iter().take(shown).enumerate() {
+        let (id, r) = (PROFILES + i as u32, rc(x, py, iw, 38.0));
+        let on = *name == a.settings.profile;
+        if u.press(id, r) { *act = Act::UseProfile(i); }
+        if u.draws(r) {
+            let lit = u.hover(id, r);
+            let k = u.ease_in(EASE_OWN | id as u64, on as u8 as f32, 0.02, r);
+            if lit > 0.0 { u.c.round(r, 8.0, 0x171B20, lit); }
+            if k > 0.0 { u.c.round(r, 8.0, PICKED_EDGE, k); u.c.round(r.grow(-1.0), 7.0, mix(SIDE, CARD, k), k); }
+            u.c.disc(r.x + 16.0, r.y + 19.0, 4.0, mix(IDLE_DOT, ACCENT, k));
+            u.c.text(rc(r.x + 30.0, r.y, r.w - 36.0, r.h), name, Font::Normal, mix(mix(MUTED, TEXT, lit), TEXT, k), Align::Left, false);
+            u.ring(id, r, 8.0);
         }
+        py += ROW;
     }
-    if !picture && !w.wide { w.live.push(rc(disc.x + 60.0, disc.y + 78.0, 150.0, 80.0)); }
-    if picture && w.overlay && !w.wide { w.live.push(rc(w.picture_at.0 + 20.0, w.picture_at.1 + 150.0, PICTURE - 40.0, 70.0)); }
-
-    let wide = w.wide;
-    let u = &mut w.ui;
-    let mut y = disc.bottom() + 12.0;
-    let web_name = crate::web::address_shown(&a.settings.web);
-    let name = match a.settings.screen {
-        LcdKind::None | LcdKind::Temperature => "",
-        LcdKind::Web if kraken::layout::is_designer(&a.settings.web) => "LCD Designer",
-        LcdKind::Web => &web_name,
-        _ => a.settings.media.rsplit(['\\', '/']).next().unwrap_or(""),
-    };
-    u.label(rc(x, y, iw, 18.0), name, Font::Normal, TEXT, Align::Center);
-    y += 21.0;
-    if !info.is_empty() { u.note(x, y, iw, &info, if a.info.1 { 0xF09A8C } else { MUTED }, Align::Center); }
-    y += ih + 4.0;
-    if let Some(p) = a.progress {
-        let r = rc(x, y, iw, 4.0);
-        if u.draws(r) { u.c.round(r, 2.0, RAISED, 1.0); u.c.round(rc(x, y, iw * p as f32, 4.0), 2.0, ACCENT, 1.0); }
+    if let Some(t) = button {
+        let r = rc(x, py, iw, 38.0);
+        if u.quiet_button(PROFILE_MENU + 1, r, t) { menu = Some(r); }
     }
-    y += 8.0;
-
-    let label = |u: &mut Ui, y: f32, t: &str| u.label(rc(x, y, 84.0, 32.0), t, Font::Normal, MUTED, Align::Left);
-    // A drop-down: a button that opens a menu under itself.
-    label(u, y + 2.0, "Show");
-    let r = rc(x + 84.0, y, iw - 84.0, 35.0);
-    if u.button(MENU, r, "", Some(RAISED)) && !a.picking { *act = Act::ShowMenu(u.c.to_px(r)); }
-    u.label(rc(r.x + 14.0, r.y, r.w - 40.0, r.h), show_names(a.deep_only())[show as usize], Font::Normal, TEXT, Align::Left);
-    u.label(rc(r.right() - 30.0, r.y, 20.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
-    y += 35.0 + 8.0;
-    match show {
-        Show::Picture => {
-            if u.button(CHOOSE, rc(x, y, iw, 35.0), "Choose GIF, Image or Video", Some(PRIMARY)) && !a.picking { *act = Act::ChooseFile; }
-            let mut by = y + 43.0;
-            if area {
-                if u.button(AREA, rc(x, by, iw, 35.0), "Position and Size", Some(RAISED)) && !a.picking { *act = Act::ChooseArea; }
-                by += 43.0;
-            }
-            if saved {
-                label(u, by + 2.0, "Saved");
-                let r = rc(x + 84.0, by, iw - 84.0, 35.0);
-                if u.button(SAVED, r, "", Some(RAISED)) && !a.picking { *act = Act::SavedMenu(u.c.to_px(r)); }
-                let n = a.settings.saved.len();
-                u.label(rc(r.x + 14.0, r.y, r.w - 40.0, r.h), &format!("{n} {}", if n == 1 { "Picture" } else { "Pictures" }), Font::Normal, TEXT, Align::Left);
-                u.label(rc(r.right() - 30.0, r.y, 20.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
-            }
-        }
-        Show::Web => { if u.button(WEB, rc(x, y, iw, 35.0), "Choose Web Page", Some(PRIMARY)) { *act = Act::WebPage; } }
-        Show::Designer => { if u.button(WEB, rc(x, y, iw, 35.0), "Open Designer", Some(PRIMARY)) { *act = Act::OpenDesigner; } }
-        Show::Temperature => {}
-    }
-    y += buttons * 43.0 + 8.0;
-
-    let mut fill = None;
-    if matches!(show, Show::Web | Show::Designer) {
-        label(u, y, "Frame Rate");
-        let names: Vec<String> = crate::web::FRAME_RATES.iter().map(|n| n.to_string()).collect();
-        let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-        let now = crate::web::FRAME_RATES.iter().position(|&n| n == a.settings.web_fps);
-        if let Some(i) = u.segments(RATE, x + 84.0, y, &names, now).0 { *act = Act::FrameRate(crate::web::FRAME_RATES[i]); }
-        y += 38.0;
-    }
-    if show == Show::Picture && applied {
-        label(u, y, "Scale");
-        let chosen = if a.settings.area.is_some() { None } else { Some(!a.settings.fill as usize) };
-        fill = u.segments(FILL, x + 84.0, y, &["Fill", "Fit"], chosen).0;
-        y += 38.0;
-        if !wide {
-            label(u, y, "Overlay");
-            if let Some(i) = u.segments(OVERLAY, x + 84.0, y, &["Off", "CPU and GPU Temps"], Some(a.settings.overlay as usize)).0 { *act = Act::Overlay(i == 1); }
-            y += 38.0;
-        }
-    }
-    label(u, y, "Rotation");
-    let turn = u.segments(TURN, x + 84.0, y, &["0°", "90°", "180°", "270°"], Some(a.turns() as usize & 3)).0;
-    label(u, y + 38.0, "Brightness");
-    let mut b = a.brightness();
-    let dimmed = u.slider(BRIGHT, rc(x + 84.0, y + 38.0, iw - 126.0, 32.0), 0, 100, 10, &mut b);
-    u.label(rc(x + iw - 42.0, y + 38.0, 42.0, 32.0), &format!("{b}%"), Font::Normal, TEXT, Align::Right);
-
-    if dimmed {
-        a.settings.brightness = b;
-        a.send_panel();
-        a.save_soon();
-    }
-    if let Some(i) = fill { *act = Act::Fill(i == 0); }
-    if let Some(i) = turn { *act = Act::Turn(i as i32); }
-    card.bottom()
-}
-
-/// How the app itself behaves. Returns its lower end.
-fn general_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
-    let (x, iw) = (at.x + 18.0, at.w - 36.0);
-    let hidden = "The tray icon is hidden. To open this window again, start Kraken Control once more. It will not start twice.";
-    let note = if a.settings.show_tray { 0.0 } else { w.ui.c.measure(hidden, Font::Normal, Some(iw)).1 + 10.0 };
-    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + 5.0 * 36.0 + note + 14.0 + 35.0 + 12.0 + 18.0 + 16.0);
-    let u = &mut w.ui;
-    u.card(card);
-    let mut y = at.y + 18.0;
-    u.label(rc(x, y, iw, 22.0), "General", Font::Heading, TEXT, Align::Left);
-    y += 36.0;
-    let mut on = w.autostart;
-    if u.checkbox(AUTOSTART, x, y, "Start with Windows", &mut on).0 && !a.demo {
-        autostart::set(&a.exe, on);
-        w.autostart = autostart::is_on(&a.exe); // shows the truth if Windows refused
-    }
-    y += 36.0;
-    if u.checkbox(KEEP, x, y, "Keep Running When Closed", &mut a.settings.keep_running).0 { a.save_soon(); }
-    y += 36.0;
-    if u.checkbox(TRAY, x, y, "Show Tray Icon", &mut a.settings.show_tray).0 { a.save_soon(); *act = Act::Tray; }
-    y += 36.0;
-    if note > 0.0 { u.note(x, y, iw, hidden, WARN, Align::Left); y += note; }
-    if u.checkbox(UPDATES, x, y, "Check for Updates", &mut a.settings.check_updates).0 { a.save_soon(); if !a.settings.check_updates { a.update = None; } }
-    y += 36.0;
-    if u.checkbox(LOG, x, y, "Keep a Diagnostic Log", &mut a.settings.log).0 {
-        a.save_soon();
-        kraken::util::LOGGING.store(a.settings.log, std::sync::atomic::Ordering::Relaxed);
-        if a.settings.log { kraken::util::log("Diagnostic log turned on"); } else { let _ = std::fs::remove_file(kraken::util::log_path()); }
-    }
-    y += 36.0 + 14.0;
-    let qw = 80.0;
-    if u.button(REPORT, rc(x, y, iw - qw - 10.0, 35.0), w.report_label, Some(RAISED)) { *act = Act::CopyReport; }
-    if u.button(QUIT, rc(x + iw - qw, y, qw, 35.0), "Quit", Some(RAISED)) { *act = Act::Quit; }
-    y += 35.0 + 12.0;
-    u.label(rc(x, y, iw, 18.0), &format!("Version {}", kraken::VERSION), Font::Small, MUTED, Align::Left);
-    card.bottom()
-}
-
-/// The cooler's screen at night and while nobody uses the PC. Returns its lower end.
-fn schedule_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
-    let (x, iw) = (at.x + 18.0, at.w - 36.0);
-    let night = a.settings.night;
-    let about = "Dims or turns off the cooler's screen at night, or when the PC is not used for a while.";
-    let ah = w.ui.c.measure(about, Font::Normal, Some(iw)).1;
-    let rows = if night.mode == NightMode::Never { 2.0 } else { 3.0 };
-    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + ah + 14.0 + rows * 38.0 + 12.0);
-    let u = &mut w.ui;
-    u.card(card);
-    let mut y = at.y + 18.0;
-    u.label(rc(x, y, iw, 22.0), "Screen Schedule", Font::Heading, TEXT, Align::Left);
-    y += 36.0;
-    y += u.note(x, y, iw, about, MUTED, Align::Left) + 14.0;
-    let label = |u: &mut Ui, y: f32, t: &str| u.label(rc(x, y, 84.0, 32.0), t, Font::Normal, MUTED, Align::Left);
-    label(u, y, "At Night");
-    let modes = [NightMode::Never, NightMode::Dim, NightMode::Off];
-    if let Some(i) = u.segments(NIGHT, x + 84.0, y, &["Stay On", "Dim", "Turn Off"], modes.iter().position(|m| *m == night.mode)).0 {
-        a.settings.night.mode = modes[i];
-        a.schedule_changed();
-    }
-    y += 38.0;
-    if night.mode != NightMode::Never {
-        label(u, y, "From");
-        for (i, (id, hour)) in [(FROM, night.from), (TO, night.to)].into_iter().enumerate() {
-            let r = rc(x + 84.0 + i as f32 * 120.0, y, 92.0, 32.0);
-            if u.button(id, r, "", Some(RAISED)) { *act = Act::HourMenu(i == 0, u.c.to_px(r)); }
-            u.label(rc(r.x + 12.0, r.y, r.w - 30.0, r.h), &format!("{hour:02}:00"), Font::Normal, TEXT, Align::Left);
-            u.label(rc(r.right() - 26.0, r.y, 18.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
-        }
-        u.label(rc(x + 84.0 + 92.0, y, 28.0, 32.0), "to", Font::Normal, MUTED, Align::Center);
-        y += 38.0;
-    }
-    label(u, y, "When Idle");
-    const IDLE_MINUTES: [u32; 3] = [0, 10, 30];
-    if let Some(i) = u.segments(IDLE, x + 84.0, y, &["Stay On", "Off in 10 Min", "Off in 30 Min"], IDLE_MINUTES.iter().position(|m| *m == a.settings.idle_off)).0 {
-        a.settings.idle_off = IDLE_MINUTES[i];
-        a.schedule_changed();
-    }
-    card.bottom()
-}
-
-/// Saved profiles, and the apps that switch to them. Returns its lower end.
-fn profiles_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
-    let (x, iw) = (at.x + 18.0, at.w - 36.0);
-    let s = &a.settings;
-    let note = match &a.auto {
-        Some(au) => format!("{} is running. Switches back when it closes.", au.app),
-        None if s.rules.is_empty() => "Switch profiles here or from the tray icon. An app can also switch the profile or picture while it runs.".to_string(),
-        None => "Switches while one of these apps runs, and switches back when it closes.".to_string(),
-    };
-    let nh = w.ui.c.measure(&note, Font::Normal, Some(iw)).1;
-    let card = rc(at.x, at.y, at.w, 18.0 + 22.0 + 14.0 + 2.0 * 43.0 + nh + 4.0 + 16.0);
-    let u = &mut w.ui;
-    u.card(card);
-    let mut y = at.y + 18.0;
-    u.label(rc(x, y, iw, 22.0), "Profiles", Font::Heading, TEXT, Align::Left);
-    y += 36.0;
-    let label = |u: &mut Ui, y: f32, t: &str| u.label(rc(x, y + 2.0, 84.0, 32.0), t, Font::Normal, MUTED, Align::Left);
-    let rules = match s.rules.len() { 0 => "None".to_string(), 1 => s.rules[0].app.clone(), n => format!("{n} Apps") };
-    let profile = if s.profiles.is_empty() { "Save Current…".to_string() } else if s.profile.is_empty() { "Choose…".to_string() } else { s.profile.clone() };
-    for (id, name, text) in [(PROFILE, "Profile", profile), (RULES, "Apps", rules)] {
-        label(u, y, name);
-        let r = rc(x + 84.0, y, iw - 84.0, 35.0);
-        if u.button(id, r, "", Some(RAISED)) && !a.picking { *act = if id == PROFILE { Act::ProfileMenu(u.c.to_px(r)) } else { Act::RulesMenu(u.c.to_px(r)) }; }
-        if id == RULES { w.rules_at = u.c.to_px(r); }
-        u.label(rc(r.x + 14.0, r.y, r.w - 40.0, r.h), &text, Font::Normal, TEXT, Align::Left);
-        u.label(rc(r.right() - 30.0, r.y, 20.0, r.h), "▾", Font::Normal, SOFT, Align::Center);
-        y += 43.0;
-    }
-    u.note(x, y + 2.0, iw, &note, MUTED, Align::Left);
-    card.bottom()
+    if let Some(r) = menu.filter(|_| !a.picking) { *act = Act::ProfileMenu(u.c.to_px(r)); }
+    if let Some(p) = go { if p != w.page { w.go(p); } }
 }
 
 use crate::menu::{self, check, grey, item, Entry};
@@ -894,223 +580,15 @@ pub fn hour_menu(owner: H, at: RECT, now: u32) -> Option<u32> {
     match menu_at(owner, m, at) { 0 => None, n => Some((n - 100) as u32) }
 }
 
-/// Opens the drop-down's menu under it and returns the choice.
-pub fn show_menu(owner: H, at: RECT, now: Show, deep_only: bool) -> Option<Show> {
-    let m = show_names(deep_only).iter().enumerate().map(|(i, n)| check(i + 1, n.to_string(), i == now as usize)).collect();
-    [Show::Picture, Show::Web, Show::Designer, Show::Temperature].get(menu_at(owner, m, at).wrapping_sub(1)).copied()
-}
-/// What was picked in the menu of saved pictures.
-pub enum SavedChoice { Show(usize), Forget(usize) }
-
-/// Opens the menu of saved pictures under its button and returns the choice.
-pub fn saved_menu(owner: H, at: RECT, saved: &[kraken::settings::Saved], now: &str) -> Option<SavedChoice> {
-    let mut m = vec![];
-    let mut forget = vec![];
-    for (i, s) in saved.iter().enumerate() {
-        let name = s.path.rsplit(['\\', '/']).next().unwrap_or(&s.path).to_string();
-        let gone = !std::path::Path::new(&s.path).is_file();
-        m.push(if gone { grey(format!("{name} (missing)")) } else { check(i + 1, name.clone(), s.path.eq_ignore_ascii_case(now)) });
-        forget.push(item(100 + i, name));
-    }
-    m.push(Entry::Sep);
-    m.push(Entry::Sub("Remove From Saved".into(), forget));
-    match menu_at(owner, m, at) { 0 => None, c @ 1..100 => Some(SavedChoice::Show(c - 1)), c => Some(SavedChoice::Forget(c - 100)) }
+/// How the pump or the fans run, for one of them alone.
+pub fn mode_menu(owner: H, at: RECT, now: SpeedMode) -> Option<SpeedMode> {
+    const MODES: [(SpeedMode, &str); 5] = [(SpeedMode::Quiet, "Silent"), (SpeedMode::Balanced, "Balanced"), (SpeedMode::Performance, "Performance"), (SpeedMode::Custom, "Custom"), (SpeedMode::Fixed, "Fixed Speed")];
+    let m = MODES.iter().enumerate().map(|(i, (m, n))| check(i + 1, *n, *m == now)).collect();
+    MODES.get(menu_at(owner, m, at).wrapping_sub(1)).map(|m| m.0)
 }
 
-fn speed_card(u: &mut Ui, live: &mut Vec<Rc>, e: &mut Editor, at: Rc, ch: Channel, s: &mut Speed, now: &str, temp: Option<f64>) -> (f32, bool) {
-    const MODES: [SpeedMode; 5] = [SpeedMode::Quiet, SpeedMode::Balanced, SpeedMode::Performance, SpeedMode::Custom, SpeedMode::Fixed];
-    let base = if ch == Channel::Pump { PUMP } else { FAN };
-    let fixed = s.mode == SpeedMode::Fixed;
-    let card = rc(at.x, at.y, at.w, 96.0 + 18.0 + if fixed { 50.0 } else { 150.0 });
-    let (x, iw) = (at.x + 18.0, at.w - 36.0);
-    let mut changed = false;
-    u.card(card);
-    u.label(rc(x, at.y + 18.0, 200.0, 22.0), if ch == Channel::Pump { "Pump" } else { "Fans" }, Font::Heading, TEXT, Align::Left);
-    let r = rc(x + iw - 200.0, at.y + 18.0, 200.0, 22.0);
-    u.label(r, now, Font::Medium, MUTED, Align::Right);
-    live.push(r);
-    let y = at.y + 52.0;
-    let mode = MODES.iter().position(|m| *m == s.mode);
-    if let Some(i) = u.segments(base, x, y, &["Quiet", "Balanced", "Performance", "Custom", "Fixed"], mode).0 { s.choose(ch, MODES[i]); changed = true; }
-    if !fixed {
-        let names = ["CPU", "Liquid"];
-        let w = names.iter().map(|t| u.c.measure(t, Font::Normal, None).0 + 22.0).sum::<f32>() + 4.0;
-        let fw = u.c.measure("Follows", Font::Normal, None).0 + 10.0;
-        u.label(rc(x + iw - w - fw, y, fw, 32.0), "Follows", Font::Normal, MUTED, Align::Left);
-        if let Some(i) = u.segments(base + 10, x + iw - w, y, &names, Some((s.source == TempSource::Liquid) as usize)).0 {
-            s.source = if i == 0 { TempSource::Cpu } else { TempSource::Liquid };
-            changed = true;
-        }
-    }
-    let r = rc(x, at.y + 96.0, iw, if fixed { 50.0 } else { 150.0 });
-    if fixed {
-        u.label(rc(r.x, r.y, 100.0, r.h), "Speed", Font::Normal, MUTED, Align::Left);
-        changed |= u.slider(base + 20, rc(r.x + 100.0, r.y, r.w - 156.0, r.h), ch.min_duty(), 100, 5, &mut s.fixed);
-        u.label(rc(r.right() - 48.0, r.y, 48.0, r.h), &format!("{}%", s.fixed), Font::Normal, TEXT, Align::Right);
-        return (card.h, changed);
-    }
-
-    let cpu = s.source == TempSource::Cpu;
-    (e.w, e.h, e.max_t) = (r.w as f64, r.h as f64, if cpu { curve::MAX_CPU } else { curve::CRITICAL });
-    e.points = if cpu { s.cpu_curve(ch) } else { s.liquid_curve(ch) };
-    e.max_duty = 100;
-    let id = base + 30;
-    let p = ((u.mouse.0 - r.x) as f64, (u.mouse.1 - r.y) as f64);
-    let over = u.grab(id, r, Cursor::Arrow);
-    let before = (e.drag, e.hover);
-    let mut edited = match u.ev {
-        Ev::Down | Ev::Double if over => e.press(p, u.ev == Ev::Double),
-        Ev::Right if over => e.remove_at(p),
-        Ev::Move if over || u.active == id => e.move_to(p),
-        Ev::Move => { e.hover = None; false }
-        Ev::Up => { e.drag = None; false }
-        _ => false,
-    };
-    if u.active != id { e.drag = None; }
-    if (over && e.hover.is_some()) || e.drag.is_some() { u.cursor = Cursor::Hand; }
-    if edited {
-        // Shaping a preset turns it into the custom curve.
-        s.choose(ch, SpeedMode::Custom);
-        if cpu { s.cpu_custom = e.points.clone() } else { s.custom = e.points.clone() }
-    }
-    edited |= changed;
-    if before != (e.drag, e.hover) { u.used = true; }
-    live.push(r);
-    if u.draws(r) { draw_curve(u, e, r, temp); }
-    (card.h, edited)
-}
-
-fn draw_curve(u: &mut Ui, e: &Editor, r: Rc, now: Option<f64>) {
-    let at = |t: f64, d: f64| { let p = e.screen(t, d); (r.x + p.0 as f32, r.y + p.1 as f32) };
-    // The safety rule (100 % from the end of the axis on) is left out of the drawing.
-    let duty = |t: f64| curve::duty_at(&e.points, t, e.min_duty, e.max_t + 1.0) as f64;
-    u.c.round(r, 10.0, 0x101317, 1.0);
-    let (x0, x1, base) = (at(curve::MIN_TEMP, 0.0).0, at(e.max_t, 0.0).0, at(0.0, 0.0).1);
-    for d in [0, 50, 100] {
-        let y = at(0.0, d as f64).1;
-        u.c.fill(rc(x0, y, x1 - x0, 1.0), RAISED);
-        u.c.text(rc(r.x, y - 8.0, Editor::LEFT as f32 - 6.0, 16.0), &format!("{d}%"), Font::Small, MUTED, Align::Right, false);
-    }
-    for t in (20..=e.max_t as i32).step_by(10) {
-        let (x, y) = at(t as f64, 100.0);
-        u.c.fill(rc(x, y, 1.0, base - y), RAISED);
-        u.c.text(rc(x - 20.0, base + 4.0, 40.0, 16.0), &format!("{t}°"), Font::Small, MUTED, Align::Center, false);
-    }
-    let pts: Vec<(f32, f32)> = (curve::MIN_TEMP as i32..=e.max_t as i32).map(|t| at(t as f64, duty(t as f64))).collect();
-    u.c.under(&pts, base, ACCENT, 0.13);
-    for p in pts.windows(2) { u.c.line(p[0], p[1], 2.0, ACCENT); }
-    if let Some(t) = now {
-        let t = t.clamp(curve::MIN_TEMP, e.max_t);
-        let (x, mut y) = at(t, 100.0);
-        while y < base { u.c.fill(rc(x - 0.75, y, 1.5, 3.0f32.min(base - y)), LIVE); y += 6.0; }
-        let p = at(t, duty(t));
-        u.c.disc(p.0, p.1, 4.0, LIVE);
-    }
-    for (i, p) in e.points.iter().enumerate() {
-        let on = e.drag.or(e.hover) == Some(i);
-        let (x, y) = at(p.temp, p.duty);
-        let k = if on { 7.0 } else { 6.0 };
-        u.c.disc(x, y, k, ACCENT);
-        if !on { u.c.disc(x, y, k - 2.0, 0x101317); continue; }
-        let t = format!("{}% at {} °C", p.duty, p.temp);
-        let tw = u.c.measure(&t, Font::Small, None).0 + 4.0;
-        let tx = (x - tw / 2.0).clamp(r.x + Editor::LEFT as f32, r.right() - Editor::RIGHT as f32 - tw);
-        u.c.text(rc(tx, if y - r.y > 36.0 { y - 26.0 } else { y + 10.0 }, tw, 16.0), &t, Font::Small, 0xFFFFFF, Align::Center, false);
-    }
-}
-
-const ROW: f32 = 42.0;
-
-fn light_height(l: &Light) -> f32 { 32.0 + ROW * (l.uses_colors() as u8 + l.animated() as u8 + (l.uses_colors() || l.animated()) as u8) as f32 }
-
-fn lighting_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
-    let (x, iw) = (at.x + 18.0, at.w - 36.0);
-    let problem = match a.lights {
-        Some((0, 0)) => "The cooler reports no RGB lights.",
-        Some((0, _)) => "The cooler reports no lights on the pump, only on the fans.",
-        Some((_, 0)) if a.settings.lian_li => "",
-        Some((_, 0)) => "The cooler reports no RGB fans. Fans connected to the motherboard or another controller cannot be controlled here.",
-        _ => "",
-    };
-    let u = &mut w.ui;
-    let tall = |u: &Ui, t: &str, gap: f32| if t.is_empty() { 0.0 } else { u.c.measure(t, Font::Normal, Some(iw)).1 + gap };
-    let s = &mut a.settings;
-    let mut h = 18.0 + 22.0 + 12.0 + 22.0 + 14.0 + 18.0 + 8.0 + light_height(&s.ring_light) + 16.0 + 35.0 + 18.0;
-    if !s.lights_together { h += 18.0 + 18.0 + 8.0 + light_height(&s.fan_light); }
-    h += tall(u, w.test_note, 10.0) + tall(u, problem, 12.0);
-    let card = rc(at.x, at.y, at.w, h);
-    u.card(card);
-    let mut y = at.y + 18.0;
-    u.label(rc(x, y, iw, 22.0), "Lighting", Font::Heading, TEXT, Align::Left);
-    y += 34.0;
-    let mut changed = u.checkbox(TOGETHER, x, y, "Use the Same Lighting for the Pump and Fans", &mut s.lights_together).0;
-    y += 36.0;
-    u.label(rc(x, y, iw, 18.0), if s.lights_together { "Pump Ring and Fans" } else { "Pump Ring" }, Font::Normal, MUTED, Align::Left);
-    y += 26.0;
-    changed |= light_rows(u, act, RING_LIGHT, x, y, iw, &mut s.ring_light);
-    y += light_height(&s.ring_light);
-    if !s.lights_together {
-        u.label(rc(x, y + 18.0, iw, 18.0), "Fans", Font::Normal, MUTED, Align::Left);
-        y += 44.0;
-        changed |= light_rows(u, act, FAN_LIGHT, x, y, iw, &mut s.fan_light);
-        y += light_height(&s.fan_light);
-    }
-    y += 16.0;
-    if u.button(TEST, rc(x, y, 100.0, 35.0), "Test Lights", Some(RAISED)) {
-        let none = s.ring_light.mode == Mode::Unchanged && s.fan_lighting().mode == Mode::Unchanged;
-        w.test_note = if none { "Choose an effect first. The app only changes lights you have set." }
-            else { "For 30 seconds the pump ring shows four equal quarters: red, green, blue, white. The fans are red, green and blue, each with one white light." };
-        if !none { a.worker.test_lights(); }
-    }
-    y += 35.0;
-    if !w.test_note.is_empty() { y += 10.0 + u.note(x, y + 10.0, iw, w.test_note, MUTED, Align::Left); }
-    if !problem.is_empty() { u.note(x, y + 12.0, iw, problem, WARN, Align::Left); }
-    if changed { a.lights_changed(); }
-    h
-}
-
-fn light_rows(u: &mut Ui, act: &mut Act, id: u32, x: f32, mut y: f32, w: f32, l: &mut Light) -> bool {
-    const MODES: [Mode; 6] = [Mode::Unchanged, Mode::Off, Mode::Solid, Mode::Breathing, Mode::Fade, Mode::Rainbow];
-    const PACES: [Pace; 3] = [Pace::Slow, Pace::Normal, Pace::Fast];
-    let mut changed = false;
-    let before = l.clone(); // the rows drawn below still belong to this
-    if let Some(i) = u.segments(id, x, y, &["Don't Change", "Off", "Solid", "Breathing", "Fade", "Rainbow"], MODES.iter().position(|m| *m == l.mode)).0 { l.choose(MODES[i]); changed = true; }
-    y += ROW;
-    let label = |u: &mut Ui, y: f32, t: &str| u.label(rc(x, y, 84.0, 32.0), t, Font::Normal, MUTED, Align::Left);
-    if before.uses_colors() {
-        label(u, y, "Colors");
-        let mut at = x + 84.0;
-        for i in 0..before.shown() {
-            let (one, r, color) = (id + 20 + i as u32, rc(at, y + 1.0, 30.0, 30.0), before.colors[i]);
-            if u.press(one, r) { *act = Act::Color { fans: id == FAN_LIGHT, index: Some(i), color }; }
-            let remove = (u.ev == Ev::Right && u.over(r)) || (u.focus == one && u.key() == Some(VK_DELETE));
-            if remove && before.removable() && !changed { l.colors.remove(i); changed = true; }
-            if u.draws(r) {
-                u.c.disc(at + 15.0, y + 16.0, 12.0, color);
-                u.c.outline(r.grow(-3.0), 12.0, 1.5, 0xFFFFFF, if u.hot == one { 0.8 } else { 0.35 });
-                u.ring(one, r, 15.0);
-            }
-            at += 35.0;
-        }
-        if l.mode != Mode::Solid && before.shown() < light::MAX_COLORS {
-            if u.button(id + 19, rc(at + 2.0, y + 1.0, 48.0, 30.0), "Add", Some(RAISED)) { *act = Act::Color { fans: id == FAN_LIGHT, index: None, color: *before.colors.last().unwrap_or(&light::DEFAULT_COLOR) }; }
-            at += 58.0;
-        }
-        if before.removable() { u.label(rc(at + 4.0, y, (x + w - at - 4.0).max(0.0), 32.0), "Right-click a colour to remove it", Font::Small, MUTED, Align::Left); }
-        y += ROW;
-    }
-    if before.animated() {
-        label(u, y, "Speed");
-        if let Some(i) = u.segments(id + 10, x + 84.0, y, &["Slow", "Normal", "Fast"], PACES.iter().position(|p| *p == l.pace)).0 { l.pace = PACES[i]; changed = true; }
-        y += ROW;
-    }
-    if before.uses_colors() || before.animated() {
-        label(u, y, "Brightness");
-        changed |= u.slider(id + 15, rc(x + 84.0, y, w - 84.0 - 56.0, 32.0), 5, 100, 10, &mut l.brightness);
-        u.label(rc(x + w - 48.0, y, 48.0, 32.0), &format!("{}%", l.brightness), Font::Normal, TEXT, Align::Right);
-    }
-    changed
-}
+/// What to add to the gallery: 1 for a file, 2 for a web page.
+pub fn add_menu(owner: H, at: RECT) -> usize { menu_at(owner, vec![item(1, "GIF, Image or Video\u{2026}"), item(2, "Web Page\u{2026}")], at) }
 
 /// Windows' own colour window.
 pub fn pick_color(owner: H, color: u32) -> Option<u32> {
@@ -1163,7 +641,7 @@ unsafe extern "system" fn window_proc(h: H, msg: u32, wp: usize, l: isize) -> is
         }),
         WM_GETMINMAXINFO => {
             let s = display_scale();
-            (*(l as *mut MINMAXINFO)).min_track = POINT { x: (900.0 * s) as i32, y: (560.0 * s) as i32 };
+            (*(l as *mut MINMAXINFO)).min_track = POINT { x: (940.0 * s) as i32, y: (560.0 * s) as i32 };
         }
         WM_MOUSEMOVE => {
             with_app(|a| {

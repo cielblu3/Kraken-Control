@@ -197,7 +197,7 @@ struct State {
     clock: Option<Clock>,
     power: Option<f64>,
     /// The graphics card, once looked for; None inside when there is none.
-    gpu: Option<Option<super::gpu::Gpu>>,
+    gpu: Option<Option<kraken::gpu::Gpu>>,
 }
 
 /// The processor's clock as Task Manager shows it: its performance in percent of the base clock.
@@ -915,8 +915,8 @@ fn send_readings() {
         unsafe { GlobalMemoryStatusEx(&mut m) };
         if s.clock.is_none() { s.clock = Clock::open(); }
         let clock = s.clock.as_mut().map_or((0.0, 0.0, 0.0), |c| (c.read(), c.base, c.max));
-        let g = s.gpu.get_or_insert_with(super::gpu::Gpu::open).as_mut().map(|g| g.read());
-        let gpu = g.as_ref().map(super::gpu::json);
+        let g = s.gpu.get_or_insert_with(kraken::gpu::Gpu::open).as_mut().map(|g| g.read());
+        let gpu = g.as_ref().map(kraken::gpu::json);
         let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
         let flat = layout::Readings {
             cpu_temp: s.cpu, cpu_load: Some(s.load * 100.0), cpu_clock: Some(clock.0).filter(|c| *c > 0.0), cpu_power: s.power,
@@ -1175,6 +1175,8 @@ fn designer_message(args: usize) {
 }
 
 /// Whether the designer's page has changes that are not saved.
+/// The designer is open with changes not saved yet.
+pub fn designer_unsaved() -> bool { with(|s| s.designer_dirty) }
 pub fn designer_dirty(dirty: bool) { with(|s| s.designer_dirty = dirty); }
 
 /// Closes the designer, after its page saved the layout.

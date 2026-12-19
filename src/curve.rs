@@ -22,7 +22,7 @@ impl Channel { pub fn min_duty(self) -> i32 { if self == Channel::Pump { MIN_PUM
 pub enum SpeedMode { Quiet, Balanced, Performance, Custom, Fixed }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum TempSource { Cpu, Liquid }
+pub enum TempSource { Cpu, Gpu, Liquid }
 
 /// Duty for a temperature. Always 100 % from `critical` on.
 pub fn duty_at(points: &[Point], temp: f64, min: i32, critical: f64) -> i32 {
@@ -65,9 +65,9 @@ pub fn liquid_preset(ch: Channel, m: SpeedMode) -> Curve {
     })
 }
 
-/// What a channel should do: a CPU curve, or none to follow the liquid, and the liquid curve.
+/// What a channel should do: a curve for the CPU's or the GPU's temperature, or none to follow the liquid, and the liquid curve.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Plan { pub cpu: Option<Curve>, pub liquid: Curve }
+pub struct Plan { pub chip: Option<(TempSource, Curve)>, pub liquid: Curve }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Speed {
@@ -77,11 +77,12 @@ pub struct Speed {
     /// The highest speed the curves may ask for, in percent.
     pub max: i32,
     pub cpu_custom: Curve,
+    pub gpu_custom: Curve,
     pub custom: Curve,
 }
 
 impl Default for Speed {
-    fn default() -> Self { Speed { mode: SpeedMode::Balanced, source: TempSource::Cpu, fixed: 70, max: 100, cpu_custom: vec![], custom: vec![] } }
+    fn default() -> Self { Speed { mode: SpeedMode::Balanced, source: TempSource::Cpu, fixed: 70, max: 100, cpu_custom: vec![], gpu_custom: vec![], custom: vec![] } }
 }
 
 fn sorted(c: &Curve) -> Curve { let mut c = c.clone(); c.sort_by(|a, b| a.temp.total_cmp(&b.temp)); c }
@@ -103,6 +104,20 @@ impl Speed {
         capped(if self.mode == SpeedMode::Custom && !self.cpu_custom.is_empty() { sorted(&self.cpu_custom) } else { cpu_preset(ch, self.mode) }, self.max)
     }
 
+    /// Graphics cards run about as hot as processors, so they share the presets.
+    pub fn gpu_curve(&self, ch: Channel) -> Curve {
+        capped(if self.mode == SpeedMode::Custom && !self.gpu_custom.is_empty() { sorted(&self.gpu_custom) } else { cpu_preset(ch, self.mode) }, self.max)
+    }
+
+    /// The curve for the temperature this follows.
+    pub fn curve(&self, ch: Channel) -> Curve { match self.source { TempSource::Cpu => self.cpu_curve(ch), TempSource::Gpu => self.gpu_curve(ch), TempSource::Liquid => self.liquid_curve(ch) } }
+
+    /// Keeps a curve shaped by hand for the temperature this follows.
+    pub fn shape(&mut self, ch: Channel, c: Curve) {
+        self.choose(ch, SpeedMode::Custom);
+        match self.source { TempSource::Cpu => self.cpu_custom = c, TempSource::Gpu => self.gpu_custom = c, TempSource::Liquid => self.custom = c }
+    }
+
     /// Older versions had a Max Speed slider that capped the curves. The curve alone sets the top speed now,
     /// so an old cap is folded into the curves once, and they keep running as they did.
     pub fn fold_max(&mut self, ch: Channel) {
@@ -120,14 +135,15 @@ impl Speed {
         self.cpu_custom = capped(std::mem::take(&mut self.cpu_custom), max);
     }
 
-    pub fn wants_cpu(&self) -> bool { self.mode != SpeedMode::Fixed && self.source == TempSource::Cpu }
+    pub fn wants(&self, s: TempSource) -> bool { self.mode != SpeedMode::Fixed && self.source == s }
 
-    pub fn plan(&self, ch: Channel) -> Plan { Plan { cpu: self.wants_cpu().then(|| self.cpu_curve(ch)), liquid: self.liquid_curve(ch) } }
+    pub fn plan(&self, ch: Channel) -> Plan { Plan { chip: (self.mode != SpeedMode::Fixed && self.source != TempSource::Liquid).then(|| (self.source, self.curve(ch))), liquid: self.liquid_curve(ch) } }
 
     pub fn choose(&mut self, ch: Channel, m: SpeedMode) {
         if m == SpeedMode::Custom {
             if self.custom.is_empty() { self.custom = liquid_preset(ch, self.mode); }
             if self.cpu_custom.is_empty() { self.cpu_custom = cpu_preset(ch, self.mode); }
+            if self.gpu_custom.is_empty() { self.gpu_custom = cpu_preset(ch, self.mode); }
         }
         self.mode = m;
     }
@@ -138,8 +154,10 @@ pub struct Editor {
     pub points: Curve,
     pub min_duty: i32,
     pub max_duty: i32,
-    /// Right end of the temperature axis, where the speed is always 100 %.
+    /// From this temperature on the speed is always 100 %.
     pub max_t: f64,
+    /// Right end of the temperature axis.
+    pub axis: f64,
     pub w: f64,
     pub h: f64,
     pub drag: Option<usize>,
@@ -148,20 +166,20 @@ pub struct Editor {
 
 impl Editor {
     pub const LEFT: f64 = 38.0;
-    const TOP: f64 = 10.0;
+    pub const TOP: f64 = 22.0;
     pub const RIGHT: f64 = 12.0;
     pub const BOTTOM: f64 = 24.0;
     const GRAB: f64 = 16.0;
 
-    pub fn new(min_duty: i32) -> Self { Editor { points: vec![], min_duty, max_duty: 100, max_t: CRITICAL, w: 500.0, h: 150.0, drag: None, hover: None } }
+    pub fn new(min_duty: i32) -> Self { Editor { points: vec![], min_duty, max_duty: 100, max_t: CRITICAL, axis: CRITICAL, w: 500.0, h: 150.0, drag: None, hover: None } }
 
     pub fn screen(&self, t: f64, d: f64) -> (f64, f64) {
-        (Self::LEFT + (t - MIN_TEMP) / (self.max_t - MIN_TEMP) * (self.w - Self::LEFT - Self::RIGHT),
+        (Self::LEFT + (t - MIN_TEMP) / (self.axis - MIN_TEMP) * (self.w - Self::LEFT - Self::RIGHT),
          Self::TOP + (1.0 - d / 100.0) * (self.h - Self::TOP - Self::BOTTOM))
     }
 
     fn value(&self, p: (f64, f64)) -> Point {
-        let t = MIN_TEMP + (p.0 - Self::LEFT) / (self.w - Self::LEFT - Self::RIGHT) * (self.max_t - MIN_TEMP);
+        let t = MIN_TEMP + (p.0 - Self::LEFT) / (self.w - Self::LEFT - Self::RIGHT) * (self.axis - MIN_TEMP);
         let d = 100.0 * (1.0 - (p.1 - Self::TOP) / (self.h - Self::TOP - Self::BOTTOM));
         Point { temp: t.clamp(MIN_TEMP, self.max_t - 1.0).round(), duty: d.clamp(self.min_duty as f64, self.max_duty.max(self.min_duty) as f64).round() }
     }

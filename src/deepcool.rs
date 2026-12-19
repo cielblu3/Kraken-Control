@@ -145,12 +145,12 @@ fn temperature_picture(c: &mut Canvas, turns: i32, r: Readings) -> Vec<u32> {
     let (uw, uh) = (w as f32 / c.scale, h as f32 / c.scale);
     c.fill(rc(0.0, 0.0, uw, uh), 0);
     let mut lines = vec![];
-    if let Some(t) = r.liquid { lines.push(format!("Liquid {t:.1} °C")); }
+    if let Some(t) = r.liquid { lines.push(format!("Liquid {:.1} {}", crate::util::degrees(t), crate::util::unit())); }
     if let Some(p) = r.power { lines.push(format!("{p:.0} W")); }
     let detail = lines.join("   ");
     let y = (uh - 150.0) / 2.0;
     c.text(rc(0.0, y, uw, 24.0), "CPU", Font::Heading, 0x8A94A3, Align::Center, false);
-    let t = r.cpu.map_or("--".into(), |t| format!("{t:.0}°"));
+    let t = r.cpu.map_or("--".into(), |t| format!("{:.0}°", crate::util::degrees(t)));
     c.text(rc(0.0, y + 24.0, uw, 86.0), &t, Font::Huge, 0xFFFFFF, Align::Center, false);
     if !detail.is_empty() { c.text(rc(0.0, y + 116.0, uw, 30.0), &detail, Font::Title, 0x4FD1E8, Align::Center, false); }
     c.pixels()

@@ -2,8 +2,8 @@
 //! Windows itself gives most of them (the same source as Task Manager). NVIDIA's driver also
 //! and AMD's drivers also give the power in watts, through their own libraries.
 
-use kraken::util::wide;
-use kraken::win::*;
+use crate::util::wide;
+use crate::win::*;
 use std::ptr::{null, null_mut};
 
 #[derive(Clone, Default, Debug)]
@@ -335,6 +335,62 @@ impl Drop for Adl {
                 if let Some(f) = self.f::<unsafe extern "system" fn(Ptr) -> i32>("ADL2_Main_Control_Destroy\0") { f(self.context); }
             }
             FreeLibrary(self.dll);
+        }
+    }
+}
+
+/// Reads the card once a second on a thread of its own while someone wants it, and lets go of the
+/// driver's library as soon as nobody does. A driver that hangs then never holds up the cooler.
+#[derive(Clone)]
+pub struct Monitor(std::sync::Arc<(Opener, std::sync::Mutex<Watched>)>);
+
+pub type Source = Box<dyn FnMut() -> Reading>;
+type Opener = Box<dyn Fn() -> Option<Source> + Send + Sync>;
+
+#[derive(Default)]
+struct Watched { wanted: u8, running: bool, latest: Option<(std::time::Instant, Reading)> }
+
+/// Who wants the readings.
+pub const FOR_CURVES: u8 = 1;
+pub const FOR_WINDOW: u8 = 2;
+pub const FOR_SCREEN: u8 = 4;
+
+impl Monitor {
+    pub fn new(open: impl Fn() -> Option<Source> + Send + Sync + 'static) -> Monitor { Monitor(std::sync::Arc::new((Box::new(open), Default::default()))) }
+
+    /// The PC's own graphics card.
+    pub fn real() -> Monitor { Monitor::new(|| Gpu::open().map(|mut g| Box::new(move || g.read()) as Source)) }
+
+    pub fn want(&self, who: u8, on: bool) {
+        let mut w = self.0 .1.lock().unwrap();
+        if on { w.wanted |= who } else { w.wanted &= !who }
+        if w.wanted == 0 || w.running { return; }
+        let me = self.clone();
+        w.running = std::thread::Builder::new().name("GPU".into()).spawn(move || me.run()).is_ok();
+    }
+
+    /// The newest reading, unless it is old.
+    pub fn latest(&self) -> Option<Reading> {
+        const MAX_AGE: u64 = 4;
+        self.0 .1.lock().unwrap().latest.as_ref().filter(|l| l.0.elapsed().as_secs() < MAX_AGE).map(|l| l.1.clone())
+    }
+
+    fn run(&self) {
+        use std::time::{Duration, Instant};
+        /// A card that gave nothing is looked for again this often: its driver may have been updated or restarted.
+        const RETRY: Duration = Duration::from_secs(20);
+        let mut source = (self.0 .0)();
+        let mut good = Instant::now();
+        loop {
+            let r = source.as_mut().map(|s| s());
+            if r.as_ref().is_some_and(|r| r.temperature.is_some() || r.load.is_some()) { good = Instant::now(); }
+            else if good.elapsed() >= RETRY { source = None; source = (self.0 .0)().or(source); good = Instant::now(); }
+            {
+                let mut w = self.0 .1.lock().unwrap();
+                w.latest = r.map(|r| (Instant::now(), r));
+                if w.wanted == 0 { (w.running, w.latest) = (false, None); return; }
+            }
+            std::thread::sleep(Duration::from_secs(1));
         }
     }
 }

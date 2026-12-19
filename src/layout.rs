@@ -62,6 +62,37 @@ pub fn save(text: &str) -> Result<(), String> {
     std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, layout_path())).map_err(|e| format!("The layout could not be saved: {e}"))
 }
 
+/// Layouts kept by name, for the gallery.
+pub fn kept_dir() -> PathBuf { dir().join("layouts") }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kept { pub name: String, pub path: PathBuf }
+
+/// A layout's name as the gallery shows it.
+pub fn shown_name(text: &str) -> String { let n = name_of(text); let n = n.trim(); if n.is_empty() { "Layout".into() } else { n.to_string() } }
+
+/// Keeps a layout under its name, replacing one of the same name.
+pub fn keep(text: &str) -> Result<(), String> {
+    check(text)?;
+    let name = shown_name(text);
+    // Names in other scripts lose their letters in the file name, so a number made from the name tells them apart.
+    let number = name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+    let clean: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | ' ') { c } else { '_' }).take(40).collect();
+    let path = kept_dir().join(format!("{} {number:08x}.json", clean.trim()));
+    let tmp = path.with_extension("tmp");
+    std::fs::create_dir_all(kept_dir()).and_then(|_| std::fs::write(&tmp, text)).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("The layout could not be kept: {e}"))
+}
+
+/// The layouts kept, by name. The first time, the one layout older versions had is taken in.
+pub fn kept() -> Vec<Kept> {
+    if !kept_dir().is_dir() { if let Ok(t) = std::fs::read_to_string(layout_path()) { let _ = keep(&t); } }
+    let Ok(files) = std::fs::read_dir(kept_dir()) else { return vec![] };
+    let mut v: Vec<Kept> = files.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|path| Some(Kept { name: shown_name(&std::fs::read_to_string(&path).ok()?), path })).collect();
+    v.sort_by_key(|k| k.name.to_lowercase());
+    v
+}
+
 /// A file name the page may use: letters, digits, dot, dash, underscore and space only.
 pub fn media_name(path: &Path) -> String {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

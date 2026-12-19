@@ -2,22 +2,22 @@
 //! While it is on, the picture is sent to the screen live, a few times a second, like a web page.
 //! Nothing of this runs or stays in memory while it is off.
 
-use crate::gpu;
 use kraken::area::Area;
 use kraken::device::LCD_SIZE;
+use kraken::gpu::{self, Monitor};
 use kraken::media::MediaFile;
 use kraken::paint::{rc, Align, Canvas, Font};
-use kraken::util::log;
+use kraken::util::{degrees, log};
 use kraken::worker::Frames;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// What is shown, so the same request does not start over.
+/// What is shown: a picture with the readings over it, or with no path the readings alone. Kept so the same request does not start over.
 #[derive(Clone, PartialEq)]
 struct Job { path: String, area: Option<[u64; 3]>, fill: bool, turns: i32 }
 
-struct Running { job: Job, stop: Arc<AtomicBool> }
+struct Running { job: Job, stop: Arc<AtomicBool>, gpu: Monitor }
 
 #[derive(Default, Clone, Copy)]
 struct Values { cpu: Option<f64>, liquid: Option<f64>, gpu: Option<f64> }
@@ -33,16 +33,16 @@ const MOST_MEMORY: usize = 24 << 20;
 
 /// Starts drawing over the picture, or keeps going when it already does.
 /// Without an area chosen by hand, the picture fills the screen or fits in it whole.
-pub fn start(path: &str, area: Option<Area>, fill: bool, turns: i32, frames: Frames, demo: bool) {
+pub fn start(path: &str, area: Option<Area>, fill: bool, turns: i32, frames: Frames, gpu: Monitor) {
     let job = Job { path: path.to_string(), area: area.map(|a| [a.x.to_bits(), a.y.to_bits(), a.size.to_bits()]), fill, turns };
     let mut r = RUNNING.lock().unwrap();
     if r.as_ref().is_some_and(|r| r.job == job) { return; }
     if let Some(old) = r.take() { old.stop.store(true, Ordering::Relaxed); }
     let stop = Arc::new(AtomicBool::new(false));
-    *r = Some(Running { job, stop: stop.clone() });
+    *r = Some(Running { job, stop: stop.clone(), gpu: gpu.clone() });
     let path = path.to_string();
     let spawned = std::thread::Builder::new().name("Overlay".into()).stack_size(512 * 1024).spawn(move || {
-        if let Err(e) = run(&path, area, fill, turns, &frames, &stop, demo) { log(&format!("Overlay: {e}")); }
+        if let Err(e) = run(&path, area, fill, turns, &frames, &stop, &gpu) { log(&format!("Overlay: {e}")); }
     });
     if spawned.is_err() { *r = None; }
 }
@@ -51,6 +51,7 @@ pub fn start(path: &str, area: Option<Area>, fill: bool, turns: i32, frames: Fra
 pub fn stop() -> bool {
     let Some(old) = RUNNING.lock().unwrap().take() else { return false };
     old.stop.store(true, Ordering::Relaxed);
+    old.gpu.want(gpu::FOR_SCREEN, false);
     true
 }
 
@@ -74,15 +75,31 @@ pub fn draw(c: &mut Canvas, x: f32, y: f32, size: f32) {
     c.round(band, 32.0 * k, 0x000000, 0.58);
     for (i, (name, value)) in shown().into_iter().enumerate() {
         let col = rc(band.x + 14.0 * k + i as f32 * 86.0 * k, band.y, 86.0 * k, band.h);
-        let text = value.map_or("--".to_string(), |t| format!("{t:.0}°"));
+        let text = value.map_or("--".to_string(), |t| format!("{:.0}°", degrees(t)));
         c.text(rc(col.x, col.y + 7.0 * k, col.w, 16.0 * k), name, Font::Small, 0xB4BBC3, Align::Center, false);
         c.text(rc(col.x, col.y + 24.0 * k, col.w, 34.0 * k), &text, Font::Title, 0xFFFFFF, Align::Center, false);
     }
 }
 
-fn run(path: &str, area: Option<Area>, fill: bool, turns: i32, frames: &Frames, stop: &AtomicBool, demo: bool) -> Result<(), String> {
+/// Draws the CPU, GPU and liquid temperatures on their own, on a round screen of `size` units at x, y.
+pub fn draw_stats(c: &mut Canvas, x: f32, y: f32, size: f32) {
+    let k = size / 270.0;
+    let v = *VALUES.lock().unwrap();
+    let show = |t: Option<f64>| t.map_or("--".to_string(), |t| format!("{:.0}°", degrees(t)));
+    let mut line = |top: f32, h: f32, t: &str, f, color| c.text(rc(x, y + top * k, size, h * k), t, f, color, Align::Center, false);
+    line(48.0, 20.0, "CPU", Font::Heading, 0xA3ABB4);
+    line(70.0, 76.0, &show(v.cpu), Font::Huge, 0xFFFFFF);
+    line(160.0, 30.0, &format!("GPU {}", show(v.gpu)), Font::Title, 0x3EC6E0);
+    if v.liquid.is_some() { line(194.0, 24.0, &format!("Liquid {}", show(v.liquid)), Font::Heading, 0xA3ABB4); }
+}
+
+/// The graphics card's temperature, as the window got it.
+pub fn gpu(t: Option<f64>) { VALUES.lock().unwrap().gpu = t; }
+
+fn run(path: &str, area: Option<Area>, fill: bool, turns: i32, frames: &Frames, stop: &AtomicBool, gpu: &Monitor) -> Result<(), String> {
     // The picture's frames at the screen's size, kept as 16-bit colours.
-    let (pictures, delays) = {
+    let alone = path.is_empty();
+    let (pictures, delays) = if alone { (vec![vec![0u16; LCD_SIZE * LCD_SIZE]], vec![Duration::from_secs(1)]) } else {
         let m = MediaFile::open(std::path::Path::new(path))?;
         let area = area.unwrap_or(if fill { Area::FILLED } else { m.whole() });
         let one = LCD_SIZE * LCD_SIZE * 2;
@@ -98,35 +115,37 @@ fn run(path: &str, area: Option<Area>, fill: bool, turns: i32, frames: &Frames, 
         (pictures, delays)
     }; // the file is let go here
     let total: Duration = delays.iter().sum();
-    log(&format!("Overlay: {} frames over {path:?}", pictures.len()));
+    if alone { log("Screen: CPU and GPU temperatures"); } else { log(&format!("Overlay: {} frames over {path:?}", pictures.len())); }
     // Fonts at the screen's size: the band is laid out for 270 units across.
     let mut c = Canvas::new(LCD_SIZE as f32 / 270.0);
     c.resize(LCD_SIZE as i32, LCD_SIZE as i32);
-    let mut gpu = if demo { None } else { gpu::Gpu::open() };
     let (start, mut next_gpu, mut last) = (Instant::now(), Instant::now(), None);
-    let gap = Duration::from_millis(1000 / MOST_PER_SECOND);
+    let gap = Duration::from_millis(if alone { 500 } else { 1000 / MOST_PER_SECOND });
     let mut out = vec![0u32; LCD_SIZE * LCD_SIZE];
     while !stop.load(Ordering::Relaxed) {
         if PAUSED.load(Ordering::Relaxed) { std::thread::sleep(Duration::from_millis(500)); last = None; continue; }
         if Instant::now() >= next_gpu {
             next_gpu = Instant::now() + Duration::from_secs(1);
-            let t = match &mut gpu { Some(g) => g.read().temperature, None if demo => VALUES.lock().unwrap().cpu.map(|c| c - 6.0), None => None };
-            VALUES.lock().unwrap().gpu = t;
+            gpu.want(gpu::FOR_SCREEN, true);
+            VALUES.lock().unwrap().gpu = gpu.latest().and_then(|g| g.temperature);
         }
         // The frame for this moment of the animation.
         let mut at = if total.is_zero() { Duration::ZERO } else { Duration::from_nanos((start.elapsed().as_nanos() % total.as_nanos()) as u64) };
         let mut frame = 0;
         while frame + 1 < delays.len() && at >= delays[frame] { at -= delays[frame]; frame += 1; }
-        let key = (frame, shown().map(|(n, v)| (n, v.map(|t| t.round() as i32))));
+        let v = *VALUES.lock().unwrap();
+        let key = (frame, [v.cpu, v.gpu, v.liquid].map(|t| t.map(|t| degrees(t).round() as i32)));
         if last.as_ref() != Some(&key) && frames.wanted() {
             for (o, &p) in out.iter_mut().zip(&pictures[frame]) { *o = wide_color(p); }
             c.put_all(&out);
-            draw(&mut c, 0.0, 0.0, 270.0);
+            if alone { draw_stats(&mut c, 0.0, 0.0, 270.0) } else { draw(&mut c, 0.0, 0.0, 270.0) }
             frames.send_pixels(turn(c.pixels(), turns));
             last = Some(key);
         }
         std::thread::sleep(gap);
     }
+    // Stopped in the middle of a turn above: nothing else is there to let go of the card.
+    if RUNNING.lock().unwrap().is_none() { gpu.want(gpu::FOR_SCREEN, false); }
     Ok(())
 }
 

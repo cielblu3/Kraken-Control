@@ -35,6 +35,12 @@ pub fn folder() -> &'static PathBuf {
     FOLDER.get_or_init(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("KrakenControl"))
 }
 
+/// Temperatures are shown in °F. Set from the settings.
+pub static FAHRENHEIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// A temperature in °C as it is shown, in the unit chosen.
+pub fn degrees(c: f64) -> f64 { if FAHRENHEIT.load(std::sync::atomic::Ordering::Relaxed) { c * 1.8 + 32.0 } else { c } }
+pub fn unit() -> &'static str { if FAHRENHEIT.load(std::sync::atomic::Ordering::Relaxed) { "°F" } else { "°C" } }
+
 pub fn log_path() -> PathBuf { folder().join("log.txt") }
 
 /// Off when the user turned the diagnostic log off in Settings: nothing is written then.

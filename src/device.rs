@@ -32,7 +32,8 @@ pub trait Pipe: Send {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum LcdKind { None, Temperature, Static, Gif, Web }
+/// Stats are the CPU and GPU temperatures, drawn by this program and sent live.
+pub enum LcdKind { None, Temperature, Static, Gif, Web, Stats }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Status { pub liquid: f64, pub pump_rpm: i32, pub pump_duty: i32, pub fan_rpm: i32, pub fan_duty: i32 }

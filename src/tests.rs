@@ -274,7 +274,7 @@ fn curve_editor() {
     assert!(e.press(at(&e, 28, 90), true)); e.drag = None;
     assert!(e.points.len() == 4 && e.points[1] == c(28, 90));
     assert!(e.remove_at(at(&e, 28, 90)) && e.remove_at(at(&e, 20, 40)) && !e.remove_at(at(&e, 50, 100)), "two points always remain");
-    let mut e = Editor { max_t: 100.0, ..Editor::new(0) };
+    let mut e = Editor { max_t: 100.0, axis: 100.0, ..Editor::new(0) };
     e.points = vec![c(30, 40), c(80, 80)];
     e.press(at(&e, 80, 80), false); e.move_to(at(&e, 92, 70));
     assert_eq!(e.points[1], c(92, 70), "points can go past 59 degrees");
@@ -445,7 +445,7 @@ fn smoothing_and_shared_memory() {
 fn worker(p: &SimPipe, cpu: Arc<Mutex<Option<f64>>>, tell: impl Fn(Event) + Send + 'static) -> Worker {
     let q = p.clone();
     dir();
-    Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(d) }), || Ok(None), move || Reading { temp: *cpu.lock().unwrap(), detail: "test".into(), power: None }, tell)
+    Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(d) }), || Ok(None), move || Reading { temp: *cpu.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None), tell)
 }
 
 #[test]
@@ -457,8 +457,8 @@ fn worker_follows_cpu() {
     let l = last.clone();
     let mut w = worker(&p, cpu.clone(), move |e| if let Event::Status(s) = e { *l.lock().unwrap() = s });
     w.watch(true);
-    w.set_speed(Channel::Fan, Plan { cpu: Some(vec![c(20, 20), c(100, 100)]), liquid: vec![c(20, 33)] });
-    w.set_speed(Channel::Pump, Plan { cpu: None, liquid: vec![c(20, 70)] });
+    w.set_speed(Channel::Fan, Plan { chip: Some((TempSource::Cpu, vec![c(20, 20), c(100, 100)])), liquid: vec![c(20, 33)] });
+    w.set_speed(Channel::Pump, Plan { chip: None, liquid: vec![c(20, 70)] });
     let sent = |ch: u8| sim(&p).sent.iter().rev().find(|m| m[0] == 0x72 && m[1] == ch).unwrap().clone();
     let count = || sim(&p).sent.iter().filter(|m| m[0] == 0x72).count();
     let now = || *last.lock().unwrap();
@@ -868,12 +868,12 @@ fn worker_drives_lian_li_hub() {
     let c2 = cpu.clone();
     dir();
     let mut w = Worker::start(move || Device::new(Box::new(q.clone())).map(Some), move || Hub::new(Box::new(hh.clone()), 0xA102).map(Some),
-        move || Reading { temp: *c2.lock().unwrap(), detail: "test".into(), power: None },
+        move || Reading { temp: *c2.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None),
         move |e| match e { Event::Status(s) => *l.lock().unwrap() = s, Event::Hub(x) => *n.lock().unwrap() = Some(x), _ => {} });
     w.watch(true);
     w.use_hub(true);
-    w.set_speed(Channel::Fan, Plan { cpu: Some(vec![c(20, 20), c(100, 100)]), liquid: vec![c(20, 33)] });
-    w.set_speed(Channel::Pump, Plan { cpu: None, liquid: vec![c(20, 70)] });
+    w.set_speed(Channel::Fan, Plan { chip: Some((TempSource::Cpu, vec![c(20, 20), c(100, 100)])), liquid: vec![c(20, 33)] });
+    w.set_speed(Channel::Pump, Plan { chip: None, liquid: vec![c(20, 70)] });
     w.set_lights(Light::default(), Light { mode: Mode::Rainbow, ..Default::default() });
     sleep(2500);
     let speed = || h.state.lock().unwrap().speed;
@@ -947,4 +947,59 @@ fn eased_values_glide_then_settle() {
     assert_eq!(*seen.last().unwrap(), (1.0, false));
     u.begin(Ev::Move, crate::paint::rc(0.0, 0.0, 10.0, 10.0));
     assert_eq!(u.ease(EASE_OWN | 9, 0.0, 0.01), 1.0, "only drawing moves it");
+}
+
+#[test]
+fn version_3_settings() {
+    let mut s = Settings { screen: LcdKind::Stats, screen_off: true, fahrenheit: true, ..Default::default() };
+    for p in ["https://a.example/?x=1&y=<2>", "https://b.example/", "https://a.example/?x=1&y=<2>"] { s.remember_page(p); }
+    assert_eq!(s.pages, ["https://a.example/?x=1&y=<2>", "https://b.example/"], "newest first, once each");
+    s.pump.source = TempSource::Gpu;
+    s.pump.shape(Channel::Pump, vec![c(30, 40), c(80, 100)]);
+    let back = Settings::parse(&s.text()).unwrap();
+    assert_eq!(back, s);
+    assert_eq!(back.pump.mode, SpeedMode::Custom);
+    assert_eq!(back.pump.curve(Channel::Pump), vec![c(30, 40), c(80, 100)]);
+}
+
+#[test]
+fn layouts_are_kept_by_name() {
+    dir();
+    let _ = std::fs::remove_dir_all(crate::layout::kept_dir());
+    let one = |name: &str, n: i32| format!("{{\"name\":\"{name}\",\"v\":{n},\"items\":[]}}");
+    crate::layout::keep(&one("Night: Blue?", 1)).unwrap();
+    crate::layout::keep(&one("aurora", 2)).unwrap();
+    crate::layout::keep(&one("Night: Blue?", 3)).unwrap();
+    let k = crate::layout::kept();
+    assert_eq!(k.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["aurora", "Night: Blue?"]);
+    assert!(std::fs::read_to_string(&k[1].path).unwrap().contains("\"v\":3"), "the newer one replaces it");
+    // Names without a letter a file name can have must not replace each other.
+    crate::layout::keep(&one("\u{5922}", 4)).unwrap();
+    crate::layout::keep(&one("\u{96ea}", 5)).unwrap();
+    assert_eq!(crate::layout::kept().len(), 4);
+    let _ = std::fs::remove_dir_all(crate::layout::kept_dir());
+}
+
+#[test]
+fn worker_follows_gpu() {
+    let p = pipe();
+    sim(&p).fixed_temp = Some(30.0);
+    dir();
+    let gpu = crate::gpu::Monitor::new(|| Some(Box::new(|| crate::gpu::Reading { temperature: Some(75.0), ..Default::default() }) as crate::gpu::Source));
+    let last = Arc::new(Mutex::new(Status::default()));
+    let (l, q) = (last.clone(), p.clone());
+    let mut w = Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(d) }), || Ok(None), || Reading { temp: Some(30.0), detail: "test".into(), power: None }, gpu, move |e| if let Event::Status(s) = e { *l.lock().unwrap() = s });
+    w.watch(true);
+    w.set_speed(Channel::Pump, Plan { chip: None, liquid: vec![c(20, 70)] });
+    w.set_speed(Channel::Fan, Plan { chip: Some((TempSource::Gpu, vec![c(20, 20), c(70, 90), c(100, 90)])), liquid: vec![c(20, 33)] });
+    sleep(6000);
+    assert_eq!(last.lock().unwrap().fan_duty, 90, "follows the GPU, not the cool CPU");
+    w.stop();
+}
+
+#[test]
+fn empty_text_has_no_size() {
+    let c = crate::paint::Canvas::new(1.0);
+    assert_eq!(c.measure("", crate::paint::Font::Normal, None), (0.0, 0.0));
+    assert_eq!(c.measure("", crate::paint::Font::Normal, Some(100.0)), (0.0, 0.0));
 }

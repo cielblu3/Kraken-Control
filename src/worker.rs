@@ -2,8 +2,9 @@
 //! it, and sends all of it again whenever the cooler (re)connects.
 
 use crate::cpu::{Reading, Smoother};
-use crate::curve::{self, Channel, Plan};
+use crate::curve::{self, Channel, Plan, TempSource};
 use crate::device::{Device, Error, LcdKind, Status, LCD_SIZE};
+use crate::gpu;
 use crate::lianli::Hub;
 use crate::light::{self, Light, Mode, Zone};
 use crate::settings::media_cache;
@@ -97,6 +98,7 @@ impl Worker {
         open: impl FnMut() -> Result<Option<Device>, String> + Send + 'static,
         open_hub: impl FnMut() -> Result<Option<Hub>, String> + Send + 'static,
         read_cpu: impl FnMut() -> Reading + Send + 'static,
+        gpu: gpu::Monitor,
         tell: impl Fn(Event) + Send + 'static,
     ) -> Worker {
         let shared: Shared = Arc::new((Mutex::new(Wants { brightness: -1, orientation: -1, ..Default::default() }), Condvar::new()));
@@ -104,7 +106,7 @@ impl Worker {
         let thread = std::thread::Builder::new().name("Kraken".into()).stack_size(256 * 1024).spawn(move || {
             let now = Instant::now();
             Run {
-                shared: s, open: Box::new(open), open_hub: Box::new(open_hub), hub: None, hub_retry: now, hub_told: None, liquid: None, hub_lights: true, read_cpu: Box::new(read_cpu), tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
+                shared: s, open: Box::new(open), open_hub: Box::new(open_hub), hub: None, hub_retry: now, hub_told: None, liquid: None, hub_lights: true, read_cpu: Box::new(read_cpu), gpu, gpu_temp: Smoother::default(), next_gpu: now, tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
                 held: [None; 2], start: now, next_status: now, next_cpu: now, next_lights: Some(now), store: Store::No, repaint_until: now, cpu_logged: false,
                 live: Live::default(), not_found_logged: false,
             }.run()
@@ -206,6 +208,10 @@ struct Run {
     /// The hub's lights still have to be set.
     hub_lights: bool,
     read_cpu: Box<dyn FnMut() -> Reading>,
+    gpu: gpu::Monitor,
+    /// The graphics card's temperature, evened out, while a curve follows it.
+    gpu_temp: Smoother,
+    next_gpu: Instant,
     tell: Box<dyn Fn(Event)>,
     cpu: Smoother,
     cpu_problem: Option<String>,
@@ -267,6 +273,7 @@ impl Run {
                 match h.set_duty(duty) { Ok(()) => log(&format!("Lian Li hub left at {duty}%")), Err(e) => log(&format!("Lian Li hub: {e}")) }
             }
         }
+        self.gpu.want(gpu::FOR_CURVES, false);
         // Nobody follows the CPU from here on, so let the cooler follow its liquid by itself.
         let Some(mut d) = dev else { return };
         // A brightness asked for just before stopping, such as lighting the screen again after the night.
@@ -307,10 +314,11 @@ impl Run {
 
     /// Does what is due and returns when the next thing is.
     fn step(&mut self, d: &mut Device) -> Result<Instant, String> {
-        let (watched, follows_cpu, streaming, use_hub) = {
+        let (watched, follows_cpu, follows_gpu, streaming, use_hub) = {
             let mut w = self.shared.0.lock().unwrap();
             if std::mem::take(&mut w.refresh) { self.next_status = Instant::now(); self.next_cpu = self.next_status; }
-            (w.watched, w.plans.iter().flatten().any(|p| p.cpu.is_some()), w.screen == Some(LcdKind::Web), w.hub)
+            let follows = |s| w.plans.iter().flatten().any(|p| p.chip.as_ref().is_some_and(|c| c.0 == s));
+            (w.watched, follows(TempSource::Cpu), follows(TempSource::Gpu), w.screen == Some(LcdKind::Web), w.hub)
         };
         self.hub_link(use_hub);
         // A web page gets the readings too.
@@ -326,6 +334,12 @@ impl Run {
             self.cpu_logged = true;
             self.cpu_problem = problem;
             if watched { (self.tell)(Event::Cpu(t, r)); }
+        }
+        self.gpu.want(gpu::FOR_CURVES, follows_gpu);
+        if !follows_gpu { self.gpu_temp = Smoother::default(); }
+        else if Instant::now() >= self.next_gpu {
+            self.next_gpu = Instant::now() + SECOND;
+            self.gpu_temp.next(self.gpu.latest().and_then(|r| r.temperature).filter(|&t| crate::cpu::plausible(t)));
         }
         self.apply(d)?;
         self.follow(d, Channel::Pump)?; // sends only what changed
@@ -355,6 +369,7 @@ impl Run {
         let mut until = self.next_status;
         if use_hub && self.hub.is_none() { until = until.min(self.hub_retry); }
         if uses_cpu { until = until.min(self.next_cpu); }
+        if follows_gpu { until = until.min(self.next_gpu); }
         if let Some(t) = self.lights(d)? { until = until.min(t); }
         if streaming { if let Some(t) = self.stream(d)? { until = until.min(t); } } else { self.live = Live::default(); }
         Ok(until)
@@ -424,7 +439,7 @@ impl Run {
         let (plan, use_hub) = { let w = self.shared.0.lock().unwrap(); (w.plans[i].clone(), w.hub) };
         let Some(plan) = plan else { return Ok(()) };
         if ch == Channel::Fan && use_hub { self.follow_hub(&plan); return Ok(()); }
-        let (Some(curve), Some(t)) = (&plan.cpu, self.cpu.value) else {
+        let Some((curve, t)) = self.chip(&plan) else {
             if self.held[i] == Some(Held::Liquid) { return Ok(()); }
             d.set_curve(ch, &plan.liquid)?;
             self.held[i] = Some(Held::Liquid);
@@ -438,6 +453,12 @@ impl Run {
         d.set_curve(ch, &curve::hold(duty))?;
         self.held[i] = Some(Held::Duty(duty));
         Ok(())
+    }
+
+    /// The curve to follow and the temperature it goes by, or none to leave it to the liquid.
+    fn chip<'a>(&self, plan: &'a Plan) -> Option<(&'a curve::Curve, f64)> {
+        let (source, c) = plan.chip.as_ref()?;
+        Some((c, if *source == TempSource::Gpu { self.gpu_temp.value } else { self.cpu.value }?))
     }
 
     /// Opens the hub while it is wanted, and hands it back to the motherboard once it is not.
@@ -479,10 +500,11 @@ impl Run {
 
     /// The hub cannot store a curve, so this program sets its speed from the CPU or the liquid.
     fn follow_hub(&mut self, plan: &Plan) {
+        let chip = self.chip(plan);
         let Some(h) = self.hub.as_mut() else { return };
         let hot = self.liquid.is_some_and(|t| t >= curve::CRITICAL);
-        let duty = match (&plan.cpu, self.cpu.value) {
-            (Some(c), Some(t)) => if hot { 100 } else { curve::duty_at(c, t, 0, curve::MAX_CPU) },
+        let duty = match chip {
+            Some((c, t)) => if hot { 100 } else { curve::duty_at(c, t, 0, curve::MAX_CPU) },
             // A fixed speed needs no temperature; a curve waits for the first liquid reading.
             _ => match self.liquid.or((plan.liquid.len() == 1).then_some(curve::MIN_TEMP)) {
                 Some(t) => curve::duty_at(&plan.liquid, t, 0, curve::CRITICAL),

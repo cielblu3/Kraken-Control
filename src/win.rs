@@ -256,6 +256,7 @@ extern "system" {
     pub fn IntersectClipRect(dc: H, l: i32, t: i32, r: i32, b: i32) -> i32;
     pub fn SelectClipRgn(dc: H, rgn: H) -> i32;
     pub fn GdiFlush() -> i32;
+    pub fn GetTextFaceW(dc: H, n: i32, name: *mut u16) -> i32;
     pub fn GetDeviceCaps(dc: H, i: i32) -> i32;
     pub fn SetBkColor(dc: H, c: u32) -> u32;
     pub fn CreateSolidBrush(c: u32) -> H;

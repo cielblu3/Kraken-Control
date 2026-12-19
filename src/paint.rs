@@ -30,8 +30,9 @@ impl Rc {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Font { Small, Normal, Bold, Medium, Heading, Title, Huge }
-const FONTS: [(f32, i32); 7] = [(11.0, 400), (13.0, 400), (13.0, 600), (14.0, 400), (16.0, 600), (20.0, 600), (60.0, 300)];
+pub enum Font { Small, Normal, Bold, Medium, Heading, Title, Huge, Fine, Page, Big, Mid, Thin }
+const COUNT: usize = 12;
+const FONTS: [(f32, i32); COUNT] = [(11.0, 400), (13.0, 400), (13.0, 600), (14.0, 400), (16.0, 600), (20.0, 600), (60.0, 300), (12.0, 400), (26.0, 600), (30.0, 600), (22.0, 600), (24.0, 300)];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Align { Left, Center, Right }
@@ -44,7 +45,7 @@ pub struct Canvas {
     pub w: i32,
     pub h: i32,
     pub scale: f32,
-    fonts: [H; 7],
+    fonts: [H; COUNT],
     clip: RECT,
 }
 
@@ -69,8 +70,20 @@ impl Canvas {
             let dc = CreateCompatibleDC(0);
             SetBkMode(dc, 1);
             const CLEARTYPE: u32 = 5;
-            let face = |weight| if weight == 600 { wide("Segoe UI Semibold") } else if weight == 300 { wide("Segoe UI Light") } else { wide("Segoe UI") };
-            let fonts = FONTS.map(|(size, weight)| CreateFontW(-(size * scale).round() as i32, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, CLEARTYPE, 0, face(weight).as_ptr()));
+            let make = |name: &str, size: f32, weight| CreateFontW(-(size * scale).round() as i32, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, CLEARTYPE, 0, wide(name).as_ptr());
+            let fonts = FONTS.map(|(size, weight)| {
+                // The font of Windows 11, which has a cut for text and one for large sizes; Windows 10 has only the older one.
+                let cut = match weight { 600 => " Semibold", 300 => " Light", _ => "" };
+                let new = format!("Segoe UI Variable {}{cut}", if size >= 20.0 { "Display" } else { "Text" });
+                let f = make(&new, size, weight);
+                let old = SelectObject(dc, f);
+                let mut got = [0u16; 64];
+                GetTextFaceW(dc, 64, got.as_mut_ptr());
+                SelectObject(dc, old);
+                if crate::util::narrow(&got).eq_ignore_ascii_case(&new) { return f; }
+                DeleteObject(f);
+                make(&format!("Segoe UI{cut}"), size, weight)
+            });
             let mut c = Canvas { dc, bitmap: 0, old: 0, px: std::ptr::null_mut(), w: 0, h: 0, scale, fonts, clip: RECT::default() };
             c.resize(1, 1);
             c
@@ -263,6 +276,7 @@ impl Canvas {
 
     /// Size of a text, wrapped to `width` when given.
     pub fn measure(&self, t: &str, f: Font, width: Option<f32>) -> (f32, f32) {
+        if t.is_empty() { return (0.0, 0.0); } // Windows would read past the end of nothing
         const MEASURE: u32 = 0x400 | 0x800; // without prefixes
         const WRAP: u32 = 0x10;
         self.font(f);
