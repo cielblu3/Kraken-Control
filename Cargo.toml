@@ -18,6 +18,12 @@ path = "src/sensor_main.rs"
 name = "KrakenControlSetup"
 path = "src/setup_main.rs"
 
+[dependencies]
+kraken-lcd = { path = "crates/lcd" }
+
+[workspace]
+members = ["crates/lcd"]
+
 [profile.release]
 opt-level = 2
 lto = "fat"
