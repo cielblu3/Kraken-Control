@@ -89,8 +89,6 @@ pub struct Win {
     /// The gallery's small pictures, by their key, and the pictures whose file is gone.
     pub thumbs: HashMap<String, Vec<u16>>,
     pub gone: Vec<String>,
-    /// A Lian Li hub is plugged in, whether or not it is used.
-    pub hub_seen: bool,
     report_label: &'static str,
     test_note: &'static str,
     pub autostart: bool,
@@ -125,7 +123,7 @@ impl Win {
         ui.c.resize(r.r, r.b);
         Win {
             hwnd, page: Page::Home, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, scroll_to: 0.0, gliding: None, fade: None, fade_soon: false, last_frame: std::time::Instant::now(), content: 0.0, view: Rc::default(), bar_grab: 0.0,
-            editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false, dark: false, edit: 0, light: 0, color_at: [0; 2], filter: 0, thumbs: HashMap::new(), gone: vec![], hub_seen: false,
+            editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false, dark: false, edit: 0, light: 0, color_at: [0; 2], filter: 0, thumbs: HashMap::new(), gone: vec![],
             report_label: "Copy Diagnostic Report", test_note: "", autostart: false, overlay: false, rules_at: RECT::default(), icons, tracking: false,
         }
     }
@@ -414,7 +412,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
 
 /// How many devices answer, for the line at the top of a page and in the tray's panel, and its dot.
 pub fn connected_line(a: &App) -> (String, u32) {
-    let n = pages::devices(a, false).iter().filter(|d| d.connected).count();
+    let n = pages::devices(a).iter().filter(|d| d.connected).count();
     let many = format!("{n} device{}", if n == 1 { "" } else { "s" });
     match a.link {
         _ if n > 0 && a.demo => (format!("{many}, demo"), LIVE),
@@ -456,7 +454,7 @@ fn sidebar(a: &App, w: &mut Win, act: &mut Act, height: f32) {
     }
 
     // From the lower end up: the devices, then as many profiles as fit.
-    let found: Vec<pages::Device> = pages::devices(a, false).into_iter().filter(|d| d.connected || d.problem).collect();
+    let found = pages::devices(a);
     let rows = found.len().max(1) as f32;
     let mut dy = height - 16.0 - rows * 22.0;
     let devices_top = dy - 12.0;

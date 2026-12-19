@@ -3,6 +3,7 @@
 ## 3.0.0
 
 - **A new window:** a sidebar with **Home**, **Screen**, **Cooling**, **Lighting** and **Settings**, the profiles one click away under it, and the devices connected at its foot. Everything from 2.7 is still there; the Devices page is now part of Settings.
+- **Only connected devices are shown:** a device appears in the sidebar, in Settings and on the other pages when it is plugged in, and goes when it is unplugged. With no cooler connected, Cooling and Lighting say so in place of controls that would do nothing.
 - **Home** shows the screen live, and the CPU, GPU, liquid, load, pump and fans, each with a small graph of the last minute.
 - **Screen** is a gallery in place of the Show and Saved menus: temperatures, LCD Designer layouts, GIFs and images, videos and web pages, with small pictures of them. Click one to put it on the screen; the cross in its corner takes it out of the gallery.
 - **Several LCD Designer layouts:** a layout saved or shown in the designer stays in the gallery under its name. One saved under the same name replaces the older one.

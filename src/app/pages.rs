@@ -3,7 +3,6 @@
 use super::*;
 use crate::History;
 
-const DOT_OFF: u32 = IDLE_DOT;
 const PUMP_COLOUR: u32 = ACCENT;
 const FAN_COLOUR: u32 = LIVE;
 
@@ -30,7 +29,8 @@ const EDIT: u32 = 110;
 const FOLLOW: u32 = 115;
 const GRAPH: u32 = 120;
 const FIXED_SPEED: u32 = 121;
-const MODE: u32 = 125;
+const MODE: u32 = 125; // one for the pump and one for the fans
+const HEADER: u32 = 127;
 
 const TOGETHER: u32 = 200;
 const WHICH: u32 = 201;
@@ -79,40 +79,40 @@ pub struct Device {
     caps: Vec<String>,
 }
 
-/// Every kind of device the app can run, how it is doing and what it can do.
-/// `hub_seen` tells that a hub is plugged in though it is not used.
-pub fn devices(a: &App, hub_seen: bool) -> Vec<Device> {
-    let link = |l: Link| match l { Link::Connected if a.demo => "Simulated", Link::Connected => "Connected", Link::NotFound => "Not Found", Link::Failed => "Connection Problem", Link::Searching => "Looking" };
-    let mut caps = vec!["Round Screen 640 × 640".to_string(), "Pump".into()];
-    let fans = a.lights.map_or(0, |l| l.1);
-    if !a.settings.lian_li { caps.push("Fan Header".into()); }
-    caps.push("Pump Ring Lighting".into());
-    if fans > 0 && !a.settings.lian_li { caps.push("Fan Lighting".into()); }
-    let kraken = Device {
-        kind: Kind::Kraken, name: "NZXT Kraken Elite V2".into(), short: "Kraken Elite V2".into(), connected: a.link == Link::Connected, problem: a.link == Link::Failed,
-        state: link(a.link), detail: if a.link == Link::Failed { a.link_detail.clone() } else { String::new() }, caps,
-    };
-    let used = a.settings.lian_li;
-    let name = match &a.hub { Some(Ok(n)) if used => format!("Lian Li {} Hub", n.trim_start_matches("UNI HUB ")), _ => "Lian Li UNI FAN Hub".into() };
-    let (state, detail) = match &a.hub {
-        _ if !used => (if hub_seen { "Not Used" } else { "Not Found" }, String::new()),
-        Some(Ok(_)) => (if a.demo { "Simulated" } else { "Connected" }, String::new()),
-        Some(Err(e)) => ("Not Found", e.clone()),
-        None => ("Looking", String::new()),
-    };
-    let hub = Device { kind: Kind::Hub, short: name.clone(), name, connected: used && matches!(a.hub, Some(Ok(_))), problem: used && matches!(a.hub, Some(Err(_))), state, detail, caps: vec!["Fans".into(), "Fan Lighting".into()] };
-    let deep = Device {
-        kind: Kind::Deep, name: "DeepCool LT360 Vision".into(), short: "LT360 Vision".into(), connected: a.deep_link == Link::Connected, problem: a.deep_link == Link::Failed,
-        state: link(a.deep_link), detail: if a.deep_link == Link::Failed { a.deep_detail.clone() } else { String::new() }, caps: vec!["Wide Screen 854 × 480".into()],
-    };
-    vec![kraken, hub, deep]
+/// The devices connected now, and only those: one that is not found gives no entry here, so it is
+/// on no page. Support for another device starts with a function like the ones below.
+pub fn devices(a: &App) -> Vec<Device> { [kraken(a), hub(a), deep(a)].into_iter().flatten().collect() }
+
+/// How a device is doing, or None while it is not there.
+fn link_state(a: &App, l: Link) -> Option<(bool, &'static str)> {
+    match l { Link::Connected => Some((true, if a.demo { "Simulated" } else { "Connected" })), Link::Failed => Some((false, "Connection Problem")), _ => None }
 }
 
-/// What runs the fans.
-fn fans_from(a: &App) -> String {
-    if !a.settings.lian_li { return "Kraken fan header".into(); }
-    match &a.hub { Some(Ok(_)) => devices(a, true).swap_remove(1).name, Some(Err(_)) => "Lian Li hub not found".into(), None => "Looking for the Lian Li hub".into() }
+fn kraken(a: &App) -> Option<Device> {
+    let (connected, state) = link_state(a, a.link)?;
+    let mut caps = vec!["Round Screen 640 × 640".to_string(), "Pump".into()];
+    if !a.settings.lian_li { caps.push("Fan Header".into()); }
+    caps.push("Pump Ring Lighting".into());
+    if a.lights.is_some_and(|l| l.1 > 0) && !a.settings.lian_li { caps.push("Fan Lighting".into()); }
+    Some(Device { kind: Kind::Kraken, name: "NZXT Kraken Elite V2".into(), short: "Kraken Elite V2".into(), connected, problem: !connected, state, detail: if connected { String::new() } else { a.link_detail.clone() }, caps })
 }
+
+/// A hub shows while it is plugged in, used or not, as this is where it is switched on.
+fn hub(a: &App) -> Option<Device> {
+    let name = format!("Lian Li {} Hub", a.hub_plugged?.trim_start_matches("UNI HUB "));
+    let detail = match &a.hub { Some(Err(e)) if a.settings.lian_li => e.clone(), _ => String::new() };
+    let connected = detail.is_empty();
+    let (_, state) = link_state(a, if connected { Link::Connected } else { Link::Failed })?;
+    Some(Device { kind: Kind::Hub, short: name.clone(), name, connected, problem: !connected, state, detail, caps: vec!["Fans".into(), "Fan Lighting".into()] })
+}
+
+fn deep(a: &App) -> Option<Device> {
+    let (connected, state) = link_state(a, a.deep_link)?;
+    Some(Device { kind: Kind::Deep, name: "DeepCool LT360 Vision".into(), short: "LT360 Vision".into(), connected, problem: !connected, state, detail: if connected { String::new() } else { a.deep_detail.clone() }, caps: vec!["Wide Screen 854 × 480".into()] })
+}
+
+/// What runs the fans, or None when that is a hub which is not plugged in.
+fn fans_from(a: &App) -> Option<String> { if a.settings.lian_li { hub(a).map(|d| d.name) } else { Some("Kraken fan header".into()) } }
 
 // ---- parts the pages share -----------------------------------------------------
 
@@ -201,7 +201,7 @@ fn spark(u: &mut Ui, r: Rc, v: &std::collections::VecDeque<f32>, least: f32, col
 pub fn home(a: &mut App, w: &mut Win, at: Rc) -> f32 {
     let about = match &a.auto {
         Some(au) => format!("{} is running. Its profile or picture stays until it closes.", au.app()),
-        None if a.link != Link::Connected && a.deep_link != Link::Connected => "No cooler is connected. What you set here is kept for when it is.".into(),
+        None if !a.any_screen() => "No cooler is connected. What you set here is kept for when it is.".into(),
         None if a.settings.profile.is_empty() => "Your cooler at a glance.".into(),
         None => format!("Everything is running on the {} profile.", a.settings.profile),
     };
@@ -224,8 +224,8 @@ pub fn home(a: &mut App, w: &mut Win, at: Rc) -> f32 {
     let card = rc(at.x, y, LEFT, 22.0 + 18.0 + 16.0 + 236.0 + 14.0 + 20.0 + nh + 16.0 + 42.0 + 22.0);
     w.ui.card(card);
     let (x, iw) = (card.x + 22.0, LEFT - 44.0);
-    w.ui.label(rc(x, y + 20.0, 100.0, 20.0), if w.dark || (a.link != Link::Connected && a.deep_link != Link::Connected) { "LCD" } else { "LCD, live" }, Font::Normal, MUTED, Align::Left);
-    w.ui.label(rc(x + 100.0, y + 20.0, iw - 100.0, 20.0), if w.wide { "LT360 Vision" } else { "Kraken Elite V2" }, Font::Normal, MUTED, Align::Right);
+    w.ui.label(rc(x, y + 20.0, 100.0, 20.0), if w.dark || !a.any_screen() { "LCD" } else { "LCD, live" }, Font::Normal, MUTED, Align::Left);
+    w.ui.label(rc(x + 100.0, y + 20.0, iw - 100.0, 20.0), if !a.any_screen() { "" } else if w.wide { "LT360 Vision" } else { "Kraken Elite V2" }, Font::Normal, MUTED, Align::Right);
     let drop = if w.wide { (236.0 - WIDE.1 - 14.0) / 2.0 } else { 0.0 };
     lcd(a, w, x, y + 56.0 + drop, iw);
     let (name, kind) = on_screen(a);
@@ -247,7 +247,7 @@ pub fn home(a: &mut App, w: &mut Win, at: Rc) -> f32 {
     }
 
     // The readings. A device that has no pump shows no pump.
-    let cooler = !a.deep_only();
+    let cooler = a.has_cooler();
     let g = a.gpu_now.clone().unwrap_or_default();
     let temp = |t: Option<f64>| t.map_or("--".to_string(), |t| format!("{:.0}", degrees(t)));
     let watts = |name: &str, p: Option<f64>| p.map_or(name.to_string(), |p| format!("{name} · {p:.0} W"));
@@ -498,7 +498,7 @@ fn screen_panel(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let designer = web && kraken::layout::is_designer(&s.web);
     let info = a.info.0.clone();
     let ih = if info.is_empty() { 0.0 } else { w.ui.c.measure(&info, Font::Normal, Some(iw)).1 + 6.0 };
-    let chips: Vec<(String, bool, bool)> = devices(a, false).into_iter().filter(|d| d.kind != Kind::Hub && d.connected).map(|d| { let deep = d.kind == Kind::Deep; (d.short, w.wide == deep, deep) }).collect();
+    let chips: Vec<(String, bool, bool)> = devices(a).into_iter().filter(|d| d.kind != Kind::Hub && d.connected).map(|d| { let deep = d.kind == Kind::Deep; (d.short, w.wide == deep, deep) }).collect();
     let both = chips.len() > 1;
     let overlay = picture && !w.wide;
     let lh = if w.wide { WIDE.1 + 14.0 } else { 236.0 };
@@ -580,9 +580,10 @@ fn screen_panel(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
 
 // ---- Cooling ----------------------------------------------------------------------
 
-/// What a page says when only a screen is connected.
-fn nothing_to_run(u: &mut Ui, at: Rc, what: &str) -> f32 {
-    let t = format!("The LT360 Vision's pump, fans and lights are run by the motherboard, so this app has no {what} to show for it. Set them in the BIOS or the motherboard's app. With a Kraken Elite V2, the controls appear here.");
+/// What a page says when nothing connected has a pump, fans or lights for this app to run.
+fn nothing_to_run(a: &App, u: &mut Ui, at: Rc, what: &str) -> f32 {
+    let t = if a.deep_link == Link::Connected { format!("The LT360 Vision's pump, fans and lights are run by the motherboard, so this app has no {what} to show for it. Set them in the BIOS or the motherboard's app.") }
+        else { format!("No cooler is connected. Its {what} appears here once it is, with the settings you had.") };
     let h = u.c.measure(&t, Font::Normal, Some(at.w - 36.0)).1 + 36.0;
     u.card(rc(at.x, at.y, at.w, h));
     u.note(at.x + 18.0, at.y + 18.0, at.w - 36.0, &t, MUTED, Align::Left);
@@ -594,8 +595,8 @@ const COLOURS: [u32; 2] = [PUMP_COLOUR, FAN_COLOUR];
 
 pub fn cooling(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let widths = PRESETS.iter().map(|t| w.ui.c.measure(t, Font::Normal, None).0 + 24.0).sum::<f32>() + 6.0;
-    let mut y = at.y + heading(&mut w.ui, rc(at.x, at.y, at.w - if at.w > 760.0 { widths + 12.0 } else { 0.0 }, 0.0), "Cooling", if a.deep_only() { "Pump and fans." } else { "One graph for the pump and the fans. Drag a dot to change the curve." });
-    if a.deep_only() { return nothing_to_run(&mut w.ui, rc(at.x, y, at.w, 0.0), "cooling"); }
+    let mut y = at.y + heading(&mut w.ui, rc(at.x, at.y, at.w - if at.w > 760.0 { widths + 12.0 } else { 0.0 }, 0.0), "Cooling", if !a.has_cooler() { "Pump and fans." } else { "One graph for the pump and the fans. Drag a dot to change the curve." });
+    if !a.has_cooler() { return nothing_to_run(a, &mut w.ui, rc(at.x, y, at.w, 0.0), "cooling"); }
     let (px, py) = if at.w > 760.0 { (at.right() - widths, at.y + 16.0) } else { y += 46.0; (at.x, y - 48.0) };
     if let Some(i) = w.ui.segments(PRESET, px, py, &PRESETS, a.preset()).0 { a.choose_preset(i); }
     if let Some(t) = a.cpu_note() { y += w.ui.note(at.x + 2.0, y, at.w - 4.0, &t, WARN, Align::Left) + 12.0; }
@@ -680,7 +681,14 @@ pub fn cooling(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let half = (at.w - 14.0) / 2.0;
     for (k, c) in CHANNELS.into_iter().enumerate() {
         let r = rc(at.x + k as f32 * (half + 14.0), y, half, 72.0);
-        let from = if k == 0 { "Kraken Elite V2".to_string() } else { fans_from(a) };
+        let Some(from) = (if k == 0 { Some("Kraken Elite V2".to_string()) } else { fans_from(a) }) else {
+            // The hub's own card left the Settings page with it, so the way back is here.
+            let u = &mut w.ui;
+            u.card(r);
+            u.note(r.x + 18.0, r.y + 18.0, half - 36.0 - 172.0, "The fans are set to run from a Lian Li hub, which is not connected.", WARN, Align::Left);
+            if u.quiet_button(HEADER, rc(r.right() - 178.0, r.y + 18.0, 160.0, 36.0), "Use Kraken Header") { a.settings.lian_li = false; a.fan_controller_changed(); }
+            continue;
+        };
         let (duty, rpm) = match a.status { Some(s) if k == 0 => (s.pump_duty.to_string(), s.pump_rpm.to_string()), Some(s) => (s.fan_duty.to_string(), s.fan_rpm.to_string()), None => ("--".into(), "--".into()) };
         let u = &mut w.ui;
         u.card(r);
@@ -793,11 +801,12 @@ fn led(l: &Light, i: usize, n: usize) -> u32 {
 
 pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let mut y = at.y + heading(&mut w.ui, at, "Lighting", "Each device shows only the lights it has.");
-    if a.deep_only() { return nothing_to_run(&mut w.ui, rc(at.x, y, at.w, 0.0), "lighting"); }
+    if !a.has_cooler() { return nothing_to_run(a, &mut w.ui, rc(at.x, y, at.w, 0.0), "lighting"); }
     let lian = a.settings.lian_li;
-    let fan_name = if lian { fans_from(a) } else { "Kraken Fans".into() };
+    let hub_name = hub(a).map(|d| d.name);
+    let fan_name = if lian { hub_name.clone().unwrap_or_default() } else { "Kraken Fans".into() };
     let (ring_leds, fan_leds) = a.lights.unwrap_or((24, 0));
-    let has_fans = lian || fan_leds > 0 || a.lights.is_none();
+    let has_fans = if lian { hub_name.is_some() } else { fan_leds > 0 };
     let problem = match a.lights {
         Some((0, 0)) if !lian => "The cooler reports no RGB lights.",
         Some((0, _)) => "The cooler reports no lights on the pump.",
@@ -1083,14 +1092,22 @@ fn apps_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     card.bottom()
 }
 
-/// A card for each kind of device, with what it can do and its own options.
+/// A card for each device connected, with what it can do and its own options.
 fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
     let (x, iw) = (at.x + 18.0, at.w - 36.0);
     w.ui.label(rc(at.x + 2.0, at.y, at.w, 16.0), "DEVICES", Font::Small, DIM, Align::Left);
     let mut y = at.y + 26.0;
-    for d in devices(a, w.hub_seen) {
+    let found = devices(a);
+    if found.is_empty() {
+        let t = "Nothing is connected. A device appears here when it is plugged in.";
+        let h = w.ui.c.measure(t, Font::Normal, Some(iw)).1 + 36.0;
+        w.ui.card(rc(at.x, y, at.w, h));
+        w.ui.note(x, y + 18.0, iw, t, MUTED, Align::Left);
+        return y + h;
+    }
+    for d in found {
         let u = &mut w.ui;
-        let option = d.kind == Kind::Hub && (w.hub_seen || a.settings.lian_li);
+        let option = d.kind == Kind::Hub;
         let about = match d.kind {
             Kind::Hub if option && a.settings.lian_li => "The fans on this hub follow the fan curve and the fans' lighting while this app runs. Close L-Connect first.",
             Kind::Hub if option => "The hub can follow the fan curve and the fans' lighting in place of the Kraken's fan header. The pump stays on the Kraken.",
@@ -1110,7 +1127,7 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
         let card = rc(at.x, y, at.w, h);
         u.card(card);
         u.label(rc(x, y + 14.0, iw - 130.0, 22.0), &d.name, Font::Heading, TEXT, Align::Left);
-        let dot = if d.connected { if a.demo { LIVE } else { ACCENT } } else if d.problem { BAD } else { DOT_OFF };
+        let dot = if d.connected { if a.demo { LIVE } else { ACCENT } } else { BAD };
         let sw = u.c.measure(d.state, Font::Fine, None).0 + 2.0;
         u.label(rc(x + iw - sw, y + 14.0, sw, 22.0), d.state, Font::Fine, MUTED, Align::Left);
         if u.draws(rc(x + iw - sw - 16.0, y + 14.0, 10.0, 22.0)) { u.c.disc(x + iw - sw - 11.0, y + 25.5, 3.5, dot); }
@@ -1123,7 +1140,6 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
             }
         }
         let mut iy = y + 46.0 + ty + 22.0 + 10.0;
-        if !d.connected && !d.problem && !option && u.draws(card) { u.c.round(card, 14.0, BACK, 0.4); }
         if option {
             let mut on = a.settings.lian_li;
             if u.checkbox(USE_HUB, x, iy, "Run the Fans From This Hub", &mut on).0 { a.settings.lian_li = on; a.fan_controller_changed(); }

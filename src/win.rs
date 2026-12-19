@@ -503,6 +503,7 @@ pub const WM_RBUTTONDOWN: u32 = 0x204;
 pub const WM_RBUTTONUP: u32 = 0x205;
 pub const WM_MOUSEWHEEL: u32 = 0x20A;
 pub const WM_CAPTURECHANGED: u32 = 0x215;
+pub const WM_DEVICECHANGE: u32 = 0x219;
 pub const WM_POWERBROADCAST: u32 = 0x218;
 pub const WM_DROPFILES: u32 = 0x233;
 pub const WM_MOUSELEAVE: u32 = 0x2A3;

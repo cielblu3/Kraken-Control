@@ -169,6 +169,8 @@ pub struct App {
     /// The DeepCool LT360 Vision's screen, which shows the same as the Kraken's.
     pub deep: deepcool::Screen,
     pub deep_link: Link,
+    /// The Lian Li hub plugged in, used or not.
+    pub hub_plugged: Option<&'static str>,
     pub deep_detail: String,
     pub demo: bool,
     pub exe: String,
@@ -235,6 +237,7 @@ const APPS_TIMER: usize = 4;
 const SCHEDULE_TIMER: usize = 5;
 const UPDATE_TIMER: usize = 6;
 const LIVE_TIMER: usize = 7;
+const DEVICES_TIMER: usize = 8;
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
@@ -331,7 +334,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     };
     let settings = Settings::load();
     let mut app = App {
-        host, worker, deep, deep_link: Link::Searching, deep_detail: String::new(), demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
+        host, worker, deep, deep_link: Link::Searching, hub_plugged: None, deep_detail: String::new(), demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, gpu: monitor, gpu_now: None, gpu_missing: 0, cpu_name: String::new(), cpu_load: None, cpu_times: (0, 0), history: History::default(),
         layouts: vec![], layout_now: String::new(), thumb_due: None, preview_deep: false, panel_window: None, panel_closed: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
@@ -381,8 +384,8 @@ fn open_window() {
         a.layouts = layout::kept();
         a.layout_now = std::fs::read_to_string(layout::layout_path()).map(|t| layout::shown_name(&t)).unwrap_or_default();
         a.thumb_due = Some(Instant::now() + SETTLE);
-        let hub = a.demo || !kraken::lianli::find().is_empty();
-        if let Some(w) = &mut a.win { w.wide = wide; w.autostart = on; w.hub_seen = hub; }
+        a.look_for_hub();
+        if let Some(w) = &mut a.win { w.wide = wide; w.autostart = on; }
         a.fill_thumbs();
         a.watch();
         let s = &a.settings;
@@ -820,6 +823,15 @@ impl App {
             _ => {}
         }
         self.redraw();
+    }
+
+    /// A cooler whose pump, fans and lights this app runs is connected, or may still turn up right after the start.
+    pub fn has_cooler(&self) -> bool { match self.link { Link::NotFound => false, Link::Searching => self.deep_link != Link::Connected, _ => true } }
+    pub fn any_screen(&self) -> bool { self.link == Link::Connected || self.deep_link == Link::Connected }
+
+    fn look_for_hub(&mut self) {
+        // A file in the demo's folder stands for pulling the simulated hub's plug.
+        self.hub_plugged = if self.demo { (!folder().join("unplug-hub").exists()).then_some("UNI HUB SL-INF") } else { kraken::lianli::plugged() };
     }
 
     /// The LT360 Vision is connected and the Kraken is not.
@@ -1302,7 +1314,7 @@ impl App {
                 self.redraw();
             }
             Event::Lights(r, f) => { self.lights = Some((r, f)); self.redraw(); }
-            Event::Hub(h) => { self.hub = h; self.redraw(); }
+            Event::Hub(h) => { self.hub = h; self.look_for_hub(); self.redraw(); }
         }
     }
 
@@ -1409,6 +1421,7 @@ unsafe extern "system" fn host_proc(h: H, msg: u32, w: usize, l: isize) -> isize
                 match w {
                     SAVE_TIMER => a.settings.save(),
                     LIVE_TIMER => a.show_live(),
+                    DEVICES_TIMER => { a.look_for_hub(); a.redraw(); }
                     PUMP_TIMER => a.send_speed(Channel::Pump),
                     FAN_TIMER => a.send_speed(Channel::Fan),
                     APPS_TIMER => { a.check_apps(); a.arm_timers(); }
@@ -1423,6 +1436,8 @@ unsafe extern "system" fn host_proc(h: H, msg: u32, w: usize, l: isize) -> isize
             });
         }
         WM_POWERBROADCAST if w == RESUMED => with_app(|a| { a.worker.reconnect(); a.deep.reconnect(); a.check_schedule(); Act::None }),
+        // Something was plugged in or out. Windows says so several times in a row.
+        WM_DEVICECHANGE => { SetTimer(h, DEVICES_TIMER, 500, 0); return 1; }
         WM_ENDSESSION if w != 0 => perform(Act::Quit),
         _ => {
             thread_local! { static TASKBAR: u32 = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) }; }

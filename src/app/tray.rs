@@ -83,7 +83,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> (Act, f32) {
     if u.draws(rc(x + iw - tw - 14.0, y, 10.0, 22.0)) { u.c.disc(x + iw - tw - 10.0, y + 11.5, 3.5, dot); }
     y += 36.0;
 
-    let cooler = !a.deep_only();
+    let cooler = a.has_cooler();
     let live_top = y;
     let show = |t: Option<f64>| t.map_or("--".to_string(), |t| format!("{:.0}°", degrees(t)));
     let mut temps = vec![("CPU", show(a.cpu_now.temp), TEXT), ("GPU", show(a.gpu_now.as_ref().and_then(|g| g.temperature)), TEXT)];

@@ -164,6 +164,9 @@ pub fn find() -> Vec<String> {
 
 fn product_of(path: &str) -> Option<u32> { u32::from_str_radix(path.to_lowercase().split("pid_").nth(1)?.get(..4)?, 16).ok() }
 
+/// The name of the first known hub that is plugged in.
+pub fn plugged() -> Option<&'static str> { find().iter().find_map(|p| name(product_of(p)?)) }
+
 /// Product ids of the Lian Li devices Windows sees, such as "a102".
 pub fn products() -> Vec<String> {
     let mut ids: Vec<String> = find().iter().filter_map(|p| product_of(p)).map(|p| format!("{p:04x}")).collect();
