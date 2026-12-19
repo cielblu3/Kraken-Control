@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.0
+
+- **No more WebView2 for the LCD Designer:** the Designer and its layouts on the screen are now drawn by the app itself. WebView2 is only used for web pages, and only while one is chosen.
+- **Much lighter:** with a Designer layout on the screen the app uses about 30 to 40 MB of memory instead of 110 to 190 MB, and the Designer opens in about half a second. Memory stays flat with GIF and video backgrounds.
+- **The PC sleeps normally** with a Designer layout on the screen, as nothing keeps the display awake any more.
+- **The Designer** looks and works as in 3.0, with every element, panel, tab, the colour picker, undo, import and export. Dragging elements and the window is smooth, and animations pause while the window is moved.
+- **Animations turn about the element's middle**, where the old drawing sometimes mirrored or spun them around the wrong point.
+- **WebM videos** can be used as backgrounds (they need the free VP9 Video Extensions from the Microsoft Store; H.264 MP4 always works).
+
 ## 3.0.0
 
 - **A new window:** a sidebar with **Home**, **Screen**, **Cooling**, **Lighting** and **Settings**, the profiles one click away under it, and the devices connected at its foot. Everything from 2.7 is still there; the Devices page is now part of Settings.
