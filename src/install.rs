@@ -131,7 +131,12 @@ impl Installer {
     pub fn remove_sensor_files(&self) -> Result<(), String> {
         let f = self.sensor_folder();
         for name in OLD_SENSOR_FILES.iter().chain(&[SENSOR_EXE, NOTICE]) { remove(&f.join(name))?; }
+        let _ = std::fs::remove_file(f.join("log.txt"));
+        let _ = std::fs::remove_file(f.join("stand-in-log.txt"));
         let _ = std::fs::remove_dir(&f); // only works when that leaves it empty
+        let shared = crate::handoff::shared_folder();
+        let _ = std::fs::remove_file(shared.join("owner.txt"));
+        let _ = std::fs::remove_dir(&shared);
         Ok(())
     }
 }

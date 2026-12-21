@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.0
+
+- **Runs as a Windows service:** the pump and fan curves, lights and screen now run from the moment Windows starts, at the sign-in screen, and after you quit the app. The service that reads the CPU temperature starts the app without a window while the app is closed, with your saved settings, and closes it again the moment you open Kraken Control, so only one of them talks to the cooler. Web pages need the app open (a service cannot run a browser); until then the screen shows the liquid temperature. The idle screen-off waits for the app too, because a service cannot see the keyboard and mouse.
+- **Run as a Service** in Settings turns this off or on. It needs the service, which the setup adds with **Add the Kraken Control Service** (the option that was called Read the CPU Temperature).
+- The service's copy of the app runs without any of the service's privileges, never writes to your settings, and keeps its own log in `Program Files\Kraken Control\Sensor`.
+
 ## 3.1.3
 
 - **Layouts with a video or GIF background use much less CPU**, in the LCD Designer and on the screen: video frames are unpacked once and scaled by the app instead of by Windows (about ten times faster), and the text, numbers and graphs over a moving background are drawn only when they change instead of on every frame. With a video layout, about a third to half of the CPU of 3.1.2.

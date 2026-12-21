@@ -61,6 +61,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// Writes what happens to log.txt, for finding problems. On for a new install.
     pub log: bool,
+    /// The service runs the cooler while the app is closed, from startup on.
+    pub service: bool,
     /// A newer version the user chose not to be told about again.
     pub update_skipped: String,
 }
@@ -130,7 +132,7 @@ impl Default for Settings {
             pump: Speed::default(), fan: Speed::default(), lian_li: false, ring_light: Light::default(), fan_light: Light::default(), outer_light: None, lights_together: true,
             screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), pages: vec![], layout: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
-            overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, screen_off: false, fahrenheit: false, check_updates: true, log: true, update_skipped: String::new(),
+            overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, screen_off: false, fahrenheit: false, check_updates: true, log: true, service: true, update_skipped: String::new(),
         }
     }
 }
@@ -149,6 +151,7 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        if crate::util::headless() { return; }
         let tmp = folder().join("settings.xml.tmp");
         let r = std::fs::create_dir_all(folder()).and_then(|_| std::fs::write(&tmp, self.text())).and_then(|_| std::fs::rename(&tmp, path()));
         if let Err(e) = r { log(&format!("Settings could not be saved: {e}")); }
@@ -228,7 +231,7 @@ impl Settings {
             s.push_str("  </AutoSwitch>\r\n");
         }
         let n = self.night;
-        let _ = write!(s, "  <Night Mode=\"{:?}\" From=\"{}\" To=\"{}\" />\r\n  <IdleOff>{}</IdleOff>\r\n  <CheckUpdates>{}</CheckUpdates>\r\n  <DiagnosticLog>{}</DiagnosticLog>\r\n", n.mode, n.from, n.to, self.idle_off, self.check_updates, self.log);
+        let _ = write!(s, "  <Night Mode=\"{:?}\" From=\"{}\" To=\"{}\" />\r\n  <IdleOff>{}</IdleOff>\r\n  <CheckUpdates>{}</CheckUpdates>\r\n  <DiagnosticLog>{}</DiagnosticLog>\r\n  <RunAsService>{}</RunAsService>\r\n", n.mode, n.from, n.to, self.idle_off, self.check_updates, self.log, self.service);
         if !self.update_skipped.is_empty() { let _ = write!(s, "  <UpdateSkipped>{}</UpdateSkipped>\r\n", escape(&self.update_skipped)); }
         let _ = write!(s, "  <Orientation>{}</Orientation>\r\n  <KeepInTray>{}</KeepInTray>\r\n  <ShowTray>{}</ShowTray>\r\n  <TrayHintShown>{}</TrayHintShown>\r\n</AppSettings>\r\n",
             self.orientation, self.keep_running, self.show_tray, self.tray_hint_shown);
@@ -297,6 +300,7 @@ impl Settings {
                 "IdleOff" => s.idle_off = n.text.parse().unwrap_or(0).min(240),
                 "CheckUpdates" => s.check_updates = n.text != "false",
                 "DiagnosticLog" => s.log = n.text != "false",
+                "RunAsService" => s.service = n.text != "false",
                 "UpdateSkipped" => s.update_skipped = n.text.clone(),
                 _ => {}
             }

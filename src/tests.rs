@@ -212,6 +212,10 @@ fn settings_file() {
     assert_eq!(Settings::parse(&text).unwrap(), w);
     let off = Settings { screen: LcdKind::Gif, ..w.clone() };
     assert_eq!(Settings::parse(&off.text()).unwrap(), off);
+    // The service runs the cooler unless turned off; files from before 3.2 have no such element.
+    assert!(Settings::parse("<AppSettings />").unwrap().service);
+    let no = Settings { service: false, ..Default::default() };
+    assert!(!Settings::parse(&no.text()).unwrap().service);
 }
 
 #[test]

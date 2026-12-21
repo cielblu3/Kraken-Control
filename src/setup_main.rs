@@ -33,6 +33,8 @@ fn main() {
 }
 
 fn elevated(work: impl Fn() -> Result<i32, String>) -> i32 {
+    // The service runs the app while it is closed; stopping the service ends that copy first.
+    let _ = kraken::service::stop();
     if !close_running_app() { message(0, "Kraken Control is still running. Quit it and try again.", TITLE, 0x10); return FAILED; }
     work().unwrap_or_else(|e| { message(0, &e, TITLE, 0x10); FAILED })
 }
@@ -134,9 +136,9 @@ impl Window {
         let (mut a, mut d, mut c) = (self.auto, self.desktop, self.cpu);
         u.checkbox(1, 70.0, 204.0, "Start with Windows, in the Background", &mut a);
         u.checkbox(2, 70.0, 232.0, "Add a Desktop Icon", &mut d);
-        u.checkbox(3, 70.0, 260.0, "Read the CPU Temperature", &mut c);
+        u.checkbox(3, 70.0, 260.0, "Add the Kraken Control Service", &mut c);
         if !self.busy && !self.done { (self.auto, self.desktop, self.cpu) = (a, d, c); }
-        u.note(94.0, 283.0, 270.0, "Adds the PawnIO driver and a small background service. Needed for CPU curves.", MUTED, Align::Left);
+        u.note(94.0, 283.0, 270.0, "Reads the CPU temperature (with the PawnIO driver) and runs the cooler from startup.", MUTED, Align::Left);
         let label = if self.done { "Start Kraken Control" } else { "Install" };
         let hit = u.button(4, rc(32.0, 332.0, w, 38.0), label, Some(if self.busy { RAISED } else { PRIMARY })) || (ev == Ev::Key(VK_RETURN) && u.focus == 0);
         u.note(32.0, 382.0, w, self.note, MUTED, Align::Center);

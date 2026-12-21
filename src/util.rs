@@ -41,7 +41,12 @@ pub static FAHRENHEIT: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 pub fn degrees(c: f64) -> f64 { if FAHRENHEIT.load(std::sync::atomic::Ordering::Relaxed) { c * 1.8 + 32.0 } else { c } }
 pub fn unit() -> &'static str { if FAHRENHEIT.load(std::sync::atomic::Ordering::Relaxed) { "°F" } else { "°C" } }
 
-pub fn log_path() -> PathBuf { folder().join("log.txt") }
+/// Set when the service runs the app as its stand-in: it reads the user's settings but writes nothing
+/// there, and keeps its log next to itself instead.
+pub static HEADLESS_LOG: OnceLock<PathBuf> = OnceLock::new();
+pub fn headless() -> bool { HEADLESS_LOG.get().is_some() }
+
+pub fn log_path() -> PathBuf { HEADLESS_LOG.get().cloned().unwrap_or_else(|| folder().join("log.txt")) }
 
 /// Off when the user turned the diagnostic log off in Settings: nothing is written then.
 pub static LOGGING: AtomicBool = AtomicBool::new(true);
@@ -53,7 +58,7 @@ pub fn log(message: &str) {
     if *last == message { return; } // the reconnect loop would repeat itself every few seconds
     *last = message.to_string();
     let path = log_path();
-    let _ = std::fs::create_dir_all(folder());
+    if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
     if std::fs::metadata(&path).map(|m| m.len() > 512 * 1024).unwrap_or(false) { let _ = std::fs::remove_file(&path); }
     let mut t = [0u16; 8];
     unsafe { GetLocalTime(&mut t) };

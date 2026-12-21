@@ -129,6 +129,14 @@ extern "system" {
     pub fn SetEvent(h: H) -> i32;
     pub fn CreateMutexW(sec: *const SECURITY_ATTRIBUTES, owner: i32, name: *const u16) -> H;
     pub fn ReleaseMutex(h: H) -> i32;
+    pub fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> H;
+    pub fn ResetEvent(h: H) -> i32;
+    pub fn GetCurrentProcess() -> H;
+    pub fn ResumeThread(h: H) -> u32;
+    pub fn CreateDirectoryW(path: *const u16, sec: *const SECURITY_ATTRIBUTES) -> i32;
+    pub fn CreateJobObjectW(sec: *const SECURITY_ATTRIBUTES, name: *const u16) -> H;
+    pub fn SetInformationJobObject(job: H, class: i32, info: *const c_void, len: u32) -> i32;
+    pub fn AssignProcessToJobObject(job: H, process: H) -> i32;
     pub fn WaitForSingleObject(h: H, ms: u32) -> u32;
     pub fn GetModuleHandleW(name: *const u16) -> H;
     pub fn LoadLibraryExW(name: *const u16, file: H, flags: u32) -> H;
@@ -286,6 +294,9 @@ extern "system" {
     pub fn RegDeleteTreeW(k: H, sub: *const u16) -> i32;
     pub fn RegEnumKeyExW(k: H, i: u32, name: *mut u16, len: *mut u32, r: Ptr, class: *mut u16, class_len: *mut u32, time: Ptr) -> i32;
     pub fn RegEnumValueW(k: H, i: u32, name: *mut u16, len: *mut u32, r: Ptr, kind: *mut u32, data: *mut u8, data_len: *mut u32) -> i32;
+    pub fn OpenProcessToken(process: H, access: u32, token: *mut H) -> i32;
+    pub fn CreateRestrictedToken(token: H, flags: u32, n_disable: u32, disable: Ptr, n_delete: u32, delete: Ptr, n_restrict: u32, restrict: Ptr, out: *mut H) -> i32;
+    pub fn CreateProcessAsUserW(token: H, app: *const u16, cmd: *mut u16, psec: *const SECURITY_ATTRIBUTES, tsec: *const SECURITY_ATTRIBUTES, inherit: i32, flags: u32, env: Ptr, dir: *const u16, si: *const c_void, pi: *mut [usize; 3]) -> i32;
     pub fn ConvertStringSecurityDescriptorToSecurityDescriptorW(s: *const u16, rev: u32, out: *mut Ptr, len: *mut u32) -> i32;
     pub fn OpenSCManagerW(machine: *const u16, db: *const u16, access: u32) -> H;
     pub fn OpenServiceW(m: H, name: *const u16, access: u32) -> H;

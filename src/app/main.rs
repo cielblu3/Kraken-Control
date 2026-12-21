@@ -257,12 +257,21 @@ fn main() {
     if args.first().is_some_and(|a| a == "--pick") { return pick_file(&args); }
     // --demo simulates a Kraken; --lt360 adds a simulated LT360 Vision and --no-kraken leaves the Kraken out.
     let demo = has("--demo");
+    // --headless FOLDER: the service runs the app without a window while the app is closed (handoff.rs).
+    let headless = args.first().is_some_and(|a| a == "--headless");
+    if headless {
+        let Some(f) = args.get(1) else { return };
+        let _ = FOLDER.set(PathBuf::from(f));
+        let exe = std::env::current_exe().unwrap_or_default();
+        let _ = kraken::util::HEADLESS_LOG.set(exe.with_file_name("Sensor").join("stand-in-log.txt"));
+    }
     // KRAKEN_DEMO_NAME=x runs a second demo beside the first, with its own folder and without taking the focus (for testing).
     let other = std::env::var("KRAKEN_DEMO_NAME").ok().filter(|n| demo && !n.is_empty() && n.len() <= 16 && n.chars().all(|c| c.is_ascii_alphanumeric()));
-    let suffix = match &other { Some(n) => format!(".Demo.{n}"), None if demo => ".Demo".to_string(), None => String::new() };
+    let suffix = match &other { Some(n) => format!(".Demo.{n}"), None if demo => ".Demo".to_string(), None if headless => kraken::handoff::HEADLESS.to_string(), None => String::new() };
     if demo { let _ = FOLDER.set(std::env::temp_dir().join(format!("KrakenControlDemo{}", other.as_deref().unwrap_or("")))); }
     std::panic::set_hook(Box::new(|e| {
         log(&format!("Crash: {e}"));
+        if kraken::util::headless() { return; } // nobody to tell
         let details = if kraken::util::LOGGING.load(std::sync::atomic::Ordering::Relaxed) { format!("\n\nDetails: {}", log_path().display()) } else { String::new() };
         message(0, &format!("Kraken Control ran into a problem and has to close.{details}"), "Kraken Control", 0x10);
     }));
@@ -276,12 +285,18 @@ fn main() {
             return;
         }
         let quit = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("{}{suffix}", kraken::install::QUIT_EVENT)).as_ptr());
-        kraken::util::LOGGING.store(Settings::load().log, std::sync::atomic::Ordering::Relaxed);
-        log(&format!("Started, version {}, Windows {}{}", kraken::VERSION, diag::windows_version(), if demo { ", demo" } else { "" }));
+        let settings = Settings::load();
+        kraken::util::LOGGING.store(settings.log, std::sync::atomic::Ordering::Relaxed);
+        log(&format!("Started, version {}, Windows {}{}", kraken::VERSION, diag::windows_version(), if demo { ", demo" } else if headless { ", for the service" } else { "" }));
+        if !demo && !headless {
+            // The service may be running the cooler for us: it lets go first.
+            kraken::handoff::claim();
+            kraken::handoff::tell_owner(folder(), settings.service);
+        }
         start(demo, demo && has("--lt360"), demo && has("--no-kraken"));
         if demo && has("--update-test") { with_app(|a| { a.tell.send(Msg::Update("v9.9.9".into())); Act::None }); }
         if demo && has("--designer") { perform(Act::OpenDesigner); }
-        if !has("--minimized") { open_window(); }
+        if !has("--minimized") && !headless { open_window(); }
         if let Some(f) = args.iter().find(|a| !a.starts_with("--") && Path::new(a).is_file()) { with_app(|a| { a.open_media(f, true, None); Act::None }); }
 
         let signals = [show, quit];
@@ -335,7 +350,9 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
         let mut sensor = cpu::Reader::new(cpu::SHARED_NAME);
         Worker::start(|| usb::Usb::open()?.map(|u| Device::new(Box::new(u))).transpose(), kraken::lianli::UsbHub::open, move || sensor.read(), monitor.clone(), tell_worker)
     };
-    let settings = Settings::load();
+    let mut settings = Settings::load();
+    // Web pages need a browser, which the service cannot run: it shows the liquid temperature instead.
+    if headless() && settings.screen == LcdKind::Web && !layout::is_designer(&settings.web) { settings.screen = LcdKind::Temperature; }
     let mut app = App {
         host, worker, deep, deep_link: Link::Searching, hub_plugged: None, deep_detail: String::new(), demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -359,13 +376,13 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     else if s.screen == LcdKind::Stats { app.show_stored(); }
     else if s.screen != LcdKind::None {
         // Without the converted picture, which an app's picture replaced at the last quit, make it again.
-        convert = !media_cache().is_file() && Path::new(&s.media).is_file();
+        convert = !headless() && !media_cache().is_file() && Path::new(&s.media).is_file();
         if !convert { app.show_stored(); }
     }
-    if app.settings.show_tray { app.tray(0, None); }
+    if app.settings.show_tray && !headless() { app.tray(0, None); }
     app.check_schedule();
     app.arm_timers();
-    unsafe { SetTimer(app.host, UPDATE_TIMER, 20_000, 0) };
+    if !headless() { unsafe { SetTimer(app.host, UPDATE_TIMER, 20_000, 0) }; }
     APP.with(|a| *a.borrow_mut() = Some(app));
     if convert { with_app(|a| { a.reconvert(); Act::None }); }
 }
@@ -1009,7 +1026,8 @@ impl App {
     fn scheduled(&self) -> Option<i32> {
         let s = &self.settings;
         if s.screen_off { return Some(0); }
-        if s.idle_off > 0 && self.auto.is_none() {
+        // The service cannot see the keyboard and mouse of whoever is signed in.
+        if s.idle_off > 0 && self.auto.is_none() && !headless() {
             let mut info = [8u32, 0];
             let idle = unsafe { if GetLastInputInfo(&mut info) != 0 { GetTickCount().wrapping_sub(info[1]) } else { 0 } };
             if idle >= s.idle_off * 60_000 { return Some(0); }
@@ -1048,7 +1066,7 @@ impl App {
     pub fn arm_timers(&self) {
         let s = &self.settings;
         unsafe {
-            if !s.rules.is_empty() || self.auto.is_some() { SetTimer(self.host, APPS_TIMER, 3000, 0); } else { KillTimer(self.host, APPS_TIMER); }
+            if (!s.rules.is_empty() || self.auto.is_some()) && !headless() { SetTimer(self.host, APPS_TIMER, 3000, 0); } else { KillTimer(self.host, APPS_TIMER); }
             if s.night.mode != NightMode::Never || s.idle_off > 0 || self.dark.is_some() { SetTimer(self.host, SCHEDULE_TIMER, 10_000, 0); } else { KillTimer(self.host, SCHEDULE_TIMER); }
         }
     }

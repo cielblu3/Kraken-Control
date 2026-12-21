@@ -59,6 +59,7 @@ const TO: u32 = 616;
 const IDLE: u32 = 620;
 const UPDATES: u32 = 625;
 const LOG: u32 = 626;
+const SERVICE: u32 = 627;
 const UNIT: u32 = 628;
 const USE_HUB: u32 = 640;
 
@@ -1204,7 +1205,7 @@ pub fn settings(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
 fn general_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     const ROW: f32 = 62.0;
     let (x, iw) = (at.x + 18.0, at.w - 36.0);
-    let card = rc(at.x, at.y, at.w, 4.0 + 5.0 * ROW + 58.0);
+    let card = rc(at.x, at.y, at.w, 4.0 + 6.0 * ROW + 58.0);
     let u = &mut w.ui;
     u.card(card);
     let mut y = at.y + 2.0;
@@ -1217,6 +1218,13 @@ fn general_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     y += ROW;
     line(u, y);
     if u.setting(KEEP, rc(x, y, iw, ROW), "Close to Tray", "The window closes, cooling keeps running", &mut a.settings.keep_running) { a.save_soon(); }
+    y += ROW;
+    line(u, y);
+    let about = if a.demo || kraken::handoff::available() { "Cooling, lights and screen run from startup, also while this app is closed" } else { "Needs the service: run the setup again and tick its service option" };
+    if u.setting(SERVICE, rc(x, y, iw, ROW), "Run as a Service", about, &mut a.settings.service) {
+        a.save_soon();
+        if !a.demo { kraken::handoff::tell_owner(kraken::util::folder(), a.settings.service); }
+    }
     y += ROW;
     line(u, y);
     let about = if a.settings.show_tray { "Click it for temperatures, profiles and presets" } else { "Hidden. Start Kraken Control again to open this window" };

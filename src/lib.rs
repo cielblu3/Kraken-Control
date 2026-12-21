@@ -8,6 +8,7 @@ pub mod deepcool;
 pub mod device;
 pub mod diag;
 pub mod gpu;
+pub mod handoff;
 pub mod install;
 pub mod layout;
 pub mod lianli;

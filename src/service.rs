@@ -59,7 +59,7 @@ pub fn install(exe: &std::path::Path) -> Result<(), String> {
     const NORMAL_ERRORS: u32 = 1;
     let m = manager()?;
     let path = wide(&format!("\"{}\"", exe.display())); // quoted, because the folder has spaces
-    let title = wide("Kraken Control CPU sensor");
+    let title = wide("Kraken Control Service");
     let s = match open(&m)? {
         Some(s) => {
             check(unsafe { ChangeServiceConfigW(s.0, OWN_PROCESS, AUTOMATIC, NORMAL_ERRORS, path.as_ptr(), null(), null_mut(), null(), null(), null(), title.as_ptr()) } != 0)?;
@@ -73,7 +73,7 @@ pub fn install(exe: &std::path::Path) -> Result<(), String> {
     };
     const DESCRIPTION: u32 = 1;
     const FAILURE: u32 = 2;
-    let text = wide("Reads the CPU temperature for Kraken Control.");
+    let text = wide("Reads the CPU temperature for Kraken Control, and runs the cooler while the app is closed.");
     let restart = [SC_ACTION { kind: 1, delay: 5000 }, SC_ACTION { kind: 1, delay: 30000 }, SC_ACTION { kind: 1, delay: 60000 }];
     let failure = SERVICE_FAILURE_ACTIONSW { reset: 86400, reboot: null(), command: null(), count: 3, actions: restart.as_ptr() };
     unsafe {
