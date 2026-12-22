@@ -24,33 +24,79 @@ pub struct Reading {
 /// Without its driver the CPU reports 0.
 pub fn plausible(t: f64) -> bool { t > 1.0 && t < 130.0 }
 
-fn ticks() -> i64 { let mut v = 0; unsafe { QueryPerformanceCounter(&mut v) }; v } // counts the same in every process
+pub(crate) fn ticks() -> i64 { let mut v = 0; unsafe { QueryPerformanceCounter(&mut v) }; v } // counts the same in every process
 fn per_second() -> i64 { let mut v = 1; unsafe { QueryPerformanceFrequency(&mut v) }; v }
 
-struct View { map: H, p: *mut u8 }
+/// Seconds since a moment on that counter.
+pub(crate) fn age(then: i64) -> f64 { ticks().wrapping_sub(then) as f64 / per_second() as f64 }
+
+/// Memory shared between programs.
+pub(crate) struct View { map: H, pub p: *mut u8 }
 unsafe impl Send for View {}
 impl Drop for View { fn drop(&mut self) { unsafe { UnmapViewOfFile(self.p); CloseHandle(self.map); } } }
+
+/// An event with a name.
+pub(crate) struct Event(pub H);
+impl Drop for Event { fn drop(&mut self) { unsafe { CloseHandle(self.0) }; } }
+
+/// Runs `f` with the rights that a text describes.
+fn with_rights<T>(rights: &str, f: impl FnOnce(&SECURITY_ATTRIBUTES) -> T) -> Result<T, String> {
+    unsafe {
+        let mut sd = std::ptr::null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(wide(rights).as_ptr(), 1, &mut sd, std::ptr::null_mut()) == 0 { return Err(error_text(last_error())); }
+        let r = f(&SECURITY_ATTRIBUTES { size: 24, descriptor: sd, inherit: 0 });
+        LocalFree(sd);
+        Ok(r)
+    }
+}
+
+const ALREADY_EXISTS: u32 = 183;
+
+/// Makes shared memory. An existing name is refused, as someone else may have made it.
+pub(crate) fn make(name: &str, rights: &str, size: usize) -> Result<View, String> {
+    const READ_WRITE_PAGE: u32 = 4;
+    unsafe {
+        let (map, e) = with_rights(rights, |sa| { let m = CreateFileMappingW(INVALID, sa, READ_WRITE_PAGE, 0, size as u32, wide(name).as_ptr()); (m, last_error()) })?;
+        if map == 0 { return Err(error_text(e)); }
+        let p = if e == ALREADY_EXISTS { std::ptr::null_mut() } else { MapViewOfFile(map, 2, 0, 0, size) };
+        if p.is_null() { CloseHandle(map); return Err(error_text(e)); }
+        Ok(View { map, p })
+    }
+}
+
+/// Opens shared memory that another program made.
+pub(crate) fn open(name: &str, access: u32, size: usize) -> Result<View, u32> {
+    unsafe {
+        let map = OpenFileMappingW(access, 0, wide(name).as_ptr());
+        if map == 0 { return Err(last_error()); }
+        let p = MapViewOfFile(map, access, 0, 0, size);
+        if p.is_null() { let e = last_error(); CloseHandle(map); return Err(e); }
+        Ok(View { map, p })
+    }
+}
+
+/// Makes an event that wakes one waiter each time it is set. An existing name is refused.
+pub(crate) fn make_event(name: &str, rights: &str) -> Result<Event, String> {
+    let (h, e) = with_rights(rights, |sa| unsafe { let h = CreateEventW(sa, 0, 0, wide(name).as_ptr()); (h, last_error()) })?;
+    if h == 0 { return Err(error_text(e)); }
+    let h = Event(h);
+    if e == ALREADY_EXISTS { Err(error_text(e)) } else { Ok(h) }
+}
+
+/// Opens an event to set it.
+pub(crate) fn open_event(name: &str) -> Option<Event> {
+    const MAY_SIGNAL: u32 = 2;
+    let h = unsafe { OpenEventW(MAY_SIGNAL, 0, wide(name).as_ptr()) };
+    (h != 0).then_some(Event(h))
+}
 
 /// The service's side.
 pub struct Writer(View);
 
 impl Writer {
     pub fn new(name: &str) -> Result<Writer, String> {
-        const READ_WRITE_PAGE: u32 = 4;
-        unsafe {
-            // Full control for the system and the creator, reading for signed-in users.
-            let mut sd = std::ptr::null_mut();
-            if ConvertStringSecurityDescriptorToSecurityDescriptorW(wide("D:P(A;;GA;;;SY)(A;;GA;;;OW)(A;;GR;;;AU)").as_ptr(), 1, &mut sd, std::ptr::null_mut()) == 0 { return Err(error_text(last_error())); }
-            let sa = SECURITY_ATTRIBUTES { size: 24, descriptor: sd, inherit: 0 };
-            let map = CreateFileMappingW(INVALID, &sa, READ_WRITE_PAGE, 0, SIZE as u32, wide(name).as_ptr());
-            let e = last_error();
-            LocalFree(sd);
-            if map == 0 { return Err(error_text(e)); }
-            const ALREADY_EXISTS: u32 = 183;
-            let p = if e == ALREADY_EXISTS { std::ptr::null_mut() } else { MapViewOfFile(map, 2, 0, 0, SIZE) };
-            if p.is_null() { CloseHandle(map); return Err(error_text(e)); }
-            Ok(Writer(View { map, p }))
-        }
+        // Full control for the system and the creator, reading for signed-in users.
+        make(name, "D:P(A;;GA;;;SY)(A;;GA;;;OW)(A;;GR;;;AU)", SIZE).map(Writer)
     }
 
     /// Makes the memory once nothing holds an older copy open. After the service restarts, the app may
@@ -87,18 +133,14 @@ impl Reader {
         unsafe {
             if self.view.is_none() {
                 const READ: u32 = 4;
-                let map = OpenFileMappingW(READ, 0, wide(&self.name).as_ptr());
-                if map == 0 {
-                    let e = last_error();
-                    return if e == 2 { none("The CPU temperature service is not running. Run the setup program to add it.") }
-                        else { none(&format!("The CPU temperature could not be read: {}", error_text(e))) };
+                match open(&self.name, READ, SIZE) {
+                    Ok(v) => self.view = Some(v),
+                    Err(2) => return none("The CPU temperature service is not running. Run the setup program to add it."),
+                    Err(e) => return none(&format!("The CPU temperature could not be read: {}", error_text(e))),
                 }
-                let p = MapViewOfFile(map, READ, 0, 0, SIZE);
-                if p.is_null() { let e = last_error(); CloseHandle(map); return none(&format!("The CPU temperature could not be read: {}", error_text(e))); }
-                self.view = Some(View { map, p });
             }
             let p = self.view.as_ref().unwrap().p;
-            let age = (ticks() - (p.add(8) as *const i64).read_volatile()) as f64 / per_second() as f64;
+            let age = age((p.add(8) as *const i64).read_volatile());
             if age > MAX_AGE {
                 self.view = None; // a restarted service uses new memory
                 return none("The CPU temperature service stopped answering.");

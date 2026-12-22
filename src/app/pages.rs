@@ -1471,8 +1471,7 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
         let n = one.as_ref().and_then(|o| known(a, &o.id));
         let on = n.is_some_and(|n| a.settings.others[n].on);
         let channels = if on { one.as_ref().map_or(0, |o| o.counted()) } else { 0 };
-        let other = one.as_ref().map_or(String::new(), |o| format!("New, and not tested on a real device yet: please report how it goes. Close {} first.{} The app saves nothing in the device.", o.rival(),
-            if o.counted() > 0 { " It cannot tell how many LEDs are connected, so set them here; the arrow keys change a number by one." } else { "" }));
+        let other = one.as_ref().map_or(String::new(), |o| o.advice());
         let about = match d.kind {
             Kind::Hub if option && a.settings.lian_li => "The fans on this hub follow the fan curve and the fans' lighting while this app runs. Close L-Connect first.",
             Kind::Hub if option => "The hub can follow the fan curve and the fans' lighting in place of the Kraken's fan header. The pump stays on the Kraken.",

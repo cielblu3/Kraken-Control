@@ -1414,3 +1414,118 @@ fn glow_runs_all() {
     assert!(sent.len() > 5 && sent.last().unwrap()[1..3] == [0x33, 0xFF], "lit, and told now and then that somebody is there");
     assert!(matches!(news.lock().unwrap().last(), Some((Lit::Other(0), Some(Ok(i)))) if i.leds == 8));
 }
+
+/// Memory sticks on a simulated bus: two that can be run, and what else could be there.
+#[derive(Clone, Default)]
+struct SimWire(std::sync::Arc<std::sync::Mutex<SimBus>>);
+#[derive(Default)]
+struct SimBus { protocol: u8, at: usize, writes: Vec<(usize, u8, u8, Vec<u8>)>, reads: usize, gone: bool }
+
+impl SimWire {
+    fn about(&self) -> [u8; 32] { let mut a = [0; 32]; a[..4].copy_from_slice(&[0x1C, 0x1B, 0x10, 0x09]); a[8..12].copy_from_slice(&[2, 1, 7, 0]); a[28] = self.0.lock().unwrap().protocol; a }
+}
+impl crate::rgb::ram::Wire for SimWire {
+    fn read(&mut self, bus: usize, at: u8, register: u8) -> Result<u8, String> {
+        assert!((0x18..=0x1F).contains(&at) || (0x58..=0x5F).contains(&at), "{at:02x} is none of our business");
+        let a = self.about();
+        let mut s = self.0.lock().unwrap();
+        s.reads += 1;
+        // Something else answers at 0x18.
+        if s.gone || bus != 0 || ![0x18, 0x19, 0x1B].contains(&at) { return Err("nobody".into()); }
+        if at == 0x18 { return Ok(0x1A); }
+        Ok(match register { 0x43 => 0x1B, 0x44 => 0x04, 0x40 => { s.at += 1; a[s.at - 1] } 0x42 => crc8(&a), _ => 0 })
+    }
+    fn write(&mut self, bus: usize, at: u8, register: u8, value: u8) -> Result<(), String> {
+        let mut s = self.0.lock().unwrap();
+        s.at = 0;
+        s.writes.push((bus, at, register, vec![value]));
+        Ok(())
+    }
+    fn block(&mut self, bus: usize, at: u8, register: u8, data: &[u8]) -> Result<(), String> {
+        let mut s = self.0.lock().unwrap();
+        if s.gone { return Err("nobody".into()); }
+        s.writes.push((bus, at, register, data.to_vec()));
+        Ok(())
+    }
+}
+/// The usual table-free CRC-8, bit by bit from the top.
+fn crc8(d: &[u8]) -> u8 { let mut c = 0u32; for &b in d { c ^= (b as u32) << 8; for _ in 0..8 { c <<= 1; if c & 0x10000 != 0 { c ^= 0x10700; } } } (c >> 8) as u8 }
+
+#[test]
+fn memory_is_found_in_the_pcs_list() {
+    use crate::rgb::ram::{lit, memory};
+    assert_eq!(crc8(b"123456789"), 0xF4);
+    let stick = |size: u16, kind: u8, part: &str| {
+        let mut t = vec![0u8; 0x28];
+        (t[0], t[1], t[0x12], t[0x17], t[0x1A]) = (17, 0x28, kind, 1, 2);
+        t[0x0C..0x0E].copy_from_slice(&size.to_le_bytes());
+        t.extend(format!("Corsair\0{part}  \0\0").bytes());
+        t
+    };
+    let table = [vec![0, 4, 0, 0, 0, 0], stick(16384, 0x22, "CMH32GX5M2B6000Z30"), stick(0, 2, "NO DIMM"), stick(16384, 0x1A, "CMK16GX4M2"), vec![127, 4, 0, 0, 0, 0]].concat();
+    assert_eq!(memory(&table), [("CMH32GX5M2B6000Z30".to_string(), "DDR5"), ("CMK16GX4M2".to_string(), "DDR4")]);
+    assert_eq!(memory(&table[..60]), []);
+    assert_eq!(lit("CMH32GX5M2B6000Z30", "DDR5").unwrap(), "Corsair Vengeance RGB DDR5");
+    assert!(lit("CMK32GX5M2B6000Z30", "DDR5").is_none(), "has no lights");
+    assert!(lit("", "").is_none() && lit("F5-6000J3038F16G", "DDR5").is_none());
+}
+
+#[test]
+fn glow_memory_through_the_service() {
+    use crate::rgb::{ram, Leds};
+    let place = format!("Local\\{}.", std::process::id());
+    assert!(ram::Ram::open_at(&place).is_err_and(|e| e.contains("Service")));
+    use crate::win::{CreateEventW, SetEvent};
+    let stop = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    let sim = SimWire::default();
+    sim.0.lock().unwrap().protocol = 4;
+    let (s, p, opened) = (sim.clone(), place.clone(), std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+    let count = opened.clone();
+    let service = std::thread::spawn(move || ram::serve_with(stop, &p, Duration::ZERO, move || { count.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Ok(Box::new(s.clone()) as _) }));
+    sleep(300);
+    assert_eq!(sim.0.lock().unwrap().reads, 0, "the bus is left alone until somebody asks");
+
+    let mut r = ram::Ram::open_at(&place).unwrap();
+    assert_eq!(r.strips(), [("Stick 1".to_string(), 10), ("Stick 2".to_string(), 10)]);
+    assert!(r.about().contains("0:19 Vengeance RGB DDR5 (1b1c:0910), firmware 1.2.7, protocol 4"), "{}", r.about());
+    let asked = std::mem::take(&mut sim.0.lock().unwrap().writes);
+    assert!(asked.iter().all(|w| [0x19, 0x1B].contains(&w.1) && [0x61, 0x21].contains(&w.2)), "nothing but questions, and only to light controllers: {asked:?}");
+
+    let colors: Vec<u32> = (0..20).map(|i| 0x010000 * i + 0xFF).collect();
+    r.send(&colors).unwrap();
+    sleep(300);
+    let sent = std::mem::take(&mut sim.0.lock().unwrap().writes);
+    assert_eq!(sent.iter().map(|w| (w.1, w.2, w.3.len())).collect::<Vec<_>>(), [(0x19, 0x31, 32), (0x1B, 0x31, 32)]);
+    assert_eq!(sent[1].3[..7], [10, 10, 0, 0xFF, 11, 0, 0xFF]);
+    assert_eq!(sent[1].3[31], crc8(&sent[1].3[..31]));
+
+    // Many pictures at once: the last one counts, and the bus is not flooded.
+    for i in 0..100 { r.send(&[i; 20]).unwrap(); sleep(5); }
+    sleep(300);
+    let sent = std::mem::take(&mut sim.0.lock().unwrap().writes);
+    assert!(sent.len() < 30, "{}", sent.len());
+    assert_eq!(sent.last().unwrap().3[1..4], [0, 0, 99]);
+    r.alive().unwrap();
+    sleep(2500);
+    assert!(sim.0.lock().unwrap().writes.is_empty(), "a still picture needs no traffic");
+    r.alive().unwrap();
+
+    // A bus that stops answering, and is not searched over and over.
+    sim.0.lock().unwrap().gone = true;
+    r.send(&[5; 20]).unwrap();
+    sleep(300);
+    assert!(r.alive().is_err_and(|e| e.contains("stopped answering")));
+    drop(r);
+    for _ in 0..3 { assert!(ram::Ram::open_at(&place).is_err_and(|e| e.contains("No light controller"))); }
+    assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 2);
+    unsafe { SetEvent(stop) };
+    service.join().unwrap();
+}
+
+#[test]
+fn memory_that_would_store_the_colors_is_left_alone() {
+    let mut sim = SimWire::default();
+    sim.0.lock().unwrap().protocol = 3;
+    let (sticks, said) = crate::rgb::ram::look(&mut sim, Duration::ZERO);
+    assert!(sticks.is_empty() && said.contains("protocol 3, too old"), "{said}");
+}

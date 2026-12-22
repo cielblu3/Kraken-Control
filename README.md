@@ -5,7 +5,7 @@
 
 A small, unofficial replacement for NZXT CAM on Windows, for the **NZXT Kraken Elite V2** (Kraken Elite 2024, USB `1e71:3012`).
 It shows GIFs, images and web pages on the pump's screen and controls pump speed, fan speed and RGB lighting.
-It also runs the screen of the **DeepCool LT360 Vision**, fans and lighting on a **Lian Li UNI FAN** hub, and the lights of **Keychron QMK keyboards** and the **Sapphire NITRO+ RX 9070 XT**, see below. Lights of **Razer, Corsair and NZXT** devices are new, with drivers from OpenRGB.
+It also runs the screen of the **DeepCool LT360 Vision**, fans and lighting on a **Lian Li UNI FAN** hub, and the lights of **Keychron QMK keyboards** and the **Sapphire NITRO+ RX 9070 XT**, see below. Lights of **Razer, Corsair and NZXT** devices and **Corsair memory** are new, with drivers from OpenRGB.
 
 ![The Home page: the screen's preview, temperatures, load and speeds with a graph of the last minute](screenshots/main.png)
 
@@ -65,7 +65,7 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
 > [!WARNING]
 > **Antivirus warnings.** Windows Defender and some engines on VirusTotal (for example CrowdStrike, Elastic, SecureAge, SentinelOne and Symantec) may flag `KrakenControlSetup.exe` as a trojan or as suspicious. These come from machine-learning and heuristic guesses, not from a match with known malware, and we believe they are false positives. The app looks unusual to those models because:
 > - it is new and **not code-signed**, so Windows has no reputation for it;
-> - the setup carries the other programs inside it and installs the **PawnIO driver** to read the CPU temperature;
+> - the setup carries the other programs inside it and installs the **PawnIO driver** to read the CPU temperature and to reach the lights on Corsair memory;
 > - it **starts with Windows** and keeps running in the background;
 > - it talks to **USB hardware directly**.
 >
@@ -94,6 +94,9 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
   - Razer: 178 keyboards, mice, laptops and accessories with Chroma, by cable or receiver, not over Bluetooth. Not the Kraken headsets, nor Chroma addressable controllers.
   - Corsair: Lighting Node Core and Pro, Commander Pro, LS100, LT100, Obsidian 1000D and SPEC-OMEGA RGB. They cannot tell how many LEDs are connected, so set that for each channel, also in Settings. Without the app they go back to their own lighting after 20 seconds.
   - NZXT: Hue 2, Smart Device V2, RGB & Fan Controller, RGB Controller, and the lights of the Kraken X3. Up to 40 LEDs on a channel. Fans on them are left alone.
+- **Corsair memory with lights** (Vengeance RGB, Dominator RGB): also ported from OpenRGB and **not tested on real memory yet**. For now it needs an AMD processor and sticks new enough to show colors without storing them; the app tells if yours are not. It is listed by the part number in the PC's own list. Nothing is asked of the memory until you check **Run This Device's Lights**; the app then says what the sticks are, and lights them once you pick an effect on the **Lighting** page, or at once with **Same Lighting Everywhere**. Close Corsair iCUE and other lighting programs first.
+  - The lights are on the bus (SMBus) that also has the chips with the memory's settings. OpenRGB users have [reported](https://gitlab.com/CalcProgrammer1/OpenRGB/-/issues/4934) memory that went missing, trouble starting the PC and, at worst, damaged settings chips after lighting programs used that bus. This app never uses those chips' addresses, looks for light controllers by reading only, and takes turns with other programs, but it cannot rule such trouble out.
+  - Only the Kraken Control Service can reach that bus, through PawnIO, so it has to be installed. It takes nothing but colors from the app, at most ten times a second, and leaves the bus alone while the lights stand still.
 - `KrakenControl.exe --demo` runs the app with a simulated cooler. Add `--lt360` for a simulated LT360 Vision too, `--no-kraken` to leave the Kraken out, and `--designer` to open the LCD Designer at start.
 
 ## DeepCool LT360 Vision
@@ -138,7 +141,7 @@ from version 3.3.0 on. You may use, change and share it, and whoever shares it, 
 It comes with no warranty. Versions up to 3.2.0 were released under the MIT license and stay available under it.
 
 The PawnIO files in `pawnio\` are separate programs under their own licenses:
-the driver setup is GPL-2.0 or later and the two modules are LGPL-2.1. See [pawnio/THIRD-PARTY.txt](pawnio/THIRD-PARTY.txt).
+the driver setup is GPL-2.0 or later and the three modules are LGPL-2.1. See [pawnio/THIRD-PARTY.txt](pawnio/THIRD-PARTY.txt).
 The Yuji Syuku font in `assets\fonts\`, offered in the LCD Designer, is by the Yuji Project Authors under the
 [SIL Open Font License 1.1](assets/fonts/OFL.txt).
 

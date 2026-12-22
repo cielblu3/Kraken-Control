@@ -1,4 +1,4 @@
-Third-party parts of Kraken Control's CPU temperature service. Both are unmodified.
+Third-party parts of the Kraken Control Service. All are unmodified.
 
 PawnIO 2.2.0 driver setup (PawnIO_setup.exe), (C) 2026 namazso, GPL-2.0 or later with the exceptions in its README
   Release  https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0
@@ -7,6 +7,9 @@ PawnIO 2.2.0 driver setup (PawnIO_setup.exe), (C) 2026 namazso, GPL-2.0 or later
 
 PawnIO modules IntelMSR.bin and AMDFamily17.bin, LGPL-2.1
   Source   https://github.com/namazso/PawnIO.Modules/tree/0.2.3
+
+PawnIO module SmbusPIIX4.bin, LGPL-2.1
+  Source   https://github.com/namazso/PawnIO.Modules/tree/0.2.9
 
 Copies of these sources are attached to Kraken Control's release on GitHub as pawnio-source.zip.
 The full license texts follow.

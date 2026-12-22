@@ -1,5 +1,5 @@
-//! Reads the CPU temperature through the PawnIO driver. The driver runs only the two small signed
-//! modules included here, which can do nothing but read such registers.
+//! Reads the CPU temperature through the PawnIO driver. The driver runs only small signed
+//! modules; the two here can do nothing but read such registers.
 
 use crate::cpu::{plausible, Reading};
 use crate::util::*;
@@ -10,11 +10,11 @@ const INTEL: &[u8] = include_bytes!("../pawnio/IntelMSR.bin");
 const AMD: &[u8] = include_bytes!("../pawnio/AMDFamily17.bin");
 
 /// A PawnIO module loaded into the driver.
-struct Module(H);
+pub(crate) struct Module(H);
 impl Drop for Module { fn drop(&mut self) { unsafe { CloseHandle(self.0) }; } }
 
 impl Module {
-    fn load(code: &[u8]) -> Result<Module, u32> {
+    pub(crate) fn load(code: &[u8]) -> Result<Module, u32> {
         const LOAD: u32 = 41394 << 16 | 0x821 << 2;
         unsafe {
             let h = CreateFileW(wide(r"\\?\GLOBALROOT\Device\PawnIO").as_ptr(), GENERIC_RW, SHARE_RW, std::ptr::null(), OPEN_EXISTING, 0, 0);
@@ -27,14 +27,17 @@ impl Module {
     }
 
     /// Calls one of the module's functions with one number and returns the one it gives back.
-    fn call(&self, name: &str, arg: u64) -> Option<u64> {
+    fn call(&self, name: &str, arg: u64) -> Option<u64> { let mut out = [0]; self.run(name, &[arg], &mut out).ok().map(|_| out[0]) }
+
+    /// Calls one of the module's functions.
+    pub(crate) fn run(&self, name: &str, args: &[u64], out: &mut [u64]) -> Result<(), u32> {
         const EXECUTE: u32 = 41394 << 16 | 0x841 << 2;
-        let mut input = [0u8; 40];
+        let mut input = vec![0u8; 32];
         input[..name.len()].copy_from_slice(name.as_bytes());
-        input[32..].copy_from_slice(&arg.to_le_bytes());
-        let (mut out, mut n) = (0u64, 0);
-        let ok = unsafe { DeviceIoControl(self.0, EXECUTE, input.as_ptr() as *const _, 40, &mut out as *mut u64 as *mut _, 8, &mut n, std::ptr::null_mut()) };
-        (ok != 0).then_some(out)
+        input.extend(args.iter().flat_map(|a| a.to_le_bytes()));
+        let mut n = 0;
+        let ok = unsafe { DeviceIoControl(self.0, EXECUTE, input.as_ptr() as *const _, input.len() as u32, out.as_mut_ptr() as *mut _, out.len() as u32 * 8, &mut n, std::ptr::null_mut()) };
+        if ok != 0 { Ok(()) } else { Err(last_error()) }
     }
 }
 

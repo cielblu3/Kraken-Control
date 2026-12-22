@@ -6,6 +6,7 @@
 
 pub mod corsair;
 pub mod nzxt;
+pub mod ram;
 pub mod razer;
 
 use crate::glow::{Info, Lamp};
@@ -19,12 +20,12 @@ use std::sync::Mutex;
 pub const DRAWN: usize = 24;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Maker { Razer(&'static razer::Model), Corsair(&'static corsair::Model), Nzxt(&'static nzxt::Model) }
+pub enum Maker { Razer(&'static razer::Model), Corsair(&'static corsair::Model), Nzxt(&'static nzxt::Model), Memory }
 
 /// A device that is plugged in.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Device {
-    /// Its USB ids, such as 1532:0221. Two of the same kind count as one.
+    /// Its USB ids, such as 1532:0221, or ram::ID. Two of the same kind count as one.
     pub id: String,
     pub name: String,
     pub maker: Maker,
@@ -35,7 +36,17 @@ impl Device {
     pub fn counted(&self) -> usize { if let Maker::Corsair(m) = self.maker { m.channels } else { 0 } }
 
     /// The maker's program, which has to be closed.
-    pub fn rival(&self) -> &'static str { match self.maker { Maker::Razer(_) => "Razer Synapse", Maker::Corsair(_) => "Corsair iCUE", Maker::Nzxt(_) => "NZXT CAM" } }
+    pub fn rival(&self) -> &'static str { match self.maker { Maker::Razer(_) => "Razer Synapse", Maker::Corsair(_) | Maker::Memory => "Corsair iCUE", Maker::Nzxt(_) => "NZXT CAM" } }
+
+    /// What to know before running its lights from here.
+    pub fn advice(&self) -> String {
+        if self.maker == Maker::Memory {
+            return "New, and not tested on real memory yet: please report how it goes. Close Corsair iCUE and other lighting programs first. The lights share a bus with the chips that hold the memory's settings. \
+                The app never uses those chips' addresses, but some PCs had trouble starting after other lighting programs used that bus. Goes through the Kraken Control Service, and saves nothing in the memory.".into();
+        }
+        let count = if self.counted() > 0 { " It cannot tell how many LEDs are connected, so set them here; the arrow keys change a number by one." } else { "" };
+        format!("New, and not tested on a real device yet: please report how it goes. Close {} first.{count} The app saves nothing in the device.", self.rival())
+    }
 }
 
 /// What a found interface belongs to, if a driver knows it and it is the one that takes commands.
@@ -57,12 +68,18 @@ fn interfaces() -> Vec<(Device, String)> {
 pub fn plugged() -> Vec<Device> {
     let mut v: Vec<Device> = vec![];
     for (d, _) in interfaces() { if !v.contains(&d) { v.push(d); } }
+    v.extend(ram::plugged().map(|name| Device { id: ram::ID.into(), name, maker: Maker::Memory }));
     v.sort_by(|a, b| a.name.cmp(&b.name));
     v
 }
 
 /// Opens a device by its id. `leds` is how many LEDs each channel has, for those that cannot tell.
 pub fn open(id: &str, leds: &[usize]) -> Result<Option<Box<dyn Lamp>>, String> {
+    if id == ram::ID {
+        let Some(name) = ram::plugged() else { return Ok(None) };
+        let d = Device { id: id.into(), name, maker: Maker::Memory };
+        return match ram::Ram::open() { Ok(r) => Ok(Some(Drawn::boxed(&d, Box::new(r)))), Err(e) => { note(id, &e); Err(e) } };
+    }
     let mut problem = None;
     for (d, path) in interfaces().into_iter().filter(|d| d.0.id == id) {
         let pipe: Result<Box<dyn Reports>, String> = match d.maker {
@@ -80,6 +97,7 @@ pub fn start(d: &Device, pipe: Box<dyn Reports>, leds: &[usize]) -> Result<Box<d
         Maker::Razer(m) => razer::Razer::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
         Maker::Corsair(m) => corsair::Node::new(pipe, m, leds).map(|x| Drawn::boxed(d, Box::new(x))),
         Maker::Nzxt(m) => nzxt::Hue::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
+        Maker::Memory => return Err("The memory's lights are not reached this way.".into()),
     };
     if let Err(e) = &r { note(&d.id, e); }
     r
@@ -159,6 +177,16 @@ impl Turns {
         let r = f();
         if mine { unsafe { ReleaseMutex(self.0) }; }
         r
+    }
+}
+impl Turns {
+    /// Runs `f` only when it is this program's turn, for a bus where taking it out of turn can do harm.
+    fn only<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
+        const ABANDONED: u32 = 0x80;
+        if self.0 == 0 || !matches!(unsafe { WaitForSingleObject(self.0, 500) }, 0 | ABANDONED) { return None; }
+        let r = f();
+        unsafe { ReleaseMutex(self.0) };
+        Some(r)
     }
 }
 impl Drop for Turns { fn drop(&mut self) { if self.0 != 0 { unsafe { CloseHandle(self.0) }; } } }

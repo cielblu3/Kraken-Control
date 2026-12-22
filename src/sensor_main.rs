@@ -1,6 +1,6 @@
 //! Windows service that reads the CPU temperature once a second and shares it read-only.
 //! While the app is closed it also runs the app without a window, so the cooler keeps its curves,
-//! lights and screen from startup on (see handoff.rs).
+//! lights and screen from startup on (see handoff.rs). It also reaches the lights on Corsair memory (see rgb/ram.rs).
 
 use kraken::cpu::{Writer, SHARED_NAME};
 use kraken::sensor::Sensor;
@@ -63,10 +63,11 @@ unsafe extern "system" fn service(_: u32, _: *const *const u16) {
     if let Some(dir) = exe.parent() { let _ = kraken::util::FOLDER.set(dir.to_path_buf()); }
     let app = exe.parent().and_then(|d| d.parent()).map(|d| d.join("KrakenControl.exe")).filter(|p| p.is_file());
     let stand_in = app.map(|app| { let stop = stop as usize; std::thread::spawn(move || kraken::handoff::serve(stop as isize, app)) });
+    let lights = { let stop = stop as usize; std::thread::spawn(move || kraken::rgb::ram::serve(stop as isize)) };
     // An existing name is never taken over, as someone else may have made it. Until it is free the
     // service keeps trying, instead of stopping for good.
     let Some(shared) = Writer::new_when_free(SHARED_NAME, || WaitForSingleObject(stop, 1000) != 0) else {
-        if let Some(t) = stand_in { let _ = t.join(); }
+        for t in stand_in.into_iter().chain([lights]) { let _ = t.join(); }
         return tell(STOPPED, 0);
     };
     let mut sensor = Sensor::open();
@@ -79,6 +80,6 @@ unsafe extern "system" fn service(_: u32, _: *const *const u16) {
         if WaitForSingleObject(stop, 1000) == 0 { break; }
     }
     drop(shared);
-    if let Some(t) = stand_in { let _ = t.join(); }
+    for t in stand_in.into_iter().chain([lights]) { let _ = t.join(); }
     tell(STOPPED, 0);
 }

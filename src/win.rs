@@ -138,6 +138,8 @@ extern "system" {
     pub fn SetInformationJobObject(job: H, class: i32, info: *const c_void, len: u32) -> i32;
     pub fn AssignProcessToJobObject(job: H, process: H) -> i32;
     pub fn WaitForSingleObject(h: H, ms: u32) -> u32;
+    pub fn WaitForMultipleObjects(n: u32, handles: *const H, all: i32, ms: u32) -> u32;
+    pub fn GetSystemFirmwareTable(provider: u32, table: u32, buf: *mut u8, len: u32) -> u32;
     pub fn GetModuleHandleW(name: *const u16) -> H;
     pub fn LoadLibraryExW(name: *const u16, file: H, flags: u32) -> H;
     pub fn GetProcAddress(module: H, name: *const u8) -> usize;

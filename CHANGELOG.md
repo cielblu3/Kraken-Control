@@ -3,6 +3,7 @@
 ## 3.4.0
 
 - **Lights of other makers, with drivers from OpenRGB:** 178 Razer keyboards, mice, laptops and accessories; Corsair Lighting Node Core and Pro, Commander Pro, LS100, LT100, Obsidian 1000D and SPEC-OMEGA RGB; NZXT Hue 2, Smart Device V2, RGB & Fan Controller, RGB Controller and the lights of the Kraken X3.
+- **Corsair memory with lights** (Vengeance RGB, Dominator RGB) on PCs with an AMD processor, through the Kraken Control Service. The service writes only to the sticks' light controllers, never to the chips with the memory's settings. Read the notes in the README first.
 - **They are new and not tested on real devices yet.** Each is off until you check **Run This Device's Lights** in **Settings**, under Devices, and until then the app does not even open it. Please report how yours does, with the diagnostic report.
 - They have all the effects the Kraken's lights have, Temperature Color and Custom Paint, are part of profiles, and follow **Same Lighting Everywhere**.
 
