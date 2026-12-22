@@ -3,7 +3,7 @@
 ## 3.3.0
 
 - **Keychron keyboards with QMK:** solid, breathing, fade, Temperature Colour and 14 effects the keyboard runs itself, such as Pinwheel, Raindrops, Typing Heatmap and Splash. On a V1 Max (ANSI, with knob) every key can have its own colour, if its firmware can. Tick **Run the Keyboard's Lights**. It works by cable and, with firmware that takes commands through it, over the 2.4 GHz receiver, but not over Bluetooth. Nothing is stored in the keyboard.
-- **Sapphire NITRO+ RX 9070 XT:** solid, breathing, fade, rainbow, spectrum cycle and Temperature Colour for the card's lights, through AMD's driver. Tick **Run the Card's Lights** and close Sapphire TriXX first.
+- **Sapphire NITRO+ RX 9070 XT:** solid, breathing, fade, rainbow, spectrum cycle and Temperature Colour for the card's lights, through AMD's driver, and **External Source**, which lets the card follow its RGB input. Tick **Run the Card's Lights** and close Sapphire TriXX first.
 - Both are off until you tick them, are part of profiles, follow **Same Lighting Everywhere**, and work without a cooler connected. The service runs them too while the app is closed.
 
 ## 3.2.0

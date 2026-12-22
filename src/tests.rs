@@ -546,7 +546,7 @@ fn every_effect_draws() {
         assert!(l.shown() >= m.colors().0, "{name} has the colours it needs");
         let seen: Vec<Vec<u32>> = (0..80).map(|t| l.frame(&[24, 8], t as f64 * 0.25)).collect();
         assert!(seen.iter().all(|f| f.len() == 32));
-        let dark = matches!(m, Mode::Unchanged | Mode::Off | Mode::Paint);
+        let dark = matches!(m, Mode::Unchanged | Mode::Off | Mode::Paint | Mode::External);
         assert_eq!(seen.iter().flatten().all(|&c| c == 0), dark, "{name}");
         assert_eq!(seen.windows(2).any(|w| w[0] != w[1]), l.animated(), "{name} moves");
         if m.directed() && l.animated() {
@@ -1206,6 +1206,11 @@ fn sapphire_card() {
     c.show(&Light { mode: Mode::Off, ..Default::default() }, 4.0, None, false).unwrap();
     assert_eq!(s().written, [(0x15, 100), (0x10, 0), (0x13, 1), (0x10, 2), (0x10, 7)]);
     s().written.clear();
+    c.show(&Light { mode: Mode::External, ..Default::default() }, 5.0, None, false).unwrap();
+    assert_eq!(s().written, [(0x0F, 1)], "the card follows its RGB input");
+    c.show(&Light { mode: Mode::Off, ..Default::default() }, 6.0, None, false).unwrap();
+    assert_eq!(s().written, [(0x0F, 1), (0x0F, 0)], "and is taken back");
+    s().written.clear();
     // Twenty pictures a second are asked for, and the card is told one.
     let fade = Light { mode: Mode::Fade, colors: vec![0xFF0000, 0x0000FF], ..Default::default() };
     assert!(c.moves(&fade) && !c.moves(&Light { mode: Mode::Rainbow, ..Default::default() }));
@@ -1237,7 +1242,7 @@ fn glow_settings() {
     // Left over from a test version that lit the motherboard.
     assert!(Settings::parse(&s.text().replace("</AppSettings>", "  <MotherboardLights>true</MotherboardLights>\r\n  <HeaderLeds>1 2 3 4</HeaderLeds>\r\n</AppSettings>")).is_some());
     (s.keyboard, s.card) = (true, true);
-    s.card_light = solid(0x654321);
+    s.card_light = Light { mode: Mode::External, ..Default::default() };
     s.key_light = Light { mode: Mode::Paint, paint: (0..81).collect(), ..Default::default() };
     s.profiles.push(crate::settings::Profile { name: "A".into(), look: s.look() });
     assert_eq!(Settings::parse(&s.text()).unwrap(), s);

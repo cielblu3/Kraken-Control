@@ -1046,7 +1046,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let (least, most) = l.mode.colors();
     let uses = most > 0;
     let warm = l.mode == Mode::Temperature;
-    let lit = !matches!(l.mode, Mode::Unchanged | Mode::Off);
+    let lit = !matches!(l.mode, Mode::Unchanged | Mode::Off | Mode::External);
     let pal_w = SWATCHES.len() as f32 * 32.0 + 96.0;
     let slots_w = l.shown().max(least) as f32 * 46.0 + (l.shown() < most) as u8 as f32 * 46.0 + 8.0;
     let wrap = uses && slots_w + pal_w > iw;
@@ -1060,6 +1060,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         else if z.hub.is_some() { "A sketch of one fan group; all groups look the same. Hub effects run on the hub itself, so they stay smooth." }
         else if l.mode == Mode::Unchanged { "The lights stay as they are until you choose an effect." }
         else if z.place == Place::Keys { "A sketch of the effect. The keyboard runs most effects itself and forgets them when unplugged; the app then sets them again." }
+        else if l.mode == Mode::External { "The card follows whatever is connected to its RGB input, such as a cable from the motherboard's RGB header. Without one it may stay dark." }
         else if z.place == Place::Card { "A sketch of the effect. The card has one colour for all its lights. It runs Rainbow and Spectrum Cycle itself, at its own brightness; Breathing and Fade take a step a second." }
         else { "Moving effects on the Kraken are drawn by the app, so it has to be running." };
     let nh = w.ui.c.measure(note, Font::Fine, Some(left - 32.0)).1;
@@ -1115,7 +1116,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
             let seconds = w.light_start.elapsed().as_secs_f64();
             let pictures = [0, 1].map(|o| {
                 let l = of(a, o == 1);
-                if l.mode == Mode::Unchanged { vec![0x2F3640; z.rings[o].iter().sum()] }
+                if matches!(l.mode, Mode::Unchanged | Mode::External) { vec![0x2F3640; z.rings[o].iter().sum()] }
                 else {
                     let l = Light { brightness: 35 + l.brightness * 65 / 100, ..l.clone() };
                     let temp = temp_now(a, l.source);

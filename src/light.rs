@@ -18,11 +18,13 @@ pub enum Mode {
     Temperature, Paint,
     // Run by a Keychron keyboard, besides Cycle.
     Chevron, OutIn, Pinwheel, Spiral, Beacon, Raindrops, PixelRain, DigitalRain, Heatmap, Reactive, ReactiveWide, Splash, SolidSplash,
+    // A Sapphire card that follows the cable on its RGB input.
+    External,
 }
 
 use Mode::*;
 /// Every effect and its name.
-pub const MODES: [(Mode, &str); 39] = [
+pub const MODES: [(Mode, &str); 40] = [
     (Unchanged, "Don't Change"), (Off, "Off"), (Solid, "Solid"), (Breathing, "Breathing"), (Fade, "Fade"), (Rainbow, "Rainbow"),
     (Wave, "Spectrum Wave"), (Marquee, "Marquee"), (Alternating, "Alternating"), (Candle, "Candle"), (Starry, "Starry Night"),
     (Cycle, "Spectrum Cycle"), (Neon, "Neon"), (Meteor, "Meteor"), (Tide, "Tide"), (Runway, "Runway"), (Staggered, "Staggered"), (Mixing, "Mixing"),
@@ -30,6 +32,7 @@ pub const MODES: [(Mode, &str); 39] = [
     (Temperature, "Temperature Colour"), (Paint, "Custom Paint"),
     (Chevron, "Chevron"), (OutIn, "Out and In"), (Pinwheel, "Pinwheel"), (Spiral, "Spiral"), (Beacon, "Beacon"), (Raindrops, "Raindrops"), (PixelRain, "Pixel Rain"), (DigitalRain, "Digital Rain"),
     (Heatmap, "Typing Heatmap"), (Reactive, "Key Press"), (ReactiveWide, "Key Press Wide"), (Splash, "Rainbow Splash"), (SolidSplash, "Splash"),
+    (External, "External Source"),
 ];
 pub const SIMPLE: [Mode; 6] = [Unchanged, Off, Solid, Breathing, Fade, Rainbow];
 pub const MOVING: [Mode; 5] = [Wave, Marquee, Alternating, Candle, Starry];
@@ -54,7 +57,7 @@ impl Mode {
     }
     /// Has a direction, on the Kraken and on a hub that runs it.
     pub fn directed(self) -> bool { matches!(self, Rainbow | Wave | Marquee | ColorCycle | Stack | StackMulti | Groove | Render | Tunnel) }
-    pub fn animated(self) -> bool { !matches!(self, Unchanged | Off | Solid | Temperature | Paint) }
+    pub fn animated(self) -> bool { !matches!(self, Unchanged | Off | Solid | Temperature | Paint | External) }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

@@ -30,7 +30,7 @@ const STEP: f64 = 0.95;
 const CHECK: Duration = Duration::from_secs(60);
 
 /// Effects of its own that the card adds to the simple ones.
-pub const MODES: [Mode; 1] = [Mode::Cycle];
+pub const MODES: [Mode; 2] = [Mode::Cycle, Mode::External];
 
 /// One byte to or from one of the controller's registers.
 pub trait Registers: Send {
@@ -111,6 +111,7 @@ impl Lamp for Card {
         match l.mode {
             Mode::Unchanged => Ok(()),
             Mode::Off => self.effect(OFF),
+            Mode::External => self.tell(EXTERNAL, 1),
             Mode::Rainbow => { self.tell(RAINBOW_SPEED, pick([10, 50, 100, 170, 250]))?; self.effect(RAINBOW) }
             // The time between steps, so less is faster.
             Mode::Cycle => { self.tell(CYCLE_SPEED, pick([30, 20, 12, 6, 1]))?; self.effect(CYCLE) }
