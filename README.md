@@ -33,7 +33,7 @@ It also runs the screen of the **DeepCool LT360 Vision**, fans and lighting on a
   - Sapphire NITRO+ RX 9070 XT: one color for the whole card with the simple effects, spectrum cycle, and External Source, which follows the card's RGB input.
   - Razer, Corsair and NZXT lighting devices, new and not tested yet, see below: the same effects as the Kraken's lights.
   - Everywhere: **Temperature Color**, from blue to red with the CPU, GPU or liquid temperature, and **Custom Paint**, a color for each LED.
-- **Headset sound:** a Razer Barracuda X becomes the default sound device when it turns on, and the one before comes back when it turns off. For the 2.4 GHz USB receivers `1532:054e` and `1532:0550`; the second has not been tested. Off until you check it on the **Audio** page.
+- **Headset sound:** a Razer Barracuda X becomes the default sound device when it turns on, and the one before comes back when it turns off. For the 2.4 GHz USB receivers `1532:054e`, confirmed on a real headset, and `1532:0550`, not tested yet. Off until you check it on the **Audio** page.
 - **Runs in the background:** starts with Windows if you like, with or without a tray icon.
 - **Screen schedule:** dim the screen or turn it off at night, or turn it off when the PC is idle.
 - **Update check:** once a day, the app asks GitHub whether a newer version is out and offers to open its download page. It can be turned off in Settings.
