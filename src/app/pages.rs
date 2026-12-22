@@ -146,7 +146,7 @@ fn other(a: &App, i: usize) -> Option<Device> {
     let detail = known(a, &d.id).map_or(String::new(), |n| problem(a, Lit::Other(n), a.settings.others[n].on));
     let connected = detail.is_empty();
     let (_, state) = link_state(a, if connected { Link::Connected } else { Link::Failed })?;
-    Some(Device { kind: Kind::Other(i), name: d.name.clone(), short: d.name.clone(), connected, problem: !connected, state, detail, caps: vec!["LED Lighting".into(), "Not Tested Yet".into()] })
+    Some(Device { kind: Kind::Other(i), name: d.name.clone(), short: d.name.clone(), connected, problem: !connected, state, detail, caps: if d.maker == kraken::rgb::Maker::Memory { vec!["LED Lighting".into()] } else { vec!["LED Lighting".into(), "Not Tested Yet".into()] } })
 }
 
 /// The number of a device in the settings, once its lights have been run from here.

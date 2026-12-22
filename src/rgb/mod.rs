@@ -41,7 +41,7 @@ impl Device {
     /// What to know before running its lights from here.
     pub fn advice(&self) -> String {
         if self.maker == Maker::Memory {
-            return "New, and not tested on real memory yet: please report how it goes. Close Corsair iCUE and other lighting programs first. The lights share a bus with the chips that hold the memory's settings. \
+            return "Confirmed on Vengeance RGB DDR5; please report how other memory does. Close Corsair iCUE and other lighting programs first. The lights share a bus with the chips that hold the memory's settings. \
                 The app never uses those chips' addresses, but some PCs had trouble starting after other lighting programs used that bus. Goes through the Kraken Control Service, and saves nothing in the memory.".into();
         }
         let count = if self.counted() > 0 { " It cannot tell how many LEDs are connected, so set them here; the arrow keys change a number by one." } else { "" };
