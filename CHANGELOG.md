@@ -3,7 +3,8 @@
 ## 3.3.0
 
 - **ASUS Aura motherboards:** the board's own lights and its RGB headers can be lit from the **Lighting** page, with the same effects as the pump ring, Temperature Colour and Custom Paint. Tick **Run the Motherboard's Lights** in **Settings**, under Devices, and set how many LEDs each header has. Turn off Aura lighting in Armoury Crate first.
-- **Keychron keyboards with QMK:** solid, breathing, fade, Temperature Colour and 14 effects the keyboard runs itself, such as Pinwheel, Raindrops, Typing Heatmap and Splash. On a V1 Max (ANSI, with knob) every key can have its own colour, if its firmware can. Tick **Run the Keyboard's Lights**. The keyboard has to be connected by cable, and nothing is stored in it.
+- **Polymo Lighting:** the panel of the ROG Crosshair X870E Dark Hero is a zone of its own, with 11 moving effects, Temperature Colour and Custom Paint for each LED.
+- **Keychron keyboards with QMK:** solid, breathing, fade, Temperature Colour and 14 effects the keyboard runs itself, such as Pinwheel, Raindrops, Typing Heatmap and Splash. On a V1 Max (ANSI, with knob) every key can have its own colour, if its firmware can. Tick **Run the Keyboard's Lights**. It works by cable and, with recent keyboard and receiver firmware, over the 2.4 GHz receiver, but not over Bluetooth. Nothing is stored in the keyboard.
 - Both are off until you tick them, are part of profiles, follow **Same Lighting Everywhere**, and work without a cooler connected. The service runs them too while the app is closed.
 - **Test Lights** shows which RGB header is which.
 

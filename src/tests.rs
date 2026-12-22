@@ -1095,7 +1095,7 @@ fn aura_commands() {
     let sim = SimAura::default();
     let s = || sim.state.lock().unwrap();
     let mut b = Board::new(Box::new(sim.clone()), "Test".into()).unwrap();
-    assert_eq!(b.info(), Info { name: "Test".into(), leds: 7, headers: 3, paint: true });
+    assert_eq!(b.info(), Info { name: "Test".into(), leds: 7, headers: 3, panel: None, paint: true });
     assert!(s().sent.iter().all(|r| ![0x35, 0x40, 0x52].contains(&r[1])), "opening it leaves the lights alone");
     b.set_lengths([45, 0, 20, 0]);
     s().sent.clear();
@@ -1124,6 +1124,28 @@ fn aura_commands() {
 }
 
 #[test]
+fn aura_with_a_polymo_panel() {
+    let sim = SimAura::default();
+    let s = || sim.state.lock().unwrap();
+    s().dark_hero = true;
+    let mut b = Board::new(Box::new(sim.clone()), "Dark Hero".into()).unwrap();
+    let i = b.info();
+    assert_eq!((i.headers, i.panel), (3, Some((15, 10))));
+    b.set_lengths([30, 30, 30, 0]);
+    b.show(&solid(0x0000FF), 0.0, None, false).unwrap();
+    { let s = s(); assert_eq!((s.leds[2].len(), s.leds[3].len(), s.leds[4].len(), s.leds[6][0]), (30, 0, 0, 0xFF)); }
+    let rows = Light { mode: Mode::Paint, paint: (0..150).collect(), ..Default::default() };
+    b.set_panel(&rows, None);
+    b.show(&Light::default(), 0.0, None, false).unwrap();
+    { let s = s(); assert_eq!(s.leds[3], (0..150).collect::<Vec<u32>>()); assert_eq!(s.leds[0][0], 0xFF, "the panel changes by itself"); }
+    b.show(&Light::default(), 0.0, None, true).unwrap();
+    { let s = s(); assert_eq!([s.leds[3][14], s.leds[3][15], s.leds[3][16]], [0xFF0000, 0x00FF00, 0xFFFFFF]); }
+    b.set_panel(&Light { mode: Mode::Off, ..Default::default() }, None);
+    b.show(&Light::default(), 0.0, None, false).unwrap();
+    { let s = s(); assert!(s.leds[3].iter().all(|c| *c == 0)); assert!(s.sent.iter().all(|r| r[1] != 0x52), "the switch for older boards is not sent"); }
+}
+
+#[test]
 fn strips_spread_a_painting() {
     let l = Light { mode: Mode::Paint, paint: (1..=30).collect(), ..Default::default() };
     let v = l.strips(&[6, 48], 0.0, None);
@@ -1136,7 +1158,7 @@ fn keychron_commands() {
     let sim = SimKeys::default();
     let s = || sim.state.lock().unwrap();
     let mut k = Keyboard::new(Box::new(sim.clone()), "V1 Max".into(), 0x0913).unwrap();
-    assert_eq!(k.info(), Info { name: "V1 Max".into(), leds: 81, headers: 0, paint: true });
+    assert_eq!(k.info(), Info { name: "V1 Max".into(), leds: 81, headers: 0, panel: None, paint: true });
     assert!(s().sent.iter().all(|r| r[0] != 0x07), "opening it leaves the lights alone");
     k.show(&Light { brightness: 50, ..solid(0xFF0000) }, 0.0, None, false).unwrap();
     assert_eq!(s().rgb, [128, 1, 0, 0, 255]);
@@ -1159,6 +1181,40 @@ fn keychron_commands() {
     k.show(&Light { paint: vec![0x00FF00; 81], ..l }, 0.0, None, false).unwrap();
     assert_eq!(s().sent.len(), 2, "only the reports with a changed key are sent");
     assert!(s().sent.iter().all(|r| r[0] != 0x09), "nothing is stored in the keyboard");
+}
+
+#[test]
+fn keychron_over_its_receiver() {
+    let sim = SimKeys::default();
+    let s = || sim.state.lock().unwrap();
+    s().wireless = true;
+    let mut k = Keyboard::new(Box::new(sim.clone()), "Keychron Link".into(), 0xD030).unwrap();
+    assert_eq!(k.info(), Info { name: "Keychron V1 Max (2.4 GHz)".into(), leds: 81, headers: 0, panel: None, paint: true });
+    let breathing = Light { mode: Mode::Breathing, colors: vec![0x0000FF], ..Default::default() };
+    assert!(!k.moves(&breathing), "it breathes by itself");
+    k.show(&breathing, 0.0, None, false).unwrap();
+    let rgb = s().rgb;
+    assert_eq!((rgb[1], rgb[3]), (2, 170));
+    s().sent.clear();
+    k.alive().unwrap();
+    assert!(s().sent.is_empty(), "checking on it does not wake it");
+    let fade = Light { mode: Mode::Fade, colors: vec![0xFF0000, 0x00FF00], ..Default::default() };
+    k.show(&fade, 10.0, None, false).unwrap();
+    let n = s().sent.len();
+    k.show(&fade, 10.5, None, false).unwrap();
+    assert_eq!(s().sent.len(), n, "a fade takes one step a second");
+    // Changed while it was switched off: it gets its light once it answers again.
+    s().asleep = true;
+    k.show(&solid(0xFF0000), 20.0, None, false).unwrap();
+    k.alive().unwrap();
+    { let mut s = s(); s.asleep = false; s.rgb = [9; 5]; }
+    k.alive().unwrap();
+    let rgb = s().rgb;
+    assert_eq!([rgb[0], rgb[1], rgb[3], rgb[4]], [255, 1, 0, 255]);
+    s().asleep = true;
+    assert!(Keyboard::new(Box::new(sim.clone()), "Keychron Link".into(), 0xD030).is_err());
+    s().gone = true;
+    assert!(k.alive().is_err());
 }
 
 #[test]
@@ -1200,6 +1256,7 @@ fn glow_settings() {
     assert!(!t.board && !t.keyboard && t.header_leds == [60; 4]);
     (s.board, s.keyboard, s.header_leds) = (true, true, [0, 24, 120, 60]);
     s.board_light = solid(0x123456);
+    s.panel_light = Light { mode: Mode::Pinwheel, ..Default::default() };
     s.key_light = Light { mode: Mode::Paint, paint: (0..81).collect(), ..Default::default() };
     s.profiles.push(crate::settings::Profile { name: "A".into(), look: s.look() });
     assert_eq!(Settings::parse(&s.text()).unwrap(), s);

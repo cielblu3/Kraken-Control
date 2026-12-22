@@ -366,6 +366,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     let tell_glow = move |e| t.send(Msg::Glow(e));
     let glow = if demo {
         let (board, keys) = (kraken::aura::SimAura::default(), kraken::keychron::SimKeys::default());
+        board.state.lock().unwrap().dark_hero = true;
         Glow::start([Box::new(move || kraken::aura::Board::new(Box::new(board.clone()), DEMO_LIGHTS[0].into()).map(|b| Some(Box::new(b) as Box<dyn glow::Lamp>))),
             Box::new(move || kraken::keychron::Keyboard::new(Box::new(keys.clone()), DEMO_LIGHTS[1].into(), 0x0913).map(|k| Some(Box::new(k) as Box<dyn glow::Lamp>)))], sim::cpu, monitor.clone(), tell_glow)
     } else {
@@ -908,8 +909,9 @@ impl App {
         let s = &self.settings;
         self.worker.set_all_lights(s.ring_light.clone(), s.fan_lighting().clone(), s.outer_lighting().clone());
         let glow = [(Lit::Board, s.board, s.board_lighting()), (Lit::Keys, s.keyboard, s.key_lighting())];
-        self.worker.follow_liquid(glow.iter().any(|(_, on, l)| *on && l.mode == Mode::Temperature && l.source == TempSource::Liquid));
+        self.worker.follow_liquid(glow.iter().chain([&(Lit::Board, s.board, s.panel_lighting())]).any(|(_, on, l)| *on && l.mode == Mode::Temperature && l.source == TempSource::Liquid));
         self.glow.set_lengths(s.header_leds);
+        self.glow.set_panel(s.panel_lighting().clone());
         for (which, on, l) in glow { self.glow.set(which, on, l.clone()); }
     }
     /// Takes over the lights of the motherboard or the keyboard, or lets go of them.
@@ -961,7 +963,7 @@ impl App {
         let before = self.current_look();
         let s = &mut self.settings;
         (s.pump, s.fan, s.ring_light, s.fan_light, s.outer_light, s.lights_together) = (l.pump.clone(), l.fan.clone(), l.ring_light.clone(), l.fan_light.clone(), l.outer_light.clone(), l.lights_together);
-        (s.board_light, s.key_light) = (l.board_light.clone(), l.key_light.clone());
+        (s.board_light, s.panel_light, s.key_light) = (l.board_light.clone(), l.panel_light.clone(), l.key_light.clone());
         (s.brightness, s.overlay) = (l.brightness, l.overlay);
         self.send_speed(Channel::Pump);
         self.send_speed(Channel::Fan);

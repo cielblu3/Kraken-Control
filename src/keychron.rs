@@ -1,4 +1,4 @@
-//! The lights of Keychron keyboards that run QMK, over their cable. The keyboard runs its effects itself;
+//! The lights of Keychron keyboards that run QMK, over their cable or their 2.4 GHz receiver. The keyboard runs its effects itself;
 //! the app picks them the way VIA does, and on firmware that can, sets the colour of every key.
 //! Nothing is stored in the keyboard: plugged in anew, it has its own lighting again.
 //! The protocol facts come from Keychron's firmware source; see README.
@@ -7,8 +7,11 @@ use crate::glow::{Info, Lamp};
 use crate::hid::{ask, Found, Hid, Reports};
 use crate::light::{Light, Mode, Pace};
 use crate::util::*;
+use std::time::{Duration, Instant};
 
 const VENDOR: u32 = 0x3434;
+/// The V1 Max with a knob, ANSI.
+const V1_MAX: u32 = 0x0913;
 /// The interface QMK keyboards take commands on.
 const RAW: (u16, u16) = (0xFF60, 0x61);
 /// Reports are 32 bytes, after the id 0 that Windows wants.
@@ -29,6 +32,13 @@ const LED_COUNT: u8 = 5;
 const SET_STYLE: u8 = 8;
 const SET_COLORS: u8 = 10;
 const PER_KEY: u8 = 23;
+const BREATHING: u8 = 2;
+const PROTOCOL: u8 = 0x01;
+
+/// Over the receiver every message costs battery, so the keyboard is seldom asked whether it is still there.
+const WIRELESS_CHECK: Duration = Duration::from_secs(60);
+/// And colours the app changes itself change this often.
+const WIRELESS_FRAME: f64 = 1.0;
 /// Keys in one report.
 const PER_REPORT: usize = 9;
 
@@ -71,7 +81,7 @@ fn interfaces() -> Vec<Found> { let mut v = crate::hid::find(VENDOR); v.retain(|
 
 fn full_name(n: &str) -> String { if n.is_empty() { "Keychron Keyboard".into() } else if n.to_lowercase().starts_with("keychron") { n.into() } else { format!("Keychron {n}") } }
 
-/// The name of the keyboard connected by cable.
+/// The name of the connected keyboard, or of its receiver.
 pub fn plugged() -> Option<String> { interfaces().first().map(|f| full_name(&f.name)) }
 
 /// All Keychron devices Windows sees, for the diagnostic report.
@@ -108,31 +118,47 @@ pub fn hsv(c: u32) -> [u8; 3] {
 #[derive(Default, Clone, PartialEq)]
 struct Told { effect: Option<u8>, color: Option<[u8; 2]>, brightness: Option<u8>, speed: Option<u8>, keys: Vec<[u8; 2]> }
 
-pub struct Keyboard { pipe: Box<dyn Reports>, name: String, leds: usize, told: Told, per_key: bool }
+pub struct Keyboard { pipe: Box<dyn Reports>, name: String, leds: usize, told: Told, per_key: bool,
+    /// Reached through the receiver.
+    wireless: bool,
+    /// It did not answer lately: asleep, switched off or out of reach. It may have forgotten its lights.
+    silent: bool,
+    wanted: Told,
+    checked: Instant,
+    drawn: Option<(Light, f64)>,
+}
 
 impl Keyboard {
     pub fn new(pipe: Box<dyn Reports>, name: String, product: u32) -> Result<Keyboard, String> {
-        let mut k = Keyboard { pipe, name, leds: 0, told: Told::default(), per_key: false };
+        let mut k = Keyboard { pipe, name, leds: 0, told: Told::default(), per_key: false, wireless: false, silent: false, wanted: Told::default(), checked: Instant::now(), drawn: None };
+        // Through a receiver the keyboard adds its own vendor and product, as Windows only sees the receiver's.
+        let hello = k.ask(&[PROTOCOL])?.ok_or("The keyboard did not answer. Without the cable, its switch has to be at 2.4G, and the keyboard and its receiver need firmware that supports Keychron Launcher in 2.4G mode.")?;
+        let own = |i: usize| (hello[i] as u32) << 8 | hello[i + 1] as u32;
+        k.wireless = own(3) == VENDOR;
+        let product = if k.wireless { own(5) } else { product };
+        if k.wireless { k.name = if product == V1_MAX { "Keychron V1 Max (2.4 GHz)".into() } else { "Keychron Keyboard (2.4 GHz)".into() }; }
         let now = k.ask(&[GET, RGB_MATRIX, EFFECT])?;
         if now.is_none() { return Err("This keyboard's firmware does not let apps set its lights. Updating it at launcher.keychron.com may help.".into()); }
         // Bit 7 of the first byte: a colour for each key.
         let features = k.ask(&[FEATURES])?.map_or([0; 2], |a| [a[2], a[3]]);
         if features[0] & 0x80 != 0 { k.leds = k.ask(&[KEY_COLORS, LED_COUNT])?.filter(|a| a[2] == 0).map_or(0, |a| a[3] as usize); }
         // Painting needs the place of every key, which is known for this one layout.
-        k.per_key = product == 0x0913 && k.leds == KEYS.len();
+        k.per_key = product == V1_MAX && k.leds == KEYS.len();
         log(&format!("Keychron ready: {} (3434:{product:04x}), {} LEDs, features {features:02X?}, effect now {}", k.name, k.leds, now.map_or(0, |a| a[3])));
         Ok(k)
     }
 
     /// Sends a command and waits for the keyboard's answer, without the report's id. None when it refuses or does not answer.
     fn ask(&mut self, command: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        if self.wireless && self.silent && command[0] != PROTOCOL { return Ok(None); }
         let mut r = [0u8; LENGTH];
         r[1..1 + command.len()].copy_from_slice(command);
         // Lighting commands are answered with their first bytes repeated.
         let same = command.len().min(2);
         let head = command[..same].to_vec();
-        let a = ask(&mut *self.pipe, &r, 300, |a| a.len() == LENGTH && (a[1..1 + same] == head[..] || (a[1] == REFUSED && a[2..1 + same] == head[1..])))
+        let a = ask(&mut *self.pipe, &r, 500, |a| a.len() == LENGTH && (a[1..1 + same] == head[..] || (a[1] == REFUSED && a[2..1 + same] == head[1..])))
             .map_err(|e| format!("The keyboard: {e}"))?;
+        self.silent = a.is_none();
         Ok(a.filter(|a| a[1] != REFUSED).map(|a| a[1..].to_vec()))
     }
 
@@ -140,9 +166,12 @@ impl Keyboard {
         let mut c = vec![SET, RGB_MATRIX, what];
         c.extend(v);
         // An answer that is lost is no reason to stop: the next change tries again.
-        if self.ask(&c)?.is_none() { log("The keyboard did not confirm a light command"); }
+        if self.ask(&c)?.is_none() && !self.wireless { log("The keyboard did not confirm a light command"); }
         Ok(())
     }
+
+    /// Over the receiver the keyboard breathes by itself, as sending it every step would drain its battery.
+    fn code(&self, m: Mode) -> Option<u8> { if self.wireless && m == Mode::Breathing { Some(BREATHING) } else { code(m) } }
 
     fn tell(&mut self, t: Told) -> Result<(), String> {
         if !t.keys.is_empty() && t.keys != self.told.keys {
@@ -166,9 +195,13 @@ impl Keyboard {
 }
 
 impl Lamp for Keyboard {
-    fn info(&self) -> Info { Info { name: self.name.clone(), leds: self.leds, headers: 0, paint: self.per_key } }
+    fn info(&self) -> Info { Info { name: self.name.clone(), leds: self.leds, headers: 0, panel: None, paint: self.per_key } }
 
     fn show(&mut self, l: &Light, seconds: f64, temp: Option<f64>, testing: bool) -> Result<(), String> {
+        if self.wireless && !testing && self.moves(l) {
+            if self.drawn.as_ref().is_some_and(|(old, at)| old == l && (0.0..WIRELESS_FRAME).contains(&(seconds - at))) { return Ok(()); }
+            self.drawn = Some((l.clone(), seconds));
+        } else { self.drawn = None; }
         let percent = |p: i32| (p.clamp(0, 100) * 255 / 100) as u8;
         let speed = match l.pace { Pace::Slowest => 30, Pace::Slow => 75, Pace::Normal => 127, Pace::Fast => 185, Pace::Fastest => 245 };
         let t = if testing { Told { effect: Some(1), color: Some([0, 0]), brightness: Some(255), ..Default::default() } }
@@ -177,7 +210,7 @@ impl Lamp for Keyboard {
                 // The keyboard has one brightness for all keys, so a key cannot be dark by itself: it is white.
                 let keys = Light { brightness: 100, ..l.clone() }.keys(&middles(), 0.0, None).into_iter().map(|c| { let [h, s, _] = hsv(c); [h, s] }).collect();
                 Told { effect: Some(PER_KEY), brightness: Some(percent(l.brightness)), speed: Some(speed), keys, ..Default::default() }
-            } else if let Some(c) = code(l.mode).filter(|&c| c > 1) {
+            } else if let Some(c) = self.code(l.mode).filter(|&c| c > 1) {
                 let [h, s, v] = hsv(l.color_at(0));
                 // Effects that bring their own colours take the saturation from here.
                 let own = l.uses_colors();
@@ -188,14 +221,28 @@ impl Lamp for Keyboard {
                 let [h, s, v] = hsv(whole.whole(seconds, temp));
                 Told { effect: Some(1), color: Some([h, s]), brightness: Some(v), ..Default::default() }
             };
+        self.wanted = t.clone();
         self.tell(t)
     }
 
     /// Only what the app draws needs one picture after another.
-    fn moves(&self, l: &Light) -> bool { matches!(l.mode, Mode::Breathing | Mode::Fade) }
+    fn moves(&self, l: &Light) -> bool { matches!(l.mode, Mode::Breathing | Mode::Fade) && self.code(l.mode).is_none() }
 
     /// Asking changes nothing, so keys that adjust the lights keep working.
-    fn alive(&mut self) -> Result<(), String> { self.ask(&[0x01]).map(|_| ()) }
+    fn alive(&mut self) -> Result<(), String> {
+        if !self.wireless { return self.ask(&[PROTOCOL]).map(|_| ()); }
+        if !self.silent && self.checked.elapsed() < WIRELESS_CHECK {
+            // Fails when the receiver is gone, without a message to the keyboard.
+            return self.pipe.read(1).map(|_| ()).map_err(|e| format!("The keyboard: {e}"));
+        }
+        self.checked = Instant::now();
+        let was = self.silent;
+        if self.ask(&[PROTOCOL])?.is_some() && was {
+            self.told = Told::default();
+            self.tell(self.wanted.clone())?;
+        }
+        Ok(())
+    }
 }
 
 // ---- the simulated keyboard, for tests and demo mode --------------------------
@@ -213,6 +260,9 @@ pub struct SimKeysState {
     /// Firmware from before colours for each key.
     pub old: bool,
     pub gone: bool,
+    /// Behind a receiver, and out of its reach.
+    pub wireless: bool,
+    pub asleep: bool,
 }
 
 impl Reports for SimKeys {
@@ -221,11 +271,12 @@ impl Reports for SimKeys {
         if s.gone { return Err("The device is not connected. (1167)".into()); }
         if r.len() != LENGTH || r[0] != 0 { return Err("The parameter is incorrect. (87)".into()); }
         s.sent.push(r[1..].to_vec());
+        if s.asleep { return Ok(()); }
         s.keys.resize(KEYS.len(), [0; 3]);
         let mut a = r.to_vec();
         let d = &mut a[1..];
         match (d[0], d[1]) {
-            (0x01, _) => d[2] = 12,
+            (PROTOCOL, _) => { d[2] = 12; if s.wireless { d[3..7].copy_from_slice(&[0x34, 0x34, 0x09, 0x13]); } }
             (SET, RGB_MATRIX) => match d[2] { COLOR => { s.rgb[3] = d[3]; s.rgb[4] = d[4]; } v @ 1..=3 => s.rgb[v as usize - 1] = d[3], _ => {} },
             (GET, RGB_MATRIX) => if let v @ 1..=3 = d[2] { d[3] = s.rgb[v as usize - 1]; },
             (FEATURES, _) if !s.old => { d[1] = 0; d[2] = 0x87; d[3] = 3; }
@@ -244,6 +295,10 @@ impl Reports for SimKeys {
         Ok(())
     }
 
-    fn read(&mut self, _: u32) -> Result<Option<Vec<u8>>, String> { Ok(self.state.lock().unwrap().answers.pop_front()) }
+    fn read(&mut self, _: u32) -> Result<Option<Vec<u8>>, String> {
+        let mut s = self.state.lock().unwrap();
+        if s.gone { return Err("The device is not connected. (1167)".into()); }
+        Ok(s.answers.pop_front())
+    }
     fn flush(&mut self) { self.state.lock().unwrap().answers.clear(); }
 }
