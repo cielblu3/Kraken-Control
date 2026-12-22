@@ -1,4 +1,4 @@
-//! Lights besides the cooler's: the motherboard's and the keyboard's. Each has a thread of its own,
+//! Lights besides the cooler's: strips and fans on the motherboard's headers, and the keyboard's. Each has a thread of its own,
 //! so nothing they do can hold up each other, the pump or the fans, and they work without a cooler.
 
 use crate::aura::HEADERS;
@@ -23,8 +23,6 @@ pub struct Info {
     pub leds: usize,
     /// Addressable headers, on a motherboard.
     pub headers: usize,
-    /// The width and height of a motherboard's Polymo panel.
-    pub panel: Option<(usize, usize)>,
     /// It can have a colour for each LED.
     pub paint: bool,
 }
@@ -33,8 +31,6 @@ pub struct Info {
 pub trait Lamp: Send {
     fn info(&self) -> Info;
     fn set_lengths(&mut self, _: [i32; HEADERS]) {}
-    /// The light of a motherboard's panel, and the temperature it follows.
-    fn set_panel(&mut self, _: &Light, _: Option<f64>) {}
     /// Shows a light as it is at a moment. Sends only what changed.
     fn show(&mut self, l: &Light, seconds: f64, temp: Option<f64>, testing: bool) -> Result<(), String>;
     /// The app has to keep sending for this light to move.
@@ -63,7 +59,6 @@ struct Wants {
     on: [bool; 2],
     lights: [Light; 2],
     lengths: [i32; HEADERS],
-    panel: Light,
     liquid: Option<f64>,
     test_until: [Option<Instant>; 2],
 }
@@ -94,8 +89,6 @@ impl Glow {
     }
     /// LEDs on each of the motherboard's addressable headers.
     pub fn set_lengths(&self, l: [i32; HEADERS]) { self.want(|w| if w.lengths != l { w.lengths = l; w.changed[0] = true; }); }
-    /// The light of the motherboard's panel.
-    pub fn set_panel(&self, l: Light) { self.want(|w| if w.panel != l { w.panel = l; w.changed[0] = true; }); }
     /// The liquid's temperature, which only the cooler knows.
     pub fn set_liquid(&self, t: Option<f64>) { self.shared.0.lock().unwrap().liquid = t; }
     pub fn test(&self, which: Lit) { self.want(|w| { w.test_until[which as usize] = Some(Instant::now() + TEST_TIME); w.changed[which as usize] = true; }); }
@@ -121,14 +114,14 @@ fn run(which: Lit, shared: Arc<(Mutex<Wants>, Condvar)>, open: Open, read_cpu: A
     let (mut cpu, mut card) = (Smoother::default(), Smoother::default());
     let mut next_temp = start;
     loop {
-        let (on, light, lengths, panel, liquid, test, changed) = {
+        let (on, light, lengths, liquid, test, changed) = {
             let mut w = shared.0.lock().unwrap();
             if w.stop { break; }
             if std::mem::take(&mut w.reconnect[i]) { slot.lamp = None; slot.retry = Instant::now(); }
-            (w.on[i], w.lights[i].clone(), w.lengths, w.panel.clone(), w.liquid, w.test_until[i], std::mem::take(&mut w.changed[i]))
+            (w.on[i], w.lights[i].clone(), w.lengths, w.liquid, w.test_until[i], std::mem::take(&mut w.changed[i]))
         };
         // Temperatures are only read while a light follows them.
-        let follows = |t: TempSource| [Some(&light), (which == Lit::Board).then_some(&panel)].into_iter().flatten().any(|l| on && l.mode == Mode::Temperature && l.source == t);
+        let follows = |t: TempSource| on && light.mode == Mode::Temperature && light.source == t;
         let (warm_cpu, warm_gpu) = (follows(TempSource::Cpu), follows(TempSource::Gpu));
         gpu.want(for_gpu, warm_gpu);
         if !warm_cpu { cpu = Smoother::default(); }
@@ -140,7 +133,7 @@ fn run(which: Lit, shared: Arc<(Mutex<Wants>, Condvar)>, open: Open, read_cpu: A
         }
         let temps = [cpu.value, card.value, liquid];
 
-        let state = if on { slot.step(&light, lengths, (&panel, temps[panel.source as usize]), temps[light.source as usize], (Instant::now() - start).as_secs_f64(), test, changed) }
+        let state = if on { slot.step(&light, lengths, temps[light.source as usize], (Instant::now() - start).as_secs_f64(), test, changed) }
             else { slot.lamp = None; slot.next = None; slot.retry = Instant::now(); None };
         if state != slot.told {
             if let Some(Err(e)) = &state { log(&format!("{which:?} lights: {e}")); }
@@ -158,7 +151,7 @@ fn run(which: Lit, shared: Arc<(Mutex<Wants>, Condvar)>, open: Open, read_cpu: A
 
 impl Slot {
     /// Opens the device if it is missing, sends what is due, and says how it is doing.
-    fn step(&mut self, l: &Light, lengths: [i32; HEADERS], panel: (&Light, Option<f64>), temp: Option<f64>, seconds: f64, test: Option<Instant>, changed: bool) -> Option<Result<Info, String>> {
+    fn step(&mut self, l: &Light, lengths: [i32; HEADERS], temp: Option<f64>, seconds: f64, test: Option<Instant>, changed: bool) -> Option<Result<Info, String>> {
         let now = Instant::now();
         let mut fresh = changed;
         if self.lamp.is_none() {
@@ -174,14 +167,11 @@ impl Slot {
         let lamp = self.lamp.as_mut()?;
         let done = (|| {
             if fresh { lamp.set_lengths(lengths); }
-            lamp.set_panel(panel.0, panel.1);
-            let has_panel = lamp.info().panel.is_some();
-            let (idle, warm) = (l.mode == Mode::Unchanged && !(has_panel && panel.0.mode != Mode::Unchanged), l.mode == Mode::Temperature || (has_panel && panel.0.mode == Mode::Temperature));
             let testing = test.is_some_and(|t| now < t);
-            if !idle && (fresh || self.next.is_some_and(|t| now >= t)) {
+            if l.mode != Mode::Unchanged && (fresh || self.next.is_some_and(|t| now >= t)) {
                 lamp.show(l, seconds, temp, testing)?;
-                self.next = if testing { test } else if lamp.moves(l) { Some(now + FRAME) } else if warm { Some(now + SECOND) } else { None };
-            } else if idle { self.next = None; }
+                self.next = if testing { test } else if lamp.moves(l) { Some(now + FRAME) } else if l.mode == Mode::Temperature { Some(now + SECOND) } else { None };
+            } else if l.mode == Mode::Unchanged { self.next = None; }
             if now >= self.check { self.check = now + CHECK; lamp.alive()?; }
             Ok(lamp.info())
         })();

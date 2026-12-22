@@ -18,23 +18,19 @@ pub enum Mode {
     Temperature, Paint,
     // Run by a Keychron keyboard, besides Cycle.
     Chevron, OutIn, Pinwheel, Spiral, Beacon, Raindrops, PixelRain, DigitalRain, Heatmap, Reactive, ReactiveWide, Splash, SolidSplash,
-    // Drawn by this program, for a motherboard's panel.
-    Pulse,
 }
 
 use Mode::*;
 /// Every effect and its name.
-pub const MODES: [(Mode, &str); 40] = [
+pub const MODES: [(Mode, &str); 39] = [
     (Unchanged, "Don't Change"), (Off, "Off"), (Solid, "Solid"), (Breathing, "Breathing"), (Fade, "Fade"), (Rainbow, "Rainbow"),
     (Wave, "Spectrum Wave"), (Marquee, "Marquee"), (Alternating, "Alternating"), (Candle, "Candle"), (Starry, "Starry Night"),
     (Cycle, "Spectrum Cycle"), (Neon, "Neon"), (Meteor, "Meteor"), (Tide, "Tide"), (Runway, "Runway"), (Staggered, "Staggered"), (Mixing, "Mixing"),
     (ColorCycle, "Color Cycle"), (Stack, "Stack"), (StackMulti, "Stack Multi Color"), (Groove, "Groove"), (Render, "Render"), (Tunnel, "Tunnel"),
     (Temperature, "Temperature Colour"), (Paint, "Custom Paint"),
     (Chevron, "Chevron"), (OutIn, "Out and In"), (Pinwheel, "Pinwheel"), (Spiral, "Spiral"), (Beacon, "Beacon"), (Raindrops, "Raindrops"), (PixelRain, "Pixel Rain"), (DigitalRain, "Digital Rain"),
-    (Heatmap, "Typing Heatmap"), (Reactive, "Key Press"), (ReactiveWide, "Key Press Wide"), (Splash, "Rainbow Splash"), (SolidSplash, "Splash"), (Pulse, "Chrono Pulse"),
+    (Heatmap, "Typing Heatmap"), (Reactive, "Key Press"), (ReactiveWide, "Key Press Wide"), (Splash, "Rainbow Splash"), (SolidSplash, "Splash"),
 ];
-/// One heartbeat, from the left to the right and from the top to the bottom of a panel.
-const BEAT: [(f64, f64); 7] = [(0.0, 0.5), (0.3, 0.5), (0.4, 0.1), (0.52, 0.9), (0.62, 0.3), (0.68, 0.5), (1.0, 0.5)];
 pub const SIMPLE: [Mode; 6] = [Unchanged, Off, Solid, Breathing, Fade, Rainbow];
 pub const MOVING: [Mode; 5] = [Wave, Marquee, Alternating, Candle, Starry];
 pub const SMART: [Mode; 2] = [Temperature, Paint];
@@ -49,7 +45,7 @@ impl Mode {
             Solid | Starry | Stack | Groove | Reactive | ReactiveWide | SolidSplash => (1, 1),
             Breathing | Paint => (1, MAX_COLORS),
             Fade => (2, MAX_COLORS),
-            Marquee | Pulse => (1, 2),
+            Marquee => (1, 2),
             Alternating | Meteor | Tide | Runway | Staggered | Mixing => (2, 2),
             ColorCycle => (3, 3),
             Render | Tunnel => (4, 4),
@@ -99,7 +95,6 @@ impl Light {
 
     pub fn choose(&mut self, m: Mode) {
         self.mode = m;
-        if m == Pulse && self.colors.is_empty() { self.colors.push(0xFF1E2D); }
         // Start each effect with the colours it needs.
         while self.colors.len() < m.colors().0 { let c = MORE.into_iter().find(|c| !self.colors.contains(c)).unwrap_or(DEFAULT_COLOR); self.colors.push(c); }
     }
@@ -183,22 +178,6 @@ impl Light {
                 ReactiveWide => (self.color(0), hits(&|d, age| (1.0 - d * 1.6 - age / 4.0).max(0.0))),
                 Splash => (hue(far + turn), hits(&ripple)),
                 SolidSplash => (self.color(0), hits(&ripple)),
-                Pulse => {
-                    // A heartbeat that is drawn from left to right and fades, with a second one behind it for depth.
-                    let head = fract(turn * 2.0) * 1.5;
-                    let line = |x: f64, y: f64| {
-                        let far = BEAT.windows(2).map(|w| {
-                            let ((ax, ay), (bx, by)) = (w[0], w[1]);
-                            let (dx, dy) = ((bx - ax) * 1.5, by - ay);
-                            let t = (((x - ax) * 1.5 * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-                            ((x - ax) * 1.5 - t * dx).hypot(y - ay - t * dy)
-                        }).fold(9.0, f64::min);
-                        let age = head - x;
-                        (1.0 - (far - 0.05).max(0.0) / 0.09).max(0.0) * if age < 0.0 { 0.12 } else { (-age * 1.5).exp().max(0.12) }
-                    };
-                    let (front, back) = (line(x as f64, y as f64), line(x as f64 - 0.09, y as f64 - 0.12) * 0.35);
-                    if front >= back { (self.color(0), front) } else { (if self.colors.len() > 1 { self.color(1) } else { self.color(0) }, back) }
-                }
                 _ => return self.whole(seconds, temp),
             };
             let [r, g, b] = c.map(|v| (v * level.clamp(0.0, 1.0) * self.brightness as f64 / 100.0).round() as u32);
@@ -260,7 +239,7 @@ impl Light {
             Tunnel => (self.color((run * 4.0) as usize), 1.0),
             // A keyboard's own effects are drawn by `keys`; a ring only gives an idea of them.
             Chevron | OutIn | Pinwheel | Spiral | Beacon | Raindrops | PixelRain | DigitalRain | Heatmap | Splash => (hue(run), 1.0),
-            Reactive | ReactiveWide | SolidSplash | Pulse => (self.color(0), wave(turn)),
+            Reactive | ReactiveWide | SolidSplash => (self.color(0), wave(turn)),
             _ => (DARK, 0.0),
         }
     }
