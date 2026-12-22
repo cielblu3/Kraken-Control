@@ -1101,7 +1101,7 @@ fn aura_commands() {
     s().sent.clear();
     b.show(&solid(0x102030), 0.0, None, false).unwrap();
     assert_eq!(s().sent[0][..5], [0xEC, 0x52, 0x53, 0, 1]);
-    assert_eq!(s().direct, [0, 1, 2], "only the headers' channels take colours from the app");
+    assert_eq!(s().direct, [3, 4, 5], "only the headers' channels take colours from the app");
     let colours: Vec<Vec<u8>> = s().sent.iter().filter(|r| r[1] == 0x40).map(|r| r[2..8].to_vec()).collect();
     assert_eq!(colours, [
         vec![0x00, 0, 20, 0x10, 0x20, 0x30], vec![0x00, 20, 20, 0x10, 0x20, 0x30], vec![0x80, 40, 5, 0x10, 0x20, 0x30],

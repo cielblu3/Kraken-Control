@@ -15,6 +15,8 @@ const VENDOR: u32 = 0x0B05;
 const PRODUCTS: [u32; 5] = [0x18F3, 0x1939, 0x19AF, 0x1AA6, 0x1BED];
 const REPORT: u8 = 0xEC;
 const LENGTH: usize = 65;
+/// What firmware calls the channel of the first addressable header, if it lists its channels.
+const HEADER: u8 = 0x20;
 /// LEDs in one report.
 const PER_REPORT: usize = 20;
 /// The most addressable headers this app has a length for, and LEDs on each.
@@ -83,7 +85,7 @@ pub fn open() -> Result<Option<Box<dyn Lamp>>, String> {
 impl Board {
     /// Asks the controller what it has. The lights are not touched before the first effect.
     pub fn new(pipe: Box<dyn Reports>, name: String) -> Result<Board, String> {
-        let mut b = Board { pipe, name, headers: vec![], newer: false, channels: vec![], 
+        let mut b = Board { pipe, name, headers: vec![], newer: false, channels: vec![],
             lengths: [USUAL_LEDS; HEADERS], taken: false, sent: Default::default() };
         let version = b.ask(&[REPORT, 0x82], 0x02)?.map(|r| r[2..18].iter().take_while(|&&c| c != 0).map(|&c| c as char).collect::<String>()).unwrap_or_default();
         let table = match b.ask(&[REPORT, 0xB0], 0x30)? { Some(r) => r[4..64].to_vec(), None => return Err("The motherboard's light controller did not say what it has.".into()) };
@@ -101,9 +103,11 @@ impl Board {
         b.headers.truncate(HEADERS);
         b.newer |= count > HEADERS;
         let kinds = b.kinds()?;
-        // On firmware that does not list the channels, one for the board's own lights comes first, if it has any.
-        let board = (count > HEADERS || table[0x1B] > 0) as u8;
-        b.channels = b.headers.iter().map(|h| kinds.iter().find(|k| k.1 == 0x10 + h).map_or(h + board, |k| k.0)).collect();
+        // Firmware that lists its channels calls header n 0x20 + n. Any other, such as a panel's, is never touched.
+        // On the rest, one for the board's own lights comes first if it has any, but AULA3-AR32 starts with the headers.
+        let board = (count > HEADERS || (table[0x1B] > 0 && !version.starts_with("AULA3-AR32"))) as u8;
+        b.channels = if kinds.is_empty() { b.headers.iter().map(|h| h + board).collect() }
+            else { b.headers.iter().filter_map(|h| kinds.iter().find(|k| k.1 == HEADER + h).map(|k| k.0)).collect() };
         let about = format!("{version}, addressable headers {:?} on channels {:?}, all channels {kinds:02X?}, table {table:02X?}", b.headers, b.channels);
         log(&format!("Aura controller ready: {about}"));
         *LAST.lock().unwrap() = about;
@@ -250,6 +254,8 @@ impl Reports for SimAura {
             }
             0xB0 => { a[1] = 0x30; a[4 + 0x02] = 3; a[4 + 0x1B] = 7; a[4 + 0x1D] = 1; s.answers.push_back(a); }
             0x31 => s.channel = r[2],
+            // A real one's answers.
+            0xB1 if s.dark_hero => { a[1] = 0x31; a[2] = s.channel; a[3] = [0x20, 0x21, 0x22, 0x24].get(s.channel as usize).copied().unwrap_or(if s.channel < 14 { 0x23 } else { 0 }); s.answers.push_back(a); }
             0xB1 => { a[1] = 0x31; a[2] = s.channel; a[3] = [0x10, 0x11, 0x12, 0x20, 0x21, 0x22].get(s.channel as usize).copied().unwrap_or(0); a[5] = 120; s.answers.push_back(a); }
             0x35 if r[5] == 0xFF => s.direct.push(r[2]),
             0x40 => {
