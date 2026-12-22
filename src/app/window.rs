@@ -3,6 +3,7 @@
 use crate::{ask, perform, with_app, Act, App, Preview};
 use kraken::curve::{self, Channel, Editor, SpeedMode, TempSource};
 use kraken::device::LcdKind;
+use kraken::glow::Lit;
 use kraken::light::{self, Light, Mode};
 use kraken::paint::{rc, Align, Font, Rc};
 use kraken::settings::NightMode;

@@ -1,0 +1,118 @@
+//! HID devices that take plain reports, found by vendor and by the usage of the interface. Used for
+//! lights besides the cooler's: ASUS Aura and Keychron keyboards.
+
+use crate::util::*;
+use crate::win::*;
+use std::ptr::null_mut;
+
+/// The connection to a device, real or simulated. Reports start with their id, 0 when the device numbers none.
+pub trait Reports: Send {
+    fn write(&mut self, report: &[u8]) -> Result<(), String>;
+    /// One report, or None when none arrived in time.
+    fn read(&mut self, ms: u32) -> Result<Option<Vec<u8>>, String>;
+    /// Forgets reports that arrived earlier.
+    fn flush(&mut self);
+}
+
+/// Sends a question and waits for the report that answers it. Others in between are skipped.
+pub fn ask(p: &mut dyn Reports, question: &[u8], ms: u64, answers: impl Fn(&[u8]) -> bool) -> Result<Option<Vec<u8>>, String> {
+    p.flush();
+    p.write(question)?;
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
+        if left == 0 { return Ok(None); }
+        match p.read(left)? {
+            None => return Ok(None),
+            Some(r) if answers(&r) => return Ok(Some(r)),
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found { pub path: String, pub product: u32, pub usage: (u16, u16), pub name: String }
+
+/// Every HID interface of a vendor: usage page and usage, and the name the device gives itself.
+/// Asks without opening the device for reading, so it also works while another program uses it.
+pub fn find(vendor: u32) -> Vec<Found> {
+    let mut hid = GUID::default();
+    unsafe { HidD_GetHidGuid(&mut hid) };
+    let tag = format!("vid_{vendor:04x}");
+    crate::usb::interface_paths(&hid).into_iter().filter_map(|path| {
+        let low = path.to_lowercase();
+        if !low.contains(&tag) { return None; }
+        let product = u32::from_str_radix(low.split("pid_").nth(1)?.get(..4)?, 16).ok()?;
+        unsafe {
+            let h = CreateFileW(wide(&path).as_ptr(), 0, SHARE_RW, std::ptr::null(), OPEN_EXISTING, 0, 0);
+            if h == INVALID { return None; }
+            let mut text = [0u16; 127];
+            let name = if HidD_GetProductString(h, text.as_mut_ptr(), 254) != 0 { narrow(&text).trim().to_string() } else { String::new() };
+            let c = caps(h);
+            CloseHandle(h);
+            c.map(|c| Found { path, product, usage: (c[1], c[0]), name })
+        }
+    }).collect()
+}
+
+fn caps(h: H) -> Option<HIDP_CAPS> {
+    let mut c: HIDP_CAPS = [0; 32];
+    unsafe {
+        let mut data = null_mut();
+        if HidD_GetPreparsedData(h, &mut data) == 0 { return None; }
+        HidP_GetCaps(data, &mut c);
+        HidD_FreePreparsedData(data);
+    }
+    Some(c)
+}
+
+pub struct Hid { file: H, event: H, input: Vec<u8>, output: usize }
+
+impl Drop for Hid { fn drop(&mut self) { unsafe { CloseHandle(self.file); CloseHandle(self.event); } } }
+
+impl Hid {
+    pub fn open(path: &str) -> Result<Hid, String> {
+        let file = crate::usb::open_path(path).map_err(error_text)?;
+        let mut d = Hid { file, event: unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) }, input: vec![], output: 0 };
+        let c = caps(file).ok_or("The device did not describe its reports.")?;
+        (d.input, d.output) = (vec![0; c[2] as usize], c[3] as usize);
+        if c[2] == 0 || c[3] == 0 { return Err("The device takes no commands here.".into()); }
+        Ok(d)
+    }
+
+    /// Waits for an operation started with `ov`. Bytes moved, or None on timeout.
+    fn complete(&self, started: i32, ov: &mut OVERLAPPED, ms: u32) -> Result<Option<u32>, String> {
+        const IO_PENDING: u32 = 997;
+        const ABORTED: u32 = 995;
+        unsafe {
+            if started == 0 { let e = last_error(); if e != IO_PENDING { return Err(error_text(e)); } }
+            if WaitForSingleObject(self.event, ms) != 0 { CancelIoEx(self.file, ov); }
+            // Windows owns the buffer until the final state is known.
+            let mut moved = 0;
+            if GetOverlappedResult(self.file, ov, &mut moved, 1) != 0 { return Ok(Some(moved)); }
+            let e = last_error();
+            if e == ABORTED { Ok(None) } else { Err(error_text(e)) }
+        }
+    }
+
+    fn overlapped(&self) -> OVERLAPPED { OVERLAPPED { internal: 0, internal_high: 0, offset: 0, offset_high: 0, event: self.event } }
+}
+
+impl Reports for Hid {
+    fn write(&mut self, report: &[u8]) -> Result<(), String> {
+        let mut buf = vec![0u8; self.output];
+        let n = report.len().min(self.output);
+        buf[..n].copy_from_slice(&report[..n]);
+        let mut ov = self.overlapped();
+        let started = unsafe { WriteFile(self.file, buf.as_ptr(), buf.len() as u32, null_mut(), &mut ov) };
+        self.complete(started, &mut ov, 1000)?.map(|_| ()).ok_or("The device did not take a command in time.".into())
+    }
+
+    fn read(&mut self, ms: u32) -> Result<Option<Vec<u8>>, String> {
+        let mut ov = self.overlapped();
+        let started = unsafe { ReadFile(self.file, self.input.as_mut_ptr(), self.input.len() as u32, null_mut(), &mut ov) };
+        Ok(self.complete(started, &mut ov, ms)?.filter(|&n| n > 0).map(|n| self.input[..n as usize].to_vec()))
+    }
+
+    fn flush(&mut self) { unsafe { HidD_FlushQueue(self.file) }; }
+}

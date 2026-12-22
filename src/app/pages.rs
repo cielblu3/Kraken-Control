@@ -62,6 +62,9 @@ const LOG: u32 = 626;
 const SERVICE: u32 = 627;
 const UNIT: u32 = 628;
 const USE_HUB: u32 = 640;
+const USE_BOARD: u32 = 641;
+const USE_KEYS: u32 = 642;
+const HEADER_LEDS: u32 = 643; // one for each header
 
 /// The presets as the window names them. They set the pump and the fans together.
 pub const PRESETS: [&str; 4] = ["Silent", "Balanced", "Performance", "Custom"];
@@ -73,7 +76,7 @@ fn source_name(s: TempSource) -> &'static str { match s { TempSource::Cpu => "CP
 // ---- devices ------------------------------------------------------------------
 
 #[derive(PartialEq, Clone, Copy)]
-enum Kind { Kraken, Hub, Deep }
+enum Kind { Kraken, Hub, Deep, Board, Keys }
 
 pub struct Device {
     kind: Kind,
@@ -88,7 +91,7 @@ pub struct Device {
 
 /// The devices connected now, and only those: one that is not found gives no entry here, so it is
 /// on no page. Support for another device starts with a function like the ones below.
-pub fn devices(a: &App) -> Vec<Device> { [kraken(a), hub(a), deep(a)].into_iter().flatten().collect() }
+pub fn devices(a: &App) -> Vec<Device> { [kraken(a), hub(a), deep(a), glow(a, Lit::Board), glow(a, Lit::Keys)].into_iter().flatten().collect() }
 
 /// How a device is doing, or None while it is not there.
 fn link_state(a: &App, l: Link) -> Option<(bool, &'static str)> {
@@ -116,6 +119,24 @@ fn hub(a: &App) -> Option<Device> {
 fn deep(a: &App) -> Option<Device> {
     let (connected, state) = link_state(a, a.deep_link)?;
     Some(Device { kind: Kind::Deep, name: "DeepCool LT360 Vision".into(), short: "LT360 Vision".into(), connected, problem: !connected, state, detail: if connected { String::new() } else { a.deep_detail.clone() }, caps: vec!["Wide Screen 854 × 480".into()] })
+}
+
+/// The motherboard or the keyboard. Like a hub, each shows while it is plugged in, as this is where it is switched on.
+fn glow(a: &App, which: Lit) -> Option<Device> {
+    let name = a.glow_plugged[which as usize].clone()?;
+    let (kind, on) = match which { Lit::Board => (Kind::Board, a.settings.board), Lit::Keys => (Kind::Keys, a.settings.keyboard) };
+    let detail = match &a.glow_state[which as usize] { Some(Err(e)) if on => e.clone(), _ => String::new() };
+    let connected = detail.is_empty();
+    let (_, state) = link_state(a, if connected { Link::Connected } else { Link::Failed })?;
+    let caps = match which { Lit::Board => vec!["Onboard Lighting".into(), "RGB Headers".into()], Lit::Keys => vec!["Key Lighting".into()] };
+    let short = if which == Lit::Board { "Motherboard".into() } else { name.trim_start_matches("Keychron ").to_string() };
+    Some(Device { kind, name, short, connected, problem: !connected, state, detail, caps })
+}
+
+/// What a motherboard or keyboard has, while this app runs its lights.
+fn glowing(a: &App, which: Lit) -> Option<&kraken::glow::Info> {
+    if !match which { Lit::Board => a.settings.board, Lit::Keys => a.settings.keyboard } { return None; }
+    a.glow_state[which as usize].as_ref()?.as_ref().ok()
 }
 
 /// What runs the fans, or None when that is a hub which is not plugged in.
@@ -798,34 +819,52 @@ fn led(l: &Light, i: usize, n: usize) -> u32 {
 }
 
 /// The rings on a fan as its zone lights them: fan by fan, how many LEDs inside and outside.
-struct Zoned { name: &'static str, about: String, fans: bool, hub: Option<u32>, rings: [Vec<usize>; 2] }
+/// On a motherboard, the strips: its own lights and each header, with no more LEDs than a painting has.
+struct Zoned { name: &'static str, about: String, place: Place, hub: Option<u32>, rings: [Vec<usize>; 2], strips: Vec<String>, paint: bool }
+impl Zoned { fn fans(&self) -> bool { self.place == Place::Fans } }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Place { Ring, Fans, Board, Keys }
 
 /// Every place with lights this app can set, of the devices connected now.
 fn zones(a: &App) -> Vec<Zoned> {
     let mut v = vec![];
-    let ring = a.lights.as_ref().map_or(24, |l| l.0.iter().sum());
-    if ring > 0 { v.push(Zoned { name: "Pump Ring", about: format!("Kraken Elite V2 · {ring} LEDs"), fans: false, hub: None, rings: [vec![ring], vec![]] }); }
+    let cooler = a.has_cooler();
+    let ring = if cooler { a.lights.as_ref().map_or(24, |l| l.0.iter().sum()) } else { 0 };
+    if ring > 0 { v.push(Zoned { name: "Pump Ring", about: format!("Kraken Elite V2 · {ring} LEDs"), place: Place::Ring, hub: None, rings: [vec![ring], vec![]], strips: vec![], paint: true }); }
     if a.settings.lian_li {
         if let (Some(d), Some(p)) = (hub(a), a.hub_plugged) {
             let (n, (inner, outer)) = (kraken::lianli::fans_per_group(p), kraken::lianli::rings(p));
-            v.push(Zoned { name: "Fans", about: format!("{}{}", d.name, if outer > 0 { " · Inner + Outer Rings" } else { "" }), fans: true, hub: Some(p), rings: [vec![inner; n], if outer > 0 { vec![outer; n] } else { vec![] }] });
+            v.push(Zoned { name: "Fans", about: format!("{}{}", d.name, if outer > 0 { " · Inner + Outer Rings" } else { "" }), place: Place::Fans, hub: Some(p), rings: [vec![inner; n], if outer > 0 { vec![outer; n] } else { vec![] }], strips: vec![], paint: true });
         }
-    } else if let Some((_, f)) = a.lights.as_ref().filter(|l| !l.1.is_empty()) {
-        v.push(Zoned { name: "Fans", about: format!("Kraken Fan Header · {} LEDs", f.iter().sum::<usize>()), fans: true, hub: None, rings: [f.clone(), vec![]] });
+    } else if let Some((_, f)) = a.lights.as_ref().filter(|l| cooler && !l.1.is_empty()) {
+        v.push(Zoned { name: "Fans", about: format!("Kraken Fan Header · {} LEDs", f.iter().sum::<usize>()), place: Place::Fans, hub: None, rings: [f.clone(), vec![]], strips: vec![], paint: true });
+    }
+    if let Some(i) = glowing(a, Lit::Board) {
+        let (mut counts, mut strips) = (vec![], vec![]);
+        if i.leds > 0 { counts.push(i.leds.min(light::PAINTED)); strips.push("Onboard".to_string()); }
+        for h in 0..i.headers {
+            let n = a.settings.header_leds[h] as usize;
+            if n > 0 { counts.push(n.min(light::PAINTED)); strips.push(format!("RGB Header {}", h + 1)); }
+        }
+        if !counts.is_empty() { v.push(Zoned { name: "Motherboard", about: format!("Onboard + {} RGB Headers", i.headers), place: Place::Board, hub: None, rings: [counts, vec![]], strips, paint: true }); }
+    }
+    if let Some(i) = glowing(a, Lit::Keys) {
+        v.push(Zoned { name: "Keyboard", about: i.name.clone(), place: Place::Keys, hub: None, rings: [vec![kraken::keychron::KEYS.len()], vec![]], strips: vec![], paint: i.paint });
     }
     v
 }
 
 /// Which lighting is being edited: the zone, and for fans with two rings which of them.
 #[derive(Clone, Copy, PartialEq)]
-pub struct Target { pub fans: bool, pub rings: usize }
+pub struct Target { pub place: Place, pub rings: usize }
 pub const INNER: usize = 0;
 pub const OUTER: usize = 1;
 pub const BOTH: usize = 2;
 
 /// Changes the lighting a target stands for, and sends it.
 pub fn edit_light(a: &mut App, t: Target, f: impl Fn(&mut Light)) {
-    let z = zones(a).into_iter().find(|z| z.fans == t.fans);
+    let z = zones(a).into_iter().find(|z| z.place == t.place);
     let s = &mut a.settings;
     let [inner, outer] = z.map(|z| z.rings).unwrap_or_default();
     // A painting keeps a colour for each LED it has been made for.
@@ -839,7 +878,9 @@ pub fn edit_light(a: &mut App, t: Target, f: impl Fn(&mut Light)) {
         }
     };
     if s.lights_together { change(&mut s.ring_light, &[light::PAINTED]); }
-    else if !t.fans { change(&mut s.ring_light, &inner); }
+    else if t.place == Place::Ring { change(&mut s.ring_light, &inner); }
+    else if t.place == Place::Board { change(&mut s.board_light, &inner); }
+    else if t.place == Place::Keys { change(&mut s.key_light, &inner); }
     else if outer.is_empty() { change(&mut s.fan_light, &inner); }
     else {
         let mut o = s.outer_lighting().clone();
@@ -856,16 +897,40 @@ fn temp_now(a: &App, s: TempSource) -> Option<f64> {
 }
 
 /// One light of the preview: its middle, its size, whether it is on the outer ring, and its place in all of them and in its own ring.
-struct Dot { x: f32, y: f32, r: f32, outer: bool, k: usize, i: usize, n: usize }
+/// A key is wider than high; `wide` is half of what it has more.
+struct Dot { x: f32, y: f32, r: f32, wide: f32, outer: bool, k: usize, i: usize, n: usize }
+impl Dot { fn far(&self, x: f32, y: f32) -> f32 { ((self.x - x).abs() - self.wide).max(0.0).hypot(self.y - y) } }
+
+/// The height of a strip of the motherboard in the preview, with its name.
+const STRIP: f32 = 50.0;
 
 /// Where the lights of a zone are in a square. LEDs run clockwise from the top.
 fn dots(z: &Zoned, b: Rc) -> Vec<Dot> {
     let mut v = vec![];
+    if z.place == Place::Keys {
+        use kraken::keychron::{BOARD, KEYS};
+        let unit = b.w / BOARD.0;
+        let top = b.y + (b.h - unit * BOARD.1) / 2.0;
+        for (k, &(x, y, w)) in KEYS.iter().enumerate() {
+            v.push(Dot { x: b.x + (x + w / 2.0) * unit, y: top + (y + 0.5) * unit, r: unit * 0.44, wide: (w - 1.0) / 2.0 * unit, outer: false, k, i: k, n: KEYS.len() });
+        }
+        return v;
+    }
+    if z.place == Place::Board {
+        let top = b.y + (b.h - STRIP * z.strips.len() as f32) / 2.0;
+        for (s, &n) in z.rings[0].iter().enumerate() {
+            let step = b.w / n.max(12) as f32;
+            for i in 0..n {
+                v.push(Dot { x: b.x + (i as f32 + 0.5) * step, y: top + s as f32 * STRIP + 32.0, r: (step * 0.36).min(8.0), wide: 0.0, outer: false, k: z.rings[0][..s].iter().sum::<usize>() + i, i, n });
+            }
+        }
+        return v;
+    }
     let mut ring = |cx: f32, cy: f32, radius: f32, r: f32, outer: bool, k0: usize, n: usize| for i in 0..n {
         let p = (i as f32 / n as f32 * 360.0 - 90.0).to_radians();
-        v.push(Dot { x: cx + radius * p.cos(), y: cy + radius * p.sin(), r, outer, k: k0 + i, i, n });
+        v.push(Dot { x: cx + radius * p.cos(), y: cy + radius * p.sin(), r, wide: 0.0, outer, k: k0 + i, i, n });
     };
-    if !z.fans {
+    if !z.fans() {
         let n = z.rings[0][0];
         ring(b.x + b.w / 2.0, b.y + b.h / 2.0, b.w * 0.43, (b.w * 1.1 / n as f32).min(b.w * 0.032), false, 0, n);
         return v;
@@ -896,12 +961,20 @@ fn fan_places(z: &Zoned, b: Rc) -> Vec<(f32, f32, f32)> {
 
 pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let mut y = at.y + heading(&mut w.ui, at, "Lighting", "Pick a zone, then an effect. Only effects that zone can do are listed.");
-    if !a.has_cooler() { return nothing_to_run(a, &mut w.ui, rc(at.x, y, at.w, 0.0), "lighting"); }
+    // A motherboard or keyboard is there but its lights are not run from here yet.
+    let unused: Vec<&str> = [(Lit::Board, a.settings.board, "motherboard"), (Lit::Keys, a.settings.keyboard, "keyboard")].into_iter()
+        .filter(|(l, on, _)| !on && a.glow_plugged[*l as usize].is_some()).map(|v| v.2).collect();
+    if !unused.is_empty() {
+        let t = format!("Your {} can be lit from here too. Turn {} on in Settings, under Devices.", unused.join(" and your "), if unused.len() > 1 { "them" } else { "it" });
+        y += w.ui.note(at.x + 2.0, y - 8.0, at.w - 4.0, &t, MUTED, Align::Left) + 6.0;
+    }
     let zones = zones(a);
+    if zones.is_empty() && !a.has_cooler() { return nothing_to_run(a, &mut w.ui, rc(at.x, y, at.w, 0.0), "lighting"); }
     let problem = match &a.lights {
+        _ if !a.has_cooler() || zones.get(w.light).is_some_and(|z| matches!(z.place, Place::Board | Place::Keys)) => "",
         Some((r, f)) if r.is_empty() && f.is_empty() && !a.settings.lian_li => "The cooler reports no RGB lights.",
         Some((r, _)) if r.is_empty() => "The cooler reports no lights on the pump.",
-        Some((_, f)) if f.is_empty() && !a.settings.lian_li => "The cooler reports no RGB fans. Fans connected to the motherboard or another controller cannot be lit from here.",
+        Some((_, f)) if f.is_empty() && !a.settings.lian_li => "The cooler reports no RGB fans. Fans on the motherboard's RGB headers are lit by its own zone.",
         _ => "",
     };
     if zones.is_empty() {
@@ -946,8 +1019,9 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let shared = a.settings.lights_together;
     let two = !z.rings[1].is_empty() && !together;
     if !two { w.rings = BOTH; }
-    let t = Target { fans: z.fans, rings: w.rings };
-    let of = |a: &App, outer: bool| if !z.fans { a.settings.ring_light.clone() } else if outer { a.settings.outer_lighting().clone() } else { a.settings.fan_lighting().clone() };
+    let t = Target { place: z.place, rings: w.rings };
+    let of = |a: &App, outer: bool| if z.place == Place::Ring { a.settings.ring_light.clone() }
+        else if z.place == Place::Board { a.settings.board_lighting().clone() } else if z.place == Place::Keys { a.settings.key_lighting().clone() } else if outer { a.settings.outer_lighting().clone() } else { a.settings.fan_lighting().clone() };
     let l = of(a, two && w.rings == OUTER);
 
     // ---- what the right side holds, to know its height before it is drawn ----
@@ -955,8 +1029,10 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let (rx, rw) = (at.x + left + 16.0, at.w - left - 16.0);
     let (x, iw) = (rx + 18.0, rw - 36.0);
     let mut groups: Vec<(&str, Vec<Mode>)> = vec![("SIMPLE", light::SIMPLE.to_vec())];
-    if !together { match z.hub { Some(p) => groups.push(("HUB EFFECTS", kraken::lianli::hub_modes(p))), None => groups.push(("MOVING", light::MOVING.to_vec())) } }
+    if !together && z.place == Place::Keys { groups.push(("KEYBOARD EFFECTS", kraken::keychron::MODES.to_vec())); }
+    else if !together { match z.hub { Some(p) => groups.push(("HUB EFFECTS", kraken::lianli::hub_modes(p))), None => groups.push(("MOVING", light::MOVING.to_vec())) } }
     groups.push(("SMART", light::SMART.to_vec()));
+    if !z.paint && !together { for g in &mut groups { g.1.retain(|m| *m != Mode::Paint); } }
     groups.retain(|g| !g.1.is_empty());
     let mut places: Vec<(Mode, Rc)> = vec![]; // from the top of the groups
     let mut gy = 0.0;
@@ -984,10 +1060,13 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let rh = 18.0 + two as u8 as f32 * 48.0 + gy + lit as u8 as f32 * 12.0 + uses as u8 as f32 * (78.0 + wrap as u8 as f32 * 42.0) + (l.mode == Mode::Paint) as u8 as f32 * 46.0 + warm as u8 as f32 * 124.0 + lit as u8 as f32 * 128.0 + ph + 6.0;
     let side = left - 80.0;
     let note = if !w.test_note.is_empty() { w.test_note }
+        else if l.mode == Mode::Paint && z.place == Place::Keys { "Pick a colour, then click or drag over the keys. The keyboard cannot turn off single keys, so an empty key is white." }
         else if l.mode == Mode::Paint { "Pick a colour, then click or drag over the LEDs to paint them. Right-click turns one off." }
         else if warm { "Blue when cool, red when hot. Updates about every second." }
         else if z.hub.is_some() { "A sketch of one fan group; all groups look the same. Hub effects run on the hub itself, so they stay smooth." }
         else if l.mode == Mode::Unchanged { "The lights stay as they are until you choose an effect." }
+        else if z.place == Place::Keys { "A sketch of the effect. The keyboard runs most effects itself and forgets them when unplugged; the app then sets them again." }
+        else if z.place == Place::Board { "Effects are drawn by the app, so it has to be running. Set how many LEDs each header has in Settings, under Devices." }
         else { "Moving effects on the Kraken are drawn by the app, so it has to be running." };
     let nh = w.ui.c.measure(note, Font::Fine, Some(left - 32.0)).1;
     let h = rh.max(50.0 + side + 18.0 + nh + 14.0 + 38.0 + 16.0);
@@ -1007,7 +1086,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         let erase = paint && u.ev == Ev::Right && u.over(picture.grow(10.0));
         if stroke || erase {
             let (mx, my) = u.mouse;
-            let far = |d: &Dot| (d.x - mx).hypot(d.y - my);
+            let far = |d: &Dot| d.far(mx, my);
             if let Some(d) = all.iter().min_by(|a, b| far(a).total_cmp(&far(b))).filter(|d| far(d) < d.r * 2.2 && (w.rings == BOTH || d.outer == (w.rings == OUTER))) {
                 let c = if erase { 0 } else { l.color_at(w.slot) };
                 // Both rings have paintings of their own; one look for everything is one ring of 24.
@@ -1025,7 +1104,14 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         w.light_at = picture.grow(14.0);
         if u.draws(w.light_at) {
             let (cx, cy) = (picture.x + side / 2.0, picture.y + side / 2.0);
-            if !z.fans {
+            if z.place == Place::Keys {
+                let b = kraken::keychron::BOARD;
+                let h = side * b.1 / b.0;
+                u.c.round(rc(picture.x, cy - h / 2.0, side, h).grow(7.0), 9.0, 0x111418, 1.0);
+            } else if z.place == Place::Board {
+                let top = picture.y + (side - STRIP * z.strips.len() as f32) / 2.0;
+                for (i, t) in z.strips.iter().enumerate() { u.c.text(rc(picture.x, top + i as f32 * STRIP + 2.0, side, 18.0), t, Font::Fine, MUTED, Align::Left, false); }
+            } else if !z.fans() {
                 u.c.disc(cx, cy, side * 0.3, 0x1F242B);
                 u.c.disc(cx, cy, side * 0.3 - 8.0, 0x090B0D);
                 u.c.text(rc(cx - 40.0, cy - 10.0, 80.0, 20.0), "LCD", Font::Fine, DIM, Align::Center, false);
@@ -1036,11 +1122,18 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
             let pictures = [0, 1].map(|o| {
                 let l = of(a, o == 1);
                 if l.mode == Mode::Unchanged { vec![0x2F3640; z.rings[o].iter().sum()] }
-                else { Light { brightness: 35 + l.brightness * 65 / 100, ..l.clone() }.picture(&z.rings[o], seconds, temp_now(a, l.source)) }
+                else {
+                    let l = Light { brightness: 35 + l.brightness * 65 / 100, ..l.clone() };
+                    let temp = temp_now(a, l.source);
+                    if z.place == Place::Keys && l.mode == Mode::Paint && !z.paint { vec![l.color_at(0); z.rings[o].iter().sum()] }
+                    else if z.place == Place::Keys { l.keys(&kraken::keychron::middles(), seconds, temp).into_iter().map(|c| if c == 0 && l.mode == Mode::Paint { 0xFFFFFF } else { c }).collect() }
+                    else { l.picture(&z.rings[o], seconds, temp) }
+                }
             });
             for d in &all {
                 let c = pictures[d.outer as usize][d.k];
                 let level = [16, 8, 0].iter().map(|s| c >> s & 255).max().unwrap_or(0) as f32 / 110.0;
+                if z.place == Place::Keys { u.c.round(rc(d.x - d.r - d.wide, d.y - d.r, 2.0 * (d.r + d.wide), 2.0 * d.r), d.r * 0.4, mix(UNLIT, c, level), 1.0); continue; }
                 if level > 0.5 { u.c.round(rc(d.x - d.r * 1.9, d.y - d.r * 1.9, d.r * 3.8, d.r * 3.8), d.r * 1.9, c, 0.2); }
                 u.c.disc(d.x, d.y, d.r, mix(UNLIT, c, level));
             }
@@ -1051,11 +1144,14 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         if u.draws(rc(at.x + 16.0, ny, left - 32.0, nh)) { u.c.text(rc(at.x + 16.0, ny, left - 32.0, nh + 1.0), note, Font::Fine, MUTED, Align::Center, true); }
         if u.quiet_button(TEST, rc(at.x + 16.0, y + h - 54.0, left - 32.0, 38.0), "Test Lights") {
             let s = &a.settings;
-            let none = s.ring_light.mode == Mode::Unchanged && s.fan_lighting().mode == Mode::Unchanged;
+            let extra = match z.place { Place::Board => Some(Lit::Board), Place::Keys => Some(Lit::Keys), _ => None };
+            let none = if extra.is_some() { l.mode == Mode::Unchanged } else { s.ring_light.mode == Mode::Unchanged && s.fan_lighting().mode == Mode::Unchanged };
             w.test_note = if none { "Choose an effect first. The app only changes lights you have set." }
+                else if z.place == Place::Board { "For 30 seconds the board's own lights are white, RGB header 1 is red, 2 green, 3 blue and 4 yellow." }
+                else if z.place == Place::Keys { "For 30 seconds the whole keyboard is white." }
                 else if s.lian_li { "For 30 seconds the pump ring shows four equal quarters: red, green, blue, white. The hub's fans are left alone." }
                 else { "For 30 seconds the pump ring shows four equal quarters: red, green, blue, white. Fans are red, green and blue, each with one white light." };
-            if !none { a.worker.test_lights(); }
+            if !none { match extra { Some(which) => a.test_glow(which), None => a.worker.test_lights() } }
         }
     }
 
@@ -1151,7 +1247,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     }
     if lit {
         let half = (iw - 14.0) / 2.0;
-        let (moves, directed) = (l.animated(), l.mode.directed());
+        let (moves, directed) = (l.animated(), l.mode.directed() && z.place != Place::Keys);
         small_label(u, x, ry, half, "Speed");
         small_label(u, x + half + 14.0, ry, half, "Direction");
         u.disabled = !moves;
@@ -1325,10 +1421,15 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
     }
     for d in found {
         let u = &mut w.ui;
-        let option = d.kind == Kind::Hub;
+        let option = matches!(d.kind, Kind::Hub | Kind::Board | Kind::Keys);
+        let headers = if d.kind == Kind::Board { glowing(a, Lit::Board).map_or(0, |i| i.headers) } else { 0 };
         let about = match d.kind {
             Kind::Hub if option && a.settings.lian_li => "The fans on this hub follow the fan curve and the fans' lighting while this app runs. Close L-Connect first.",
             Kind::Hub if option => "The hub can follow the fan curve and the fans' lighting in place of the Kraken's fan header. The pump stays on the Kraken.",
+            Kind::Board if a.settings.board => "Set how many LEDs are on each header; 0 leaves it dark. Test Lights on the Lighting page shows which header is which. Turn off Aura lighting in Armoury Crate, as both cannot run the lights at once.",
+            Kind::Board => "The lights on the board, and strips and fans on its RGB headers. Turn off Aura lighting in Armoury Crate first.",
+            Kind::Keys if a.settings.keyboard => "Works while the keyboard is connected by its cable. Unticked, it keeps this lighting until it is plugged in again.",
+            Kind::Keys => "Runs the keys' lighting over the cable. Nothing is stored in the keyboard.",
             Kind::Deep if d.connected => "Screen only. The motherboard runs its pump, fans and lights.",
             _ => "",
         };
@@ -1341,7 +1442,7 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
             tags.push((rc(tx, ty, tw, 22.0), c));
             tx += tw + 6.0;
         }
-        let h = 14.0 + 22.0 + 10.0 + ty + 22.0 + option as u8 as f32 * 34.0 + tall(u, about) + tall(u, &d.detail) + 16.0;
+        let h = 14.0 + 22.0 + 10.0 + ty + 22.0 + option as u8 as f32 * 34.0 + headers as f32 * 36.0 + tall(u, about) + tall(u, &d.detail) + 16.0;
         let card = rc(at.x, y, at.w, h);
         u.card(card);
         u.label(rc(x, y + 14.0, iw - 130.0, 22.0), &d.name, Font::Heading, TEXT, Align::Left);
@@ -1359,9 +1460,19 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
         }
         let mut iy = y + 46.0 + ty + 22.0 + 10.0;
         if option {
-            let mut on = a.settings.lian_li;
-            if u.checkbox(USE_HUB, x, iy, "Run the Fans From This Hub", &mut on).0 { a.settings.lian_li = on; a.fan_controller_changed(); }
+            match d.kind {
+                Kind::Board => { let mut on = a.settings.board; if u.checkbox(USE_BOARD, x, iy, "Run the Motherboard's Lights", &mut on).0 { a.use_glow(Lit::Board, on); } }
+                Kind::Keys => { let mut on = a.settings.keyboard; if u.checkbox(USE_KEYS, x, iy, "Run the Keyboard's Lights", &mut on).0 { a.use_glow(Lit::Keys, on); } }
+                _ => { let mut on = a.settings.lian_li; if u.checkbox(USE_HUB, x, iy, "Run the Fans From This Hub", &mut on).0 { a.settings.lian_li = on; a.fan_controller_changed(); } }
+            }
             iy += 34.0;
+            for i in 0..headers {
+                let mut n = a.settings.header_leds[i];
+                u.label(rc(x, iy, 100.0, 30.0), &format!("RGB Header {}", i + 1), Font::Normal, MUTED, Align::Left);
+                u.label(rc(x + iw - 60.0, iy, 60.0, 30.0), &format!("{n} LEDs"), Font::Normal, TEXT, Align::Right);
+                if u.slider(HEADER_LEDS + i as u32, rc(x + 104.0, iy, iw - 172.0, 30.0), 0, kraken::aura::MAX_LEDS, 10, &mut n) { a.settings.header_leds[i] = n; a.lights_changed(); a.redraw(); }
+                iy += 36.0;
+            }
         }
         if !about.is_empty() { iy += u.note(x, iy, iw, about, MUTED, Align::Left) + 10.0; }
         if !d.detail.is_empty() { u.note(x, iy, iw, &d.detail, WARN, Align::Left); }

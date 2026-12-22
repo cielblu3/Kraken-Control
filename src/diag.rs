@@ -53,6 +53,10 @@ pub fn report() -> String {
     let lian: Vec<String> = crate::lianli::products().iter().map(|i| format!("0cf2:{i}")).collect();
     let lconnect = processes().iter().any(|p| p.1.to_lowercase().starts_with("l-connect"));
     let _ = writeln!(s, "Lian Li USB devices: {}  (UNI HUB SL-INF is 0cf2:a102), L-Connect running: {}", if lian.is_empty() { "none".into() } else { lian.join(", ") }, if lconnect { "yes" } else { "no" });
+    let list = |v: Vec<String>| if v.is_empty() { "none".into() } else { v.join(", ") };
+    let armoury = processes().iter().any(|p| { let n = p.1.to_lowercase(); n.starts_with("armourycrate") || n.starts_with("lightingservice") });
+    let _ = writeln!(s, "ASUS USB devices: {}, Armoury Crate or its lighting service running: {}", list(crate::aura::products()), if armoury { "yes" } else { "no" });
+    let _ = writeln!(s, "Keychron USB devices: {}", list(crate::keychron::products()));
     let _ = writeln!(s, "CPU temperature: {}{}\n\nLog:", cpu.temp.map_or("none. ".into(), |t| format!("{t:.1} °C, ")), cpu.detail);
     match std::fs::read(log_path()) {
         Ok(b) => {

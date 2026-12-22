@@ -1081,3 +1081,175 @@ fn video_from_env_reads() {
     m.render_alpha(m.frames() / 2, 320, 320, 0, &mut px);
     assert!(px.iter().filter(|&&v| v & 0xFFFFFF != 0).count() > 1000, "the frame should not be black");
 }
+
+// ---- the motherboard's and the keyboard's lights ----
+
+use crate::aura::{Board, SimAura};
+use crate::glow::{Event as GlowEvent, Glow, Info, Lamp, Lit};
+use crate::keychron::{hsv, Keyboard, SimKeys};
+
+fn solid(c: u32) -> Light { Light { mode: Mode::Solid, colors: vec![c], ..Default::default() } }
+
+#[test]
+fn aura_commands() {
+    let sim = SimAura::default();
+    let s = || sim.state.lock().unwrap();
+    let mut b = Board::new(Box::new(sim.clone()), "Test".into()).unwrap();
+    assert_eq!(b.info(), Info { name: "Test".into(), leds: 7, headers: 3, paint: true });
+    assert!(s().sent.iter().all(|r| ![0x35, 0x40, 0x52].contains(&r[1])), "opening it leaves the lights alone");
+    b.set_lengths([45, 0, 20, 0]);
+    s().sent.clear();
+    b.show(&solid(0x102030), 0.0, None, false).unwrap();
+    assert_eq!(s().sent[0][..5], [0xEC, 0x52, 0x53, 0, 1]);
+    assert_eq!(s().direct, [0, 1, 2, 3, 4, 5], "every channel takes colours from the app");
+    let colours: Vec<Vec<u8>> = s().sent.iter().filter(|r| r[1] == 0x40).map(|r| r[2..8].to_vec()).collect();
+    assert_eq!(colours, [
+        vec![0x84, 0, 7, 0x10, 0x20, 0x30],
+        vec![0x00, 0, 20, 0x10, 0x20, 0x30], vec![0x00, 20, 20, 0x10, 0x20, 0x30], vec![0x80, 40, 5, 0x10, 0x20, 0x30],
+        vec![0x82, 0, 20, 0x10, 0x20, 0x30],
+    ]);
+    let n = s().sent.len();
+    b.show(&solid(0x102030), 1.0, None, false).unwrap();
+    assert_eq!(s().sent.len(), n, "the same picture is not sent twice");
+    b.show(&solid(0x102030), 1.0, None, true).unwrap();
+    { let s = s(); assert_eq!([s.leds[4][0], s.leds[0][44], s.leds[2][19]], [0xFFFFFF, 0xFF0000, 0x0000FF]); }
+    // A shorter strip goes dark where it ended.
+    b.set_lengths([10, 0, 20, 0]);
+    b.show(&solid(0xFF), 1.0, None, false).unwrap();
+    { let s = s(); assert_eq!((s.coming_led(0, 9), s.coming_led(0, 10)), (0xFF, 0)); }
+    b.show(&Light { mode: Mode::Off, ..Default::default() }, 1.0, None, false).unwrap();
+    assert!(s().leds[4].iter().all(|c| *c == 0));
+    s().gone = true;
+    assert!(b.alive().is_err());
+}
+
+#[test]
+fn strips_spread_a_painting() {
+    let l = Light { mode: Mode::Paint, paint: (1..=30).collect(), ..Default::default() };
+    let v = l.strips(&[6, 48], 0.0, None);
+    assert_eq!(v[..6], [1, 2, 3, 4, 5, 6]);
+    assert_eq!((v[6], v[7], v[8], v[53]), (7, 7, 8, 30));
+}
+
+#[test]
+fn keychron_commands() {
+    let sim = SimKeys::default();
+    let s = || sim.state.lock().unwrap();
+    let mut k = Keyboard::new(Box::new(sim.clone()), "V1 Max".into(), 0x0913).unwrap();
+    assert_eq!(k.info(), Info { name: "V1 Max".into(), leds: 81, headers: 0, paint: true });
+    assert!(s().sent.iter().all(|r| r[0] != 0x07), "opening it leaves the lights alone");
+    k.show(&Light { brightness: 50, ..solid(0xFF0000) }, 0.0, None, false).unwrap();
+    assert_eq!(s().rgb, [128, 1, 0, 0, 255]);
+    k.show(&Light { mode: Mode::Splash, pace: Pace::Fast, ..Default::default() }, 0.0, None, false).unwrap();
+    assert_eq!(s().rgb, [255, 21, 185, 0, 255]);
+    k.show(&Light { mode: Mode::Reactive, colors: vec![0x0000FF], ..Default::default() }, 0.0, None, false).unwrap();
+    assert_eq!(s().rgb, [255, 18, 127, 170, 255]);
+    k.show(&Light { mode: Mode::Off, ..Default::default() }, 0.0, None, false).unwrap();
+    assert_eq!(s().rgb[1], 0);
+    let mut paint = vec![0x00FF00; 81];
+    paint[80] = 0xFF0000;
+    paint[0] = 0;
+    let l = Light { mode: Mode::Paint, paint, ..Default::default() };
+    s().sent.clear();
+    k.show(&l, 0.0, None, false).unwrap();
+    let now = { let s = s(); (s.rgb[1], s.keys[0], s.keys[1], s.keys[80]) };
+    assert_eq!(now, (23, [0, 0, 255], [85, 255, 255], [0, 255, 255]));
+    assert_eq!(s().sent.iter().filter(|r| r[..2] == [0xA8, 10]).count(), 9);
+    s().sent.clear();
+    k.show(&Light { paint: vec![0x00FF00; 81], ..l }, 0.0, None, false).unwrap();
+    assert_eq!(s().sent.len(), 2, "only the reports with a changed key are sent");
+    assert!(s().sent.iter().all(|r| r[0] != 0x09), "nothing is stored in the keyboard");
+}
+
+#[test]
+fn keychron_with_older_firmware() {
+    let sim = SimKeys::default();
+    sim.state.lock().unwrap().old = true;
+    let mut k = Keyboard::new(Box::new(sim.clone()), "V1 Max".into(), 0x0913).unwrap();
+    assert!(!k.info().paint);
+    k.show(&Light { mode: Mode::Paint, colors: vec![0x00FF00], paint: vec![1; 24], ..Default::default() }, 0.0, None, false).unwrap();
+    assert_eq!(sim.state.lock().unwrap().rgb, [255, 1, 0, 85, 255], "one colour stands in for the painting");
+}
+
+#[test]
+fn hsv_of_colours() {
+    for (c, h) in [(0xFFFFFF, [0, 0, 255]), (0, [0, 0, 0]), (0xFF0000, [0, 255, 255]), (0x00FF00, [85, 255, 255]), (0x000080, [170, 255, 128]), (0xFF00FF, [212, 255, 255])] {
+        let v = hsv(c);
+        assert!((0..3).all(|i| v[i].abs_diff(h[i]) <= 1), "{c:06X}: {v:?}");
+    }
+}
+
+#[test]
+fn every_keyboard_effect_has_a_sketch() {
+    let at = crate::keychron::middles();
+    assert!(at.iter().all(|p| p.0 > 0.0 && p.0 < 1.0 && p.1 > 0.0 && p.1 < 1.0));
+    for m in crate::keychron::MODES {
+        let mut l = Light::default();
+        l.choose(m);
+        assert!((0..40).any(|t| l.keys(&at, t as f64 * 0.3, None).iter().any(|c| *c != 0)), "{m:?}");
+        let mut s = Settings::default();
+        s.key_light = l;
+        assert_eq!(Settings::parse(&s.text()).unwrap().key_light, s.key_light, "{m:?} is kept");
+    }
+}
+
+#[test]
+fn glow_settings() {
+    let mut s = Settings::default();
+    let t = Settings::parse(&s.text()).unwrap();
+    assert!(!t.board && !t.keyboard && t.header_leds == [60; 4]);
+    (s.board, s.keyboard, s.header_leds) = (true, true, [0, 24, 120, 60]);
+    s.board_light = solid(0x123456);
+    s.key_light = Light { mode: Mode::Paint, paint: (0..81).collect(), ..Default::default() };
+    s.profiles.push(crate::settings::Profile { name: "A".into(), look: s.look() });
+    assert_eq!(Settings::parse(&s.text()).unwrap(), s);
+    assert_eq!(s.board_lighting(), &s.ring_light, "one look for everything includes the motherboard");
+    s.lights_together = false;
+    assert_eq!(s.board_lighting(), &s.board_light);
+}
+
+#[test]
+fn glow_runs_both() {
+    dir();
+    let (aura, keys) = (SimAura::default(), SimKeys::default());
+    let (a, k) = (aura.clone(), keys.clone());
+    let cpu = Arc::new(Mutex::new(Some(30.0)));
+    let c = cpu.clone();
+    let news: Arc<Mutex<Vec<(Lit, Option<Result<Info, String>>)>>> = Default::default();
+    let n = news.clone();
+    let g = Glow::start([Box::new(move || Board::new(Box::new(a.clone()), "B".into()).map(|b| Some(Box::new(b) as Box<dyn Lamp>))),
+        Box::new(move || Keyboard::new(Box::new(k.clone()), "K".into(), 0x0913).map(|b| Some(Box::new(b) as Box<dyn Lamp>)))],
+        move || Reading { temp: *c.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None), move |GlowEvent(w, s)| n.lock().unwrap().push((w, s)));
+    g.set_lengths([30, 30, 30, 0]);
+    sleep(300);
+    assert!(aura.state.lock().unwrap().sent.is_empty() && keys.state.lock().unwrap().sent.is_empty(), "nothing is touched before it is switched on");
+    g.set(Lit::Board, true, Light { mode: Mode::Rainbow, ..Default::default() });
+    g.set(Lit::Keys, true, Light { mode: Mode::Temperature, source: TempSource::Cpu, ..Default::default() });
+    sleep(1000);
+    let one = aura.state.lock().unwrap().leds[0].clone();
+    assert_eq!(one.len(), 30);
+    sleep(300);
+    assert_ne!(one, aura.state.lock().unwrap().leds[0], "moving effects move");
+    assert!(keys.state.lock().unwrap().rgb[3].abs_diff(hsv(crate::light::heat(30.0))[0]) <= 1);
+    *cpu.lock().unwrap() = Some(95.0);
+    sleep(8000);
+    let hue = keys.state.lock().unwrap().rgb[3];
+    assert!(hue < 20 || hue > 235, "a hot CPU turns the keyboard red: {hue}");
+    g.set(Lit::Keys, true, solid(0x00FF00));
+    sleep(300);
+    let count = keys.state.lock().unwrap().sent.len();
+    sleep(1000);
+    assert!(keys.state.lock().unwrap().sent.len() <= count + 1, "a still light needs no work");
+    // Unplugged, and back.
+    { let mut s = keys.state.lock().unwrap(); s.gone = true; s.rgb = [0; 5]; }
+    sleep(6000);
+    assert!(matches!(news.lock().unwrap().iter().rev().find(|e| e.0 == Lit::Keys), Some((_, Some(Err(_))))));
+    keys.state.lock().unwrap().gone = false;
+    sleep(6000);
+    assert_eq!(keys.state.lock().unwrap().rgb, [255, 1, 0, 85, 255], "plugged in again, it gets its light back");
+    g.set(Lit::Board, false, Light::default());
+    sleep(200);
+    let count = aura.state.lock().unwrap().sent.len();
+    sleep(500);
+    assert_eq!(aura.state.lock().unwrap().sent.len(), count, "left alone once switched off");
+}

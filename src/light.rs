@@ -16,16 +16,20 @@ pub enum Mode {
     Cycle, Neon, Meteor, Tide, Runway, Staggered, Mixing, ColorCycle, Stack, StackMulti, Groove, Render, Tunnel,
     // A colour from a temperature, and one for each LED.
     Temperature, Paint,
+    // Run by a Keychron keyboard, besides Cycle.
+    Chevron, OutIn, Pinwheel, Spiral, Beacon, Raindrops, PixelRain, DigitalRain, Heatmap, Reactive, ReactiveWide, Splash, SolidSplash,
 }
 
 use Mode::*;
 /// Every effect and its name.
-pub const MODES: [(Mode, &str); 26] = [
+pub const MODES: [(Mode, &str); 39] = [
     (Unchanged, "Don't Change"), (Off, "Off"), (Solid, "Solid"), (Breathing, "Breathing"), (Fade, "Fade"), (Rainbow, "Rainbow"),
     (Wave, "Spectrum Wave"), (Marquee, "Marquee"), (Alternating, "Alternating"), (Candle, "Candle"), (Starry, "Starry Night"),
     (Cycle, "Spectrum Cycle"), (Neon, "Neon"), (Meteor, "Meteor"), (Tide, "Tide"), (Runway, "Runway"), (Staggered, "Staggered"), (Mixing, "Mixing"),
     (ColorCycle, "Color Cycle"), (Stack, "Stack"), (StackMulti, "Stack Multi Color"), (Groove, "Groove"), (Render, "Render"), (Tunnel, "Tunnel"),
     (Temperature, "Temperature Colour"), (Paint, "Custom Paint"),
+    (Chevron, "Chevron"), (OutIn, "Out and In"), (Pinwheel, "Pinwheel"), (Spiral, "Spiral"), (Beacon, "Beacon"), (Raindrops, "Raindrops"), (PixelRain, "Pixel Rain"), (DigitalRain, "Digital Rain"),
+    (Heatmap, "Typing Heatmap"), (Reactive, "Key Press"), (ReactiveWide, "Key Press Wide"), (Splash, "Rainbow Splash"), (SolidSplash, "Splash"),
 ];
 pub const SIMPLE: [Mode; 6] = [Unchanged, Off, Solid, Breathing, Fade, Rainbow];
 pub const MOVING: [Mode; 5] = [Wave, Marquee, Alternating, Candle, Starry];
@@ -38,7 +42,7 @@ impl Mode {
     /// The fewest and the most colours it uses.
     pub fn colors(self) -> (usize, usize) {
         match self {
-            Solid | Starry | Stack | Groove => (1, 1),
+            Solid | Starry | Stack | Groove | Reactive | ReactiveWide | SolidSplash => (1, 1),
             Breathing | Paint => (1, MAX_COLORS),
             Fade => (2, MAX_COLORS),
             Marquee => (1, 2),
@@ -118,6 +122,69 @@ impl Light {
         out
     }
 
+    /// The one colour of a light that is the same all over, as a keyboard shows the effects that every kind of light can do.
+    pub fn whole(&self, seconds: f64, temp: Option<f64>) -> u32 { self.picture(&[1], seconds, temp)[0] }
+
+    /// Strips of lights in a row. A painting has at most PAINTED colours for each strip, spread over it.
+    pub fn strips(&self, strips: &[usize], seconds: f64, temp: Option<f64>) -> Vec<u32> {
+        if self.mode != Paint { return self.picture(strips, seconds, temp); }
+        let shown: Vec<usize> = strips.iter().map(|&n| n.min(PAINTED)).collect();
+        let small = self.picture(&shown, seconds, temp);
+        let mut from = 0;
+        let mut out = vec![];
+        for (&n, &s) in strips.iter().zip(&shown) {
+            out.extend((0..n).map(|i| small[from + i * s / n]));
+            from += s;
+        }
+        out
+    }
+
+    /// A sketch of what a keyboard does with this light. `at` is the middle of each key, from 0 to 1 across the board
+    /// and down it. The real effects run on the keyboard; this only has to look like them.
+    pub fn keys(&self, at: &[(f32, f32)], seconds: f64, temp: Option<f64>) -> Vec<u32> {
+        let cycle = match self.pace { Pace::Slowest => 20.0, Pace::Slow => 12.0, Pace::Normal => 6.0, Pace::Fast => 3.0, Pace::Fastest => 1.8 };
+        let turn = seconds / cycle;
+        const DARK: [f64; 3] = [0.0; 3];
+        // Keys pressed in the sketch: one at a time, always the same ones.
+        let press = |n: i64| at[(noise_at(n as u64 * 13 + 5) * at.len() as f64) as usize % at.len().max(1)];
+        let beat = turn * 6.0;
+        at.iter().enumerate().map(|(k, &(x, y))| {
+            // The board is about three times as wide as it is high.
+            let (px, py) = ((x as f64 - 0.5) * 3.0, y as f64 - 0.5);
+            let (far, angle) = (px.hypot(py), py.atan2(px) / std::f64::consts::TAU);
+            let hits = |reach: &dyn Fn(f64, f64) -> f64| (0..4).map(|b| {
+                let n = beat.floor() as i64 - b;
+                let (hx, hy) = press(n.max(0));
+                reach(((x - hx) as f64 * 3.0).hypot((y - hy) as f64), beat - n as f64)
+            }).fold(0.0, f64::max);
+            let ripple = |d: f64, age: f64| (1.0 - ((d - age * 0.7) * 4.0).abs()).max(0.0) * (1.0 - age / 4.0).max(0.0);
+            let (c, level) = match self.mode {
+                Paint => (rgb(self.painted(k, at.len(), (x * 0.999 * PAINTED as f32) as usize, PAINTED)), 1.0),
+                Rainbow => (hue(x as f64 - turn), 1.0),
+                Chevron => (hue(x as f64 + py.abs() * 0.4 - turn), 1.0),
+                OutIn => (hue(far * 0.6 + turn), 1.0),
+                Pinwheel => (hue(angle + turn), 1.0),
+                Spiral => (hue(far * 0.6 - angle + turn), 1.0),
+                Beacon => { let (s, c) = (turn * std::f64::consts::TAU).sin_cos(); (hue((px * c + py * s) * 0.4), 1.0) }
+                Raindrops => (hue(noise_at(k as u64 * 31 + (turn * 3.0 + noise_at(k as u64) * 5.0) as u64)), 1.0),
+                PixelRain => { let s = k as u64 * 31 + (turn * 5.0 + noise_at(k as u64) * 5.0) as u64; if noise_at(s + 9000) < 0.5 { (DARK, 0.0) } else { (hue(noise_at(s)), 1.0) } }
+                DigitalRain => {
+                    let column = (x * 16.0) as u64;
+                    let drop = fract(turn * 2.0 + noise_at(column * 77)) * 2.0;
+                    ([20.0, 255.0, 40.0], (1.0 - (drop - y as f64) * 1.4).clamp(0.0, 1.0) * (y as f64 <= drop) as u8 as f64)
+                }
+                Heatmap => { let h = hits(&|d, age| (1.0 - d * 2.2).max(0.0) * (1.0 - age / 4.0)); (hue(0.66 * (1.0 - h)), h) }
+                Reactive => (self.color(0), hits(&|d, age| if d < 0.02 { 1.0 - age / 4.0 } else { 0.0 })),
+                ReactiveWide => (self.color(0), hits(&|d, age| (1.0 - d * 1.6 - age / 4.0).max(0.0))),
+                Splash => (hue(far + turn), hits(&ripple)),
+                SolidSplash => (self.color(0), hits(&ripple)),
+                _ => return self.whole(seconds, temp),
+            };
+            let [r, g, b] = c.map(|v| (v * level.clamp(0.0, 1.0) * self.brightness as f64 / 100.0).round() as u32);
+            r << 16 | g << 8 | b
+        }).collect()
+    }
+
     /// The painted colour of LED `k` of `total`, the `i`th of `n` in its ring.
     pub fn painted(&self, k: usize, total: usize, i: usize, n: usize) -> u32 {
         let at = if self.paint.len() == total { k } else { i * self.paint.len() / n.max(1) };
@@ -170,6 +237,9 @@ impl Light {
             Groove => (self.color(0), wave(run * 2.0)),
             Render => (self.color(step + (fract(part + place * 0.5) < 0.5) as usize), 1.0),
             Tunnel => (self.color((run * 4.0) as usize), 1.0),
+            // A keyboard's own effects are drawn by `keys`; a ring only gives an idea of them.
+            Chevron | OutIn | Pinwheel | Spiral | Beacon | Raindrops | PixelRain | DigitalRain | Heatmap | Splash => (hue(run), 1.0),
+            Reactive | ReactiveWide | SolidSplash => (self.color(0), wave(turn)),
             _ => (DARK, 0.0),
         }
     }

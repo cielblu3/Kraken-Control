@@ -49,6 +49,8 @@ struct Wants {
     /// The window is open and wants to see readings.
     watched: bool,
     refresh: bool,
+    /// A light besides the cooler's follows the liquid.
+    liquid: bool,
     plans: [Option<Plan>; 2],
     /// The fans are on a Lian Li hub rather than on the Kraken.
     hub: bool,
@@ -136,6 +138,8 @@ impl Worker {
     pub fn set_all_lights(&self, ring: Light, fans: Light, outer: Light) { self.want(LIGHTS, |w| w.lights = [ring, fans, outer]); }
     /// Shows the test picture for half a minute in the zones this program controls.
     pub fn test_lights(&self) { self.want(LIGHTS, |w| w.test_until = Some(Instant::now() + TEST_TIME)); }
+    /// Reports the liquid's temperature also while nobody watches.
+    pub fn follow_liquid(&self, on: bool) { self.want(0, |w| w.liquid = on); }
     pub fn set_panel(&self, b: i32, o: i32) { self.want(PANEL, |w| { w.brightness = b; w.orientation = o; }); }
     /// Shows the temperature screen, or the converted image from its file.
     pub fn show(&self, kind: LcdKind) { self.want(MEDIA, |w| w.screen = Some(kind)); }
@@ -332,11 +336,11 @@ impl Run {
 
     /// Does what is due and returns when the next thing is.
     fn step(&mut self, d: &mut Device) -> Result<Instant, String> {
-        let (watched, follows_cpu, follows_gpu, follows_liquid, streaming, use_hub) = {
+        let (watched, follows_cpu, follows_gpu, follows_liquid, liquid_too, streaming, use_hub) = {
             let mut w = self.shared.0.lock().unwrap();
             if std::mem::take(&mut w.refresh) { self.next_status = Instant::now(); self.next_cpu = self.next_status; }
             let follows = |s| w.plans.iter().flatten().any(|p| p.chip.as_ref().is_some_and(|c| c.0 == s)) || w.lights.iter().any(|l| l.mode == Mode::Temperature && l.source == s);
-            (w.watched, follows(TempSource::Cpu), follows(TempSource::Gpu), w.lights.iter().any(|l| l.mode == Mode::Temperature && l.source == TempSource::Liquid), w.screen == Some(LcdKind::Web), w.hub)
+            (w.watched, follows(TempSource::Cpu), follows(TempSource::Gpu), w.lights.iter().any(|l| l.mode == Mode::Temperature && l.source == TempSource::Liquid) || w.liquid, w.liquid, w.screen == Some(LcdKind::Web), w.hub)
         };
         self.hub_link(use_hub);
         // A web page gets the readings too.
@@ -398,7 +402,7 @@ impl Run {
                     }
                 }
             }
-            if watched { (self.tell)(Event::Status(s)); }
+            if watched || liquid_too { (self.tell)(Event::Status(s)); }
         }
         let mut until = self.next_status;
         if use_hub && self.hub.is_none() { until = until.min(self.hub_retry); }

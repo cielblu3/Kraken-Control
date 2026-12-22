@@ -5,7 +5,7 @@
 
 A small, unofficial replacement for NZXT CAM on Windows, for the **NZXT Kraken Elite V2** (Kraken Elite 2024, USB `1e71:3012`).
 It shows GIFs, images and web pages on the pump's screen and controls pump speed, fan speed and RGB lighting.
-It also runs the screen of the **DeepCool LT360 Vision**, and fans and lighting on a **Lian Li UNI FAN** hub, see below.
+It also runs the screen of the **DeepCool LT360 Vision**, and fans and lighting on a **Lian Li UNI FAN** hub, and the lights of **ASUS Aura motherboards** and **Keychron QMK keyboards**, see below.
 
 ![The Home page: the screen's preview, temperatures, load and speeds with a graph of the last minute](screenshots/main.png)
 
@@ -29,6 +29,8 @@ It also runs the screen of the **DeepCool LT360 Vision**, and fans and lighting 
 - **Advanced lighting:** pick the pump ring or the fans, and the page lists the effects it can do, with a moving preview of its LEDs. Five speeds, a direction, and up to six colours.
   - Pump ring and fans on the Kraken: solid, breathing, fade, rainbow, spectrum wave, marquee, alternating, candle and starry night.
   - Fans on a Lian Li hub: the hub's own effects, such as meteor, tide, runway, neon and tunnel, as far as the hub has them. The inner and outer rings can differ.
+  - ASUS motherboards (Aura): the board's own lights and its RGB headers, with the same effects as the pump ring.
+  - Keychron keyboards with QMK, by cable: the simple effects and 14 the keyboard runs itself, such as pinwheel, raindrops, typing heatmap and splash.
   - Everywhere: **Temperature Colour**, from blue to red with the CPU, GPU or liquid temperature, and **Custom Paint**, a colour for each LED.
 - **Runs in the background:** starts with Windows if you like, with or without a tray icon.
 - **Screen schedule:** dim the screen or turn it off at night, or turn it off when the PC is idle.
@@ -85,6 +87,8 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
 - Screen readers cannot read the window.
 - **Settings**, a page of its own, has Start With Windows, Close to Tray, Run as a Service, Show Tray Icon, Check for Updates Daily, Keep a Diagnostic Log, the temperature unit, the night and idle schedule, switching with apps, the devices and Quit. The diagnostic log is on for a new install; turned off, nothing is written and the old log is removed. If something does not work, press **Copy Diagnostic Report** there and include it when you report the problem. Settings and the log are in `%APPDATA%\KrakenControl`.
 - **Lian Li hubs** cannot store a curve, so their fans follow the curve only while the app runs. When it closes, the hub keeps the speed the liquid asked for at that moment. All four ports get the same speed and lighting. The hub plays the lighting effects itself (solid, breathing, fade as its colour cycle, rainbow, and more that depend on the hub), so they look a little different from the pump ring and from the preview; the effects beyond those four come from OpenRGB's description of these hubs and are not tried on every hub. Test Lights does not touch them. Close L-Connect first, as both cannot control the hub at once. Unticking **Run the Fans From This Hub** hands the hub to the motherboard's fan header again.
+- **ASUS Aura:** motherboards with an Aura USB controller (`0b05:18f3`, `1939`, `19af`, `1aa6`, `1bed`). Tick **Run the Motherboard's Lights** in **Settings**, under Devices, and turn off Aura lighting in Armoury Crate, as both cannot run the lights at once. The controller cannot tell how many LEDs a header has, so set it there; **Test Lights** colours header 1 red, 2 green, 3 blue and 4 yellow. The app sends every picture itself and stores nothing on the board. Not yet confirmed on a real board.
+- **Keychron:** keyboards with QMK firmware and RGB, connected by cable. Tick **Run the Keyboard's Lights**. The keyboard runs most effects itself; plugged in anew, it has its own lighting until the app sets it again. Custom Paint needs a V1 Max (ANSI, with knob) with firmware that has per-key colours; a single key cannot be turned off, so an unpainted key is white. Close VIA or Keychron Launcher if the lights do not follow. Not yet confirmed on a real keyboard.
 - `KrakenControl.exe --demo` runs the app with a simulated cooler. Add `--lt360` for a simulated LT360 Vision too, `--no-kraken` to leave the Kraken out, and `--designer` to open the LCD Designer at start.
 
 ## DeepCool LT360 Vision
@@ -116,6 +120,7 @@ NZXT publishes no protocol documentation. The protocol facts used here were work
 [liquidctl](https://github.com/liquidctl/liquidctl), [OpenKraken](https://github.com/davidboulay/OpenKraken),
 [OpenRGB](https://openrgb.org) and [sanshoku](https://github.com/ushineko/sanshoku).
 The Lian Li hub commands come from [uni-sync](https://github.com/EightB1ts/uni-sync), liquidctl's Lian Li Uni driver and [lian-li-linux](https://github.com/sgtaziz/lian-li-linux).
+The ASUS Aura commands come from [OpenRGB](https://openrgb.org), and the Keychron ones from [Keychron's QMK firmware](https://github.com/Keychron/qmk_firmware).
 The CPU temperature decoding follows [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) and the Linux k10temp driver.
 The live picture format for web pages and its safety rules come from the protocol notes of the kraken-unleashed project.
 The DeepCool LT360 Vision protocol comes from the notes of [deepcool-lt360-driver](https://github.com/hereisren/deepcool-lt360-driver) (MIT). WebView2 is started the way [OpenWebView2Loader](https://github.com/jchv/OpenWebView2Loader) does, and the readings passed to pages follow [NZXT's web integration types](https://github.com/NZXTCorp/web-integrations-types).

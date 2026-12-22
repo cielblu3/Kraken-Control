@@ -1,6 +1,7 @@
 //! Settings. The file is the same as in version 1.3, so either version can read the other's.
 
 use crate::area::Area;
+use crate::aura::HEADERS;
 use crate::curve::*;
 use crate::device::LcdKind;
 use crate::light::Light;
@@ -14,6 +15,13 @@ pub struct Settings {
     pub fan: Speed,
     /// The fans are on a Lian Li UNI FAN hub rather than on the Kraken. Not part of profiles.
     pub lian_li: bool,
+    /// This app runs the motherboard's lights and the keyboard's. Not part of profiles.
+    pub board: bool,
+    pub keyboard: bool,
+    /// LEDs on each of the motherboard's addressable headers.
+    pub header_leds: [i32; HEADERS],
+    pub board_light: Light,
+    pub key_light: Light,
     pub ring_light: Light,
     pub fan_light: Light,
     /// The outer ring of fans on a Lian Li hub, when it is lit unlike the inner one.
@@ -75,6 +83,8 @@ pub struct Look {
     pub ring_light: Light,
     pub fan_light: Light,
     pub outer_light: Option<Light>,
+    pub board_light: Light,
+    pub key_light: Light,
     pub lights_together: bool,
     pub screen: LcdKind,
     pub media: String,
@@ -129,7 +139,7 @@ pub const MAX_SAVED: usize = 12;
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            pump: Speed::default(), fan: Speed::default(), lian_li: false, ring_light: Light::default(), fan_light: Light::default(), outer_light: None, lights_together: true,
+            pump: Speed::default(), fan: Speed::default(), lian_li: false, board: false, keyboard: false, header_leds: [crate::aura::USUAL_LEDS; HEADERS], board_light: Light::default(), key_light: Light::default(), ring_light: Light::default(), fan_light: Light::default(), outer_light: None, lights_together: true,
             screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), pages: vec![], layout: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
             overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, screen_off: false, fahrenheit: false, check_updates: true, log: true, service: true, update_skipped: String::new(),
@@ -173,13 +183,14 @@ impl Settings {
 
     pub fn look(&self) -> Look {
         Look {
-            pump: self.pump.clone(), fan: self.fan.clone(), ring_light: self.ring_light.clone(), fan_light: self.fan_light.clone(), outer_light: self.outer_light.clone(), lights_together: self.lights_together,
+            pump: self.pump.clone(), fan: self.fan.clone(), ring_light: self.ring_light.clone(), fan_light: self.fan_light.clone(), outer_light: self.outer_light.clone(), board_light: self.board_light.clone(), key_light: self.key_light.clone(), lights_together: self.lights_together,
             screen: self.screen, media: self.media.clone(), web: self.web.clone(), layout: self.layout.clone(), fill: self.fill, area: self.area, overlay: self.overlay, brightness: self.brightness,
         }
     }
 
     pub fn set_look(&mut self, l: &Look) {
         let l = l.clone();
+        (self.board_light, self.key_light) = (l.board_light, l.key_light);
         (self.pump, self.fan, self.ring_light, self.fan_light, self.outer_light, self.lights_together) = (l.pump, l.fan, l.ring_light, l.fan_light, l.outer_light, l.lights_together);
         (self.screen, self.media, self.web, self.layout, self.fill, self.area, self.overlay, self.brightness) = (l.screen, l.media, l.web, l.layout, l.fill, l.area, l.overlay, l.brightness);
     }
@@ -190,6 +201,10 @@ impl Settings {
     pub fn fan_lighting(&self) -> &Light { if self.lights_together { &self.ring_light } else { &self.fan_light } }
     /// The lighting of the fans' outer ring.
     pub fn outer_lighting(&self) -> &Light { match &self.outer_light { Some(l) if !self.lights_together => l, _ => self.fan_lighting() } }
+
+    /// The lighting of the motherboard and of the keyboard.
+    pub fn board_lighting(&self) -> &Light { if self.lights_together { &self.ring_light } else { &self.board_light } }
+    pub fn key_lighting(&self) -> &Light { if self.lights_together { &self.ring_light } else { &self.key_light } }
 
     pub fn text(&self) -> String {
         let mut s = String::from("<?xml version=\"1.0\"?>\r\n<AppSettings xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\r\n");
@@ -204,6 +219,9 @@ impl Settings {
         if self.screen_off { s.push_str("  <ScreenOff>true</ScreenOff>\r\n"); }
         if self.fahrenheit { s.push_str("  <Fahrenheit>true</Fahrenheit>\r\n"); }
         if self.lian_li { s.push_str("  <FanController>LianLi</FanController>\r\n"); }
+        if self.board { s.push_str("  <MotherboardLights>true</MotherboardLights>\r\n"); }
+        if self.keyboard { s.push_str("  <KeyboardLights>true</KeyboardLights>\r\n"); }
+        if self.header_leds != [crate::aura::USUAL_LEDS; HEADERS] { let _ = write!(s, "  <HeaderLeds>{}</HeaderLeds>\r\n", self.header_leds.map(|n| n.to_string()).join(" ")); }
         if !self.saved.is_empty() {
             s.push_str("  <Saved>\r\n");
             for p in &self.saved {
@@ -258,6 +276,11 @@ impl Settings {
                 "FanLight" => s.fan_light = light(n),
                 "OuterLight" => s.outer_light = Some(light(n)),
                 "FanController" => s.lian_li = n.text == "LianLi",
+                "BoardLight" => s.board_light = light(n),
+                "KeyLight" => s.key_light = light(n),
+                "MotherboardLights" => s.board = n.text == "true",
+                "KeyboardLights" => s.keyboard = n.text == "true",
+                "HeaderLeds" => for (to, v) in s.header_leds.iter_mut().zip(n.text.split_whitespace()) { if let Ok(v) = v.parse::<i32>() { *to = v.clamp(0, crate::aura::MAX_LEDS); } },
                 "LightsTogether" => s.lights_together = n.text == "true",
                 "Screen" => s.screen = pick(&n.text, &[LcdKind::None, LcdKind::Temperature, LcdKind::Stats, LcdKind::Static, LcdKind::Gif], s.screen),
                 "MediaPath" => s.media = n.text.clone(),
@@ -314,7 +337,8 @@ fn look_text(s: &mut String, l: &Look, ind: &str) {
         let _ = write!(s, "{ind}<{name}>\r\n{ind}  <Source>{:?}</Source>\r\n{ind}  <CpuCustom>{}</CpuCustom>\r\n{ind}  <GpuCustom>{}</GpuCustom>\r\n{ind}  <Mode>{:?}</Mode>\r\n{ind}  <FixedDuty>{}</FixedDuty>\r\n{ind}  <MaxDuty>{}</MaxDuty>\r\n{ind}  <Custom>{}</Custom>\r\n{ind}</{name}>\r\n",
             v.source, curve_text(&v.cpu_custom), curve_text(&v.gpu_custom), v.mode, v.fixed, v.max, curve_text(&v.custom));
     }
-    for (name, v) in [("RingLight", Some(&l.ring_light)), ("FanLight", Some(&l.fan_light)), ("OuterLight", l.outer_light.as_ref())] {
+    for (name, v) in [("RingLight", Some(&l.ring_light)), ("FanLight", Some(&l.fan_light)), ("OuterLight", l.outer_light.as_ref()),
+        ("BoardLight", Some(&l.board_light).filter(|v| **v != Light::default())), ("KeyLight", Some(&l.key_light).filter(|v| **v != Light::default()))] {
         let Some(v) = v else { continue };
         let colors: String = v.colors.iter().map(|c| format!("<int>{c}</int>")).collect();
         let _ = write!(s, "{ind}<{name}>\r\n{ind}  <Mode>{:?}</Mode>\r\n{ind}  <Colors>{colors}</Colors>\r\n{ind}  <Brightness>{}</Brightness>\r\n{ind}  <Speed>{:?}</Speed>\r\n", v.mode, v.brightness, v.pace);
@@ -360,7 +384,7 @@ fn light(n: &Node) -> Light {
         pace: pick(n.value("Speed"), &crate::light::PACES, d.pace),
         left: n.value("Left") == "true",
         source: pick(n.value("Follows"), &[TempSource::Cpu, TempSource::Gpu, TempSource::Liquid], d.source),
-        paint: n.value("Paint").split_whitespace().filter_map(|c| u32::from_str_radix(c, 16).ok()).map(|c| c & 0xFFFFFF).take(120).collect(),
+        paint: n.value("Paint").split_whitespace().filter_map(|c| u32::from_str_radix(c, 16).ok()).map(|c| c & 0xFFFFFF).take(256).collect(),
     }
 }
 

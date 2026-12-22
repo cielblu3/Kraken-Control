@@ -354,6 +354,7 @@ struct Watched { wanted: u8, running: bool, latest: Option<(std::time::Instant, 
 pub const FOR_CURVES: u8 = 1;
 pub const FOR_WINDOW: u8 = 2;
 pub const FOR_SCREEN: u8 = 4;
+pub const FOR_LIGHTS: u8 = 8;
 
 impl Monitor {
     pub fn new(open: impl Fn() -> Option<Source> + Send + Sync + 'static) -> Monitor { Monitor(std::sync::Arc::new((Box::new(open), Default::default()))) }

@@ -19,6 +19,8 @@ use kraken::area::Area;
 use kraken::cpu::{self, Reading};
 use kraken::curve::{Channel, Speed, SpeedMode, TempSource};
 use kraken::device::{Device, LcdKind, Status};
+use kraken::glow::{self, Glow, Lit};
+use kraken::light::Mode;
 use kraken::media::{self, MediaFile};
 use kraken::paint;
 use kraken::settings::{media_cache, Look, NightMode, Settings, Target};
@@ -59,6 +61,8 @@ pub enum Msg {
     DesignerReply(String, String),
     /// From the DeepCool LT360 Vision's screen.
     Deep(deepcool::Event),
+    /// From the motherboard's and the keyboard's lights.
+    Glow(kraken::glow::Event),
     /// A newer version is out, by its tag.
     Update(String),
     /// A program was chosen to switch profiles for.
@@ -174,6 +178,11 @@ pub struct App {
     /// The Lian Li hub plugged in, used or not.
     pub hub_plugged: Option<u32>,
     pub deep_detail: String,
+    /// The lights of the motherboard and the keyboard: the name of each one plugged in, used or not, and
+    /// what it has or why it does not work, while this app runs it.
+    glow: Glow,
+    pub glow_plugged: [Option<String>; 2],
+    pub glow_state: [Option<Result<glow::Info, String>>; 2],
     pub demo: bool,
     pub exe: String,
     rx: Receiver<Msg>,
@@ -316,6 +325,9 @@ fn main() {
     }
 }
 
+/// The simulated motherboard and keyboard.
+const DEMO_LIGHTS: [&str; 2] = ["ASUS ROG CROSSHAIR X870E DARK HERO", "Keychron V1 Max"];
+
 fn start(demo: bool, lt360: bool, no_kraken: bool) {
     let host = unsafe {
         let class = wide("KrakenControlHost");
@@ -350,11 +362,21 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
         let mut sensor = cpu::Reader::new(cpu::SHARED_NAME);
         Worker::start(|| usb::Usb::open()?.map(|u| Device::new(Box::new(u))).transpose(), kraken::lianli::UsbHub::open, move || sensor.read(), monitor.clone(), tell_worker)
     };
+    let t = tell.clone();
+    let tell_glow = move |e| t.send(Msg::Glow(e));
+    let glow = if demo {
+        let (board, keys) = (kraken::aura::SimAura::default(), kraken::keychron::SimKeys::default());
+        Glow::start([Box::new(move || kraken::aura::Board::new(Box::new(board.clone()), DEMO_LIGHTS[0].into()).map(|b| Some(Box::new(b) as Box<dyn glow::Lamp>))),
+            Box::new(move || kraken::keychron::Keyboard::new(Box::new(keys.clone()), DEMO_LIGHTS[1].into(), 0x0913).map(|k| Some(Box::new(k) as Box<dyn glow::Lamp>)))], sim::cpu, monitor.clone(), tell_glow)
+    } else {
+        let mut sensor = cpu::Reader::new(cpu::SHARED_NAME);
+        Glow::start([Box::new(kraken::aura::open), Box::new(kraken::keychron::open)], move || sensor.read(), monitor.clone(), tell_glow)
+    };
     let mut settings = Settings::load();
     // Web pages need a browser, which the service cannot run: it shows the liquid temperature instead.
     if headless() && settings.screen == LcdKind::Web && !layout::is_designer(&settings.web) { settings.screen = LcdKind::Temperature; }
     let mut app = App {
-        host, worker, deep, deep_link: Link::Searching, hub_plugged: None, deep_detail: String::new(), demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
+        host, worker, deep, deep_link: Link::Searching, hub_plugged: None, deep_detail: String::new(), glow, glow_plugged: [None, None], glow_state: [None, None], demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, gpu: monitor, gpu_now: None, gpu_missing: 0, cpu_name: String::new(), cpu_load: None, cpu_times: (0, 0), history: History::default(),
         layouts: vec![], layout_now: String::new(), thumb_due: None, preview_deep: false, panel_window: None, panel_closed: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
@@ -850,6 +872,7 @@ impl App {
     fn look_for_hub(&mut self) {
         // A file in the demo's folder stands for pulling the simulated hub's plug.
         self.hub_plugged = if self.demo { (!folder().join("unplug-hub").exists()).then_some(0xA102) } else { kraken::lianli::plugged() };
+        self.glow_plugged = if self.demo { DEMO_LIGHTS.map(|n| Some(n.to_string())) } else { [kraken::aura::plugged(), kraken::keychron::plugged()] };
     }
 
     /// The LT360 Vision is connected and the Kraken is not.
@@ -881,7 +904,22 @@ impl App {
         self.save_soon();
         self.redraw();
     }
-    fn send_lights(&self) { self.worker.set_all_lights(self.settings.ring_light.clone(), self.settings.fan_lighting().clone(), self.settings.outer_lighting().clone()); }
+    fn send_lights(&self) {
+        let s = &self.settings;
+        self.worker.set_all_lights(s.ring_light.clone(), s.fan_lighting().clone(), s.outer_lighting().clone());
+        let glow = [(Lit::Board, s.board, s.board_lighting()), (Lit::Keys, s.keyboard, s.key_lighting())];
+        self.worker.follow_liquid(glow.iter().any(|(_, on, l)| *on && l.mode == Mode::Temperature && l.source == TempSource::Liquid));
+        self.glow.set_lengths(s.header_leds);
+        for (which, on, l) in glow { self.glow.set(which, on, l.clone()); }
+    }
+    /// Takes over the lights of the motherboard or the keyboard, or lets go of them.
+    pub fn use_glow(&mut self, which: Lit, on: bool) {
+        log(&format!("{which:?} lights: {}", if on { "run by this app" } else { "left alone" }));
+        match which { Lit::Board => self.settings.board = on, Lit::Keys => self.settings.keyboard = on }
+        self.lights_changed();
+        self.redraw();
+    }
+    pub fn test_glow(&self, which: Lit) { self.glow.test(which); }
     pub fn lights_changed(&self) { self.send_lights(); self.save_soon(); }
 
     /// The brightness and rotation to the cooler, with the night or idle schedule taken in.
@@ -923,6 +961,7 @@ impl App {
         let before = self.current_look();
         let s = &mut self.settings;
         (s.pump, s.fan, s.ring_light, s.fan_light, s.outer_light, s.lights_together) = (l.pump.clone(), l.fan.clone(), l.ring_light.clone(), l.fan_light.clone(), l.outer_light.clone(), l.lights_together);
+        (s.board_light, s.key_light) = (l.board_light.clone(), l.key_light.clone());
         (s.brightness, s.overlay) = (l.brightness, l.overlay);
         self.send_speed(Channel::Pump);
         self.send_speed(Channel::Fan);
@@ -1259,6 +1298,7 @@ impl App {
                 Msg::Designer(m) => self.designer_message(&m),
                 Msg::DesignerReply(name, text) => web::designer_reply(&name, &text),
                 Msg::WebLoaded => if self.settings.screen == LcdKind::Web && (self.info.1 || self.deep_only() || self.info.0 == LOADING) { self.set_info("", false) },
+                Msg::Glow(glow::Event(which, state)) => { self.glow_state[which as usize] = state; self.look_for_hub(); self.redraw(); }
                 Msg::Deep(deepcool::Event::Link(l, d)) => {
                     (self.deep_link, self.deep_detail) = (l, d);
                     if l != Link::Connected && self.link != Link::Connected { self.cpu_now = Reading::default(); }
@@ -1312,7 +1352,7 @@ impl App {
                 self.sync_preview();
                 self.redraw();
             }
-            Event::Status(s) => { web::readings(Some(s.liquid), self.cpu); web::cooler(Some(s.pump_rpm as f64), Some(s.fan_rpm as f64)); self.deep.set_liquid(Some(s.liquid)); overlay::liquid(s.liquid); self.status = Some(s); self.live_soon(); }
+            Event::Status(s) => { self.glow.set_liquid(Some(s.liquid)); web::readings(Some(s.liquid), self.cpu); web::cooler(Some(s.pump_rpm as f64), Some(s.fan_rpm as f64)); self.deep.set_liquid(Some(s.liquid)); overlay::liquid(s.liquid); self.status = Some(s); self.live_soon(); }
             Event::Cpu(t, r) => {
                 web::readings(None, t);
                 overlay::cpu(t);
@@ -1460,7 +1500,7 @@ unsafe extern "system" fn host_proc(h: H, msg: u32, w: usize, l: isize) -> isize
                 Act::None
             });
         }
-        WM_POWERBROADCAST if w == RESUMED => with_app(|a| { a.worker.reconnect(); a.deep.reconnect(); a.check_schedule(); Act::None }),
+        WM_POWERBROADCAST if w == RESUMED => with_app(|a| { a.worker.reconnect(); a.deep.reconnect(); a.glow.reconnect(); a.check_schedule(); Act::None }),
         // Something was plugged in or out. Windows says so several times in a row.
         WM_DEVICECHANGE => { SetTimer(h, DEVICES_TIMER, 500, 0); return 1; }
         WM_ENDSESSION if w != 0 => perform(Act::Quit),
