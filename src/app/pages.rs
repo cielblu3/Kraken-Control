@@ -1040,7 +1040,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let (x, iw) = (rx + 18.0, rw - 36.0);
     let mut groups: Vec<(&str, Vec<Mode>)> = vec![("SIMPLE", light::SIMPLE.to_vec())];
     if !together && z.place == Place::Keys { groups.push(("KEYBOARD EFFECTS", kraken::keychron::MODES.to_vec())); }
-    else if !together && z.place == Place::Panel { groups.push(("PANEL EFFECTS", kraken::keychron::MODES.iter().copied().filter(|m| !matches!(m, Mode::Heatmap | Mode::Reactive | Mode::ReactiveWide)).collect())); }
+    else if !together && z.place == Place::Panel { groups.push(("PANEL EFFECTS", [Mode::Pulse].into_iter().chain(kraken::keychron::MODES).filter(|m| !matches!(m, Mode::Heatmap | Mode::Reactive | Mode::ReactiveWide)).collect())); }
     else if !together { match z.hub { Some(p) => groups.push(("HUB EFFECTS", kraken::lianli::hub_modes(p))), None => groups.push(("MOVING", light::MOVING.to_vec())) } }
     groups.push(("SMART", light::SMART.to_vec()));
     if !z.paint && !together { for g in &mut groups { g.1.retain(|m| *m != Mode::Paint); } }
@@ -1077,7 +1077,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         else if z.hub.is_some() { "A sketch of one fan group; all groups look the same. Hub effects run on the hub itself, so they stay smooth." }
         else if l.mode == Mode::Unchanged { "The lights stay as they are until you choose an effect." }
         else if z.place == Place::Keys { "A sketch of the effect. The keyboard runs most effects itself and forgets them when unplugged; the app then sets them again." }
-        else if z.place == Place::Panel { "Effects are drawn by the app, so it has to be running. They take the place of Chrono Pulse 3D." }
+        else if z.place == Place::Panel { "Effects are drawn by the app, so it has to be running. Chrono Pulse is this app's own drawing; ASUS's plays while nothing runs the panel." }
         else if z.place == Place::Board { "Effects are drawn by the app, so it has to be running. Set how many LEDs each header has in Settings, under Devices." }
         else { "Moving effects on the Kraken are drawn by the app, so it has to be running." };
     let nh = w.ui.c.measure(note, Font::Fine, Some(left - 32.0)).1;

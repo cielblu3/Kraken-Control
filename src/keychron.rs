@@ -35,6 +35,13 @@ const PER_KEY: u8 = 23;
 const BREATHING: u8 = 2;
 const PROTOCOL: u8 = 0x01;
 
+/// The receiver, and what it answers itself: the keyboard it is linked to, and its firmware.
+const RECEIVER: u32 = 0xD030;
+const LINKED: u8 = 0xB2;
+const RECEIVER_FIRMWARE: u8 = 0xB3;
+/// A sleeping keyboard takes a moment.
+const PATIENCE: u64 = 1500;
+
 /// Over the receiver every message costs battery, so the keyboard is seldom asked whether it is still there.
 const WIRELESS_CHECK: Duration = Duration::from_secs(60);
 /// And colours the app changes itself change this often.
@@ -92,13 +99,17 @@ pub fn products() -> Vec<String> {
     v
 }
 
+/// What the receiver last said, for the diagnostic report.
+static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+pub fn last() -> String { LAST.lock().unwrap().clone() }
+
 /// Opens the first keyboard that answers. None when there is none.
 pub fn open() -> Result<Option<Box<dyn Lamp>>, String> {
     let mut problem = None;
     for f in interfaces() {
         match Hid::open(&f.path).and_then(|h| Keyboard::new(Box::new(h), full_name(&f.name), f.product)) {
             Ok(k) => return Ok(Some(Box::new(k))),
-            Err(e) => { log(&format!("Keychron {:04x} not used: {e}", f.product)); problem = Some(e); }
+            Err(e) => problem = Some(e),
         }
     }
     problem.map_or(Ok(None), Err)
@@ -131,8 +142,22 @@ pub struct Keyboard { pipe: Box<dyn Reports>, name: String, leds: usize, told: T
 impl Keyboard {
     pub fn new(pipe: Box<dyn Reports>, name: String, product: u32) -> Result<Keyboard, String> {
         let mut k = Keyboard { pipe, name, leds: 0, told: Told::default(), per_key: false, wireless: false, silent: false, wanted: Told::default(), checked: Instant::now(), drawn: None };
+        let mut trouble = "The keyboard did not answer.";
+        let mut about = String::new();
+        if product == RECEIVER {
+            let firmware = k.ask(&[RECEIVER_FIRMWARE])?.map_or("unknown".into(), |a| a[1..].iter().take_while(|c| (32..127).contains(*c)).map(|&c| c as char).collect::<String>());
+            let link = k.ask(&[LINKED])?;
+            let (keyboard, linked) = link.map_or((0, false), |a| (u16::from_le_bytes([a[4], a[5]]), a[6] != 0));
+            about = format!("Receiver firmware {firmware}, keyboard 3434:{keyboard:04x}, linked: {}", if linked { "yes" } else { "no" });
+            trouble = if linked { "The receiver has the keyboard, but the keyboard does not take light commands through it. Its firmware leaves that out; use the cable, or firmware that has it." }
+                else { "The receiver has no keyboard. Set the keyboard's switch to 2.4G, press a key, and pair it again if that does not help (hold Fn and 4 for 4 seconds)." };
+            *LAST.lock().unwrap() = about.clone();
+        }
         // Through a receiver the keyboard adds its own vendor and product, as Windows only sees the receiver's.
-        let hello = k.ask(&[PROTOCOL])?.ok_or("The keyboard did not answer. Without the cable, its switch has to be at 2.4G, and the keyboard and its receiver need firmware that supports Keychron Launcher in 2.4G mode.")?;
+        let mut hello = k.ask(&[PROTOCOL])?;
+        if hello.is_none() && product == RECEIVER { hello = k.ask(&[PROTOCOL])?; }
+        let hello = hello.ok_or(trouble)?;
+        if !about.is_empty() { *LAST.lock().unwrap() = format!("{about}, takes light commands"); }
         let own = |i: usize| (hello[i] as u32) << 8 | hello[i + 1] as u32;
         k.wireless = own(3) == VENDOR;
         let product = if k.wireless { own(5) } else { product };
@@ -156,7 +181,7 @@ impl Keyboard {
         // Lighting commands are answered with their first bytes repeated.
         let same = command.len().min(2);
         let head = command[..same].to_vec();
-        let a = ask(&mut *self.pipe, &r, 500, |a| a.len() == LENGTH && (a[1..1 + same] == head[..] || (a[1] == REFUSED && a[2..1 + same] == head[1..])))
+        let a = ask(&mut *self.pipe, &r, PATIENCE, |a| a.len() == LENGTH && (a[1..1 + same] == head[..] || (a[1] == REFUSED && a[2..1 + same] == head[1..])))
             .map_err(|e| format!("The keyboard: {e}"))?;
         self.silent = a.is_none();
         Ok(a.filter(|a| a[1] != REFUSED).map(|a| a[1..].to_vec()))
@@ -263,6 +288,8 @@ pub struct SimKeysState {
     /// Behind a receiver, and out of its reach.
     pub wireless: bool,
     pub asleep: bool,
+    /// Behind a receiver, with firmware that takes no commands through it.
+    pub deaf: bool,
 }
 
 impl Reports for SimKeys {
@@ -271,7 +298,13 @@ impl Reports for SimKeys {
         if s.gone { return Err("The device is not connected. (1167)".into()); }
         if r.len() != LENGTH || r[0] != 0 { return Err("The parameter is incorrect. (87)".into()); }
         s.sent.push(r[1..].to_vec());
-        if s.asleep { return Ok(()); }
+        if s.wireless && r[1] == LINKED {
+            let mut a = vec![0u8; LENGTH];
+            a[1..8].copy_from_slice(&[LINKED, 1, 0x34, 0x34, 0x13, 0x09, !s.asleep as u8]);
+            s.answers.push_back(a);
+            return Ok(());
+        }
+        if s.asleep || s.deaf { return Ok(()); }
         s.keys.resize(KEYS.len(), [0; 3]);
         let mut a = r.to_vec();
         let d = &mut a[1..];

@@ -49,6 +49,10 @@ pub fn products() -> Vec<String> {
     v
 }
 
+/// What the controller last said it has, for the diagnostic report.
+static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+pub fn last() -> String { LAST.lock().unwrap().clone() }
+
 fn board_name() -> String {
     let n = Key::open(crate::win::HKLM, r"HARDWARE\DESCRIPTION\System\BIOS").and_then(|k| k.text("BaseBoardProduct")).unwrap_or_default();
     let n = n.trim();
@@ -118,7 +122,9 @@ impl Board {
             // Older firmware does not list its channels: the board's own comes first, then the headers. AULA3-AR32 has them the other way round.
             (0..(count + (b.onboard > 0) as usize) as u8).collect()
         } else { kinds.iter().map(|k| k.0).collect() };
-        log(&format!("Aura controller ready: {version}, {} LEDs on the board ({} on 12 V headers), addressable headers {:?}, panel {:?}, channels {kinds:02X?}, table {table:02X?}", b.onboard, table[0x1D], b.headers, b.panel));
+        let about = format!("{version}, {} LEDs on the board ({} on 12 V headers), addressable headers {:?}, panel {:?}, channels {kinds:02X?}, table {table:02X?}", b.onboard, table[0x1D], b.headers, b.panel);
+        log(&format!("Aura controller ready: {about}"));
+        *LAST.lock().unwrap() = about;
         if b.onboard == 0 && b.headers.is_empty() && b.panel.is_none() { return Err("The motherboard's light controller reports no lights.".into()); }
         Ok(b)
     }

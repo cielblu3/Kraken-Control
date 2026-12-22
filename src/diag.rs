@@ -56,7 +56,9 @@ pub fn report() -> String {
     let list = |v: Vec<String>| if v.is_empty() { "none".into() } else { v.join(", ") };
     let armoury = processes().iter().any(|p| { let n = p.1.to_lowercase(); n.starts_with("armourycrate") || n.starts_with("lightingservice") });
     let _ = writeln!(s, "ASUS USB devices: {}, Armoury Crate or its lighting service running: {}", list(crate::aura::products()), if armoury { "yes" } else { "no" });
+    if !crate::aura::last().is_empty() { let _ = writeln!(s, "ASUS light controller: {}", crate::aura::last()); }
     let _ = writeln!(s, "Keychron USB devices: {}", list(crate::keychron::products()));
+    if !crate::keychron::last().is_empty() { let _ = writeln!(s, "Keychron receiver: {}", crate::keychron::last()); }
     let _ = writeln!(s, "CPU temperature: {}{}\n\nLog:", cpu.temp.map_or("none. ".into(), |t| format!("{t:.1} °C, ")), cpu.detail);
     match std::fs::read(log_path()) {
         Ok(b) => {

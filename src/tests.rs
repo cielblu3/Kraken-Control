@@ -1212,7 +1212,11 @@ fn keychron_over_its_receiver() {
     let rgb = s().rgb;
     assert_eq!([rgb[0], rgb[1], rgb[3], rgb[4]], [255, 1, 0, 255]);
     s().asleep = true;
-    assert!(Keyboard::new(Box::new(sim.clone()), "Keychron Link".into(), 0xD030).is_err());
+    let why = |s: &SimKeys| Keyboard::new(Box::new(s.clone()), "Keychron Link".into(), 0xD030).err().unwrap();
+    assert!(why(&sim).contains("has no keyboard"));
+    { let mut s = s(); (s.asleep, s.deaf) = (false, true); }
+    assert!(why(&sim).contains("firmware leaves that out"));
+    assert!(crate::keychron::last().contains("3434:0913, linked: yes"));
     s().gone = true;
     assert!(k.alive().is_err());
 }

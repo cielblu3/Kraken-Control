@@ -1,5 +1,5 @@
-//! Lights besides the cooler's: the motherboard's and the keyboard's. They have a thread of their own,
-//! so nothing they do can hold up the pump and the fans, and they work without a cooler.
+//! Lights besides the cooler's: the motherboard's and the keyboard's. Each has a thread of its own,
+//! so nothing they do can hold up each other, the pump or the fans, and they work without a cooler.
 
 use crate::aura::HEADERS;
 use crate::cpu::{Reading, Smoother};
@@ -58,7 +58,7 @@ const TEST_TIME: Duration = Duration::from_secs(30);
 #[derive(Default)]
 struct Wants {
     stop: bool,
-    reconnect: bool,
+    reconnect: [bool; 2],
     changed: [bool; 2],
     on: [bool; 2],
     lights: [Light; 2],
@@ -68,19 +68,23 @@ struct Wants {
     test_until: [Option<Instant>; 2],
 }
 
-pub struct Glow { shared: Arc<(Mutex<Wants>, Condvar)>, thread: Option<std::thread::JoinHandle<()>> }
+pub struct Glow { shared: Arc<(Mutex<Wants>, Condvar)>, threads: Vec<std::thread::JoinHandle<()>> }
 
 impl Glow {
     pub fn start(open: [Open; 2], read_cpu: impl FnMut() -> Reading + Send + 'static, gpu: gpu::Monitor, tell: impl Fn(Event) + Send + 'static) -> Glow {
         let shared = Arc::new((Mutex::new(Wants::default()), Condvar::new()));
-        let s = shared.clone();
-        let thread = std::thread::Builder::new().name("Lights".into()).stack_size(256 * 1024).spawn(move || run(s, open, Box::new(read_cpu), gpu, Box::new(tell))).ok();
-        Glow { shared, thread }
+        let read: Arc<Mutex<dyn FnMut() -> Reading + Send>> = Arc::new(Mutex::new(read_cpu));
+        let tell: Arc<Mutex<dyn Fn(Event) + Send>> = Arc::new(Mutex::new(tell));
+        let threads = ALL.into_iter().zip(open).filter_map(|(which, open)| {
+            let (s, read, gpu, tell) = (shared.clone(), read.clone(), gpu.clone(), tell.clone());
+            std::thread::Builder::new().name(format!("Lights {which:?}")).stack_size(256 * 1024).spawn(move || run(which, s, open, read, gpu, tell)).ok()
+        }).collect();
+        Glow { shared, threads }
     }
 
     fn want(&self, set: impl FnOnce(&mut Wants)) {
         set(&mut self.shared.0.lock().unwrap());
-        self.shared.1.notify_one();
+        self.shared.1.notify_all();
     }
 
     /// Runs a device's lights from here, or leaves them alone.
@@ -96,60 +100,60 @@ impl Glow {
     pub fn set_liquid(&self, t: Option<f64>) { self.shared.0.lock().unwrap().liquid = t; }
     pub fn test(&self, which: Lit) { self.want(|w| { w.test_until[which as usize] = Some(Instant::now() + TEST_TIME); w.changed[which as usize] = true; }); }
     /// For waking from sleep: devices may have lost what they were told.
-    pub fn reconnect(&self) { self.want(|w| w.reconnect = true); }
+    pub fn reconnect(&self) { self.want(|w| w.reconnect = [true; 2]); }
 }
 
 impl Drop for Glow {
     fn drop(&mut self) {
         self.want(|w| w.stop = true);
-        if let Some(t) = self.thread.take() { let _ = t.join(); }
+        for t in self.threads.drain(..) { let _ = t.join(); }
     }
 }
 
 /// One device: the connection, and when something is due.
 struct Slot { open: Open, lamp: Option<Box<dyn Lamp>>, retry: Instant, next: Option<Instant>, check: Instant, told: Option<Result<Info, String>> }
 
-fn run(shared: Arc<(Mutex<Wants>, Condvar)>, open: [Open; 2], mut read_cpu: Box<dyn FnMut() -> Reading>, gpu: gpu::Monitor, tell: Box<dyn Fn(Event)>) {
+fn run(which: Lit, shared: Arc<(Mutex<Wants>, Condvar)>, open: Open, read_cpu: Arc<Mutex<dyn FnMut() -> Reading + Send>>, gpu: gpu::Monitor, tell: Arc<Mutex<dyn Fn(Event) + Send>>) {
+    let i = which as usize;
+    let for_gpu = [gpu::FOR_BOARD, gpu::FOR_KEYS][i];
     let start = Instant::now();
-    let mut slots = open.map(|open| Slot { open, lamp: None, retry: start, next: None, check: start, told: None });
+    let mut slot = Slot { open, lamp: None, retry: start, next: None, check: start, told: None };
     let (mut cpu, mut card) = (Smoother::default(), Smoother::default());
     let mut next_temp = start;
     loop {
-        let (on, lights, lengths, panel, liquid, tests, changed) = {
+        let (on, light, lengths, panel, liquid, test, changed) = {
             let mut w = shared.0.lock().unwrap();
             if w.stop { break; }
-            if std::mem::take(&mut w.reconnect) { for s in &mut slots { s.lamp = None; s.retry = Instant::now(); } }
-            (w.on, w.lights.clone(), w.lengths, w.panel.clone(), w.liquid, w.test_until, std::mem::take(&mut w.changed))
+            if std::mem::take(&mut w.reconnect[i]) { slot.lamp = None; slot.retry = Instant::now(); }
+            (w.on[i], w.lights[i].clone(), w.lengths, w.panel.clone(), w.liquid, w.test_until[i], std::mem::take(&mut w.changed[i]))
         };
         // Temperatures are only read while a light follows them.
-        let follows = |t: TempSource| [(on[0], &lights[0]), (on[0], &panel), (on[1], &lights[1])].iter().any(|(on, l)| *on && l.mode == Mode::Temperature && l.source == t);
+        let follows = |t: TempSource| [Some(&light), (which == Lit::Board).then_some(&panel)].into_iter().flatten().any(|l| on && l.mode == Mode::Temperature && l.source == t);
         let (warm_cpu, warm_gpu) = (follows(TempSource::Cpu), follows(TempSource::Gpu));
-        gpu.want(gpu::FOR_LIGHTS, warm_gpu);
+        gpu.want(for_gpu, warm_gpu);
         if !warm_cpu { cpu = Smoother::default(); }
         if !warm_gpu { card = Smoother::default(); }
         if (warm_cpu || warm_gpu) && Instant::now() >= next_temp {
             next_temp = Instant::now() + SECOND;
-            if warm_cpu { cpu.next(read_cpu().temp); }
+            if warm_cpu { cpu.next((read_cpu.lock().unwrap())().temp); }
             if warm_gpu { card.next(gpu.latest().and_then(|r| r.temperature).filter(|&t| crate::cpu::plausible(t))); }
         }
         let temps = [cpu.value, card.value, liquid];
 
+        let state = if on { slot.step(&light, lengths, (&panel, temps[panel.source as usize]), temps[light.source as usize], (Instant::now() - start).as_secs_f64(), test, changed) }
+            else { slot.lamp = None; slot.next = None; slot.retry = Instant::now(); None };
+        if state != slot.told {
+            if let Some(Err(e)) = &state { log(&format!("{which:?} lights: {e}")); }
+            slot.told = state.clone();
+            (tell.lock().unwrap())(Event(which, state));
+        }
         let mut until = Instant::now() + Duration::from_secs(60);
         if warm_cpu || warm_gpu { until = until.min(next_temp); }
-        for (i, s) in slots.iter_mut().enumerate() {
-            let state = if on[i] { s.step(&lights[i], lengths, (&panel, temps[panel.source as usize]), temps[lights[i].source as usize], (Instant::now() - start).as_secs_f64(), tests[i], changed[i]) }
-                else { s.lamp = None; s.next = None; s.retry = Instant::now(); None };
-            if state != s.told {
-                if let Some(Err(e)) = &state { log(&format!("{:?} lights: {e}", ALL[i])); }
-                s.told = state.clone();
-                tell(Event(ALL[i], state));
-            }
-            if on[i] { until = until.min(if s.lamp.is_some() { s.next.map_or(s.check, |n| n.min(s.check)) } else { s.retry }); }
-        }
+        if on { until = until.min(if slot.lamp.is_some() { slot.next.map_or(slot.check, |n| n.min(slot.check)) } else { slot.retry }); }
         let w = shared.0.lock().unwrap();
-        let _ = shared.1.wait_timeout_while(w, until.saturating_duration_since(Instant::now()), |w| !w.stop && !w.reconnect && w.changed == [false; 2]);
+        let _ = shared.1.wait_timeout_while(w, until.saturating_duration_since(Instant::now()), |w| !w.stop && !w.reconnect[i] && !w.changed[i]);
     }
-    gpu.want(gpu::FOR_LIGHTS, false);
+    gpu.want(for_gpu, false);
 }
 
 impl Slot {
@@ -163,7 +167,8 @@ impl Slot {
             match (self.open)() {
                 Ok(Some(d)) => { self.lamp = Some(d); self.check = now + CHECK; fresh = true; }
                 Ok(None) => return Some(Err("Not found.".into())),
-                Err(e) => return Some(Err(e)),
+                // Asking a device that does not answer takes a while.
+                Err(e) => { self.retry = Instant::now() + CHECK; return Some(Err(e)); }
             }
         }
         let lamp = self.lamp.as_mut()?;
