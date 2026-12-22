@@ -4,7 +4,7 @@ pub const MIN_SIZE: f64 = 0.1;
 /// How much smaller than fitting it whole a picture can be made.
 pub const MAX_OUT: f64 = 4.0;
 
-/// The centre is a fraction of the picture's width and height. The size is the screen's shorter
+/// The center is a fraction of the picture's width and height. The size is the screen's shorter
 /// side as a fraction of the picture's shorter side: 1 fills a round screen, and above the size
 /// that takes in the whole picture, the picture is smaller than the screen with black around it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,8 +34,8 @@ impl Area {
         let size = self.size.min(MAX_OUT * whole_size(w, h, aspect)).max(MIN_SIZE);
         let (fw, fh) = frame_dims(size * w.min(h), aspect);
         // `span` is the screen's side as a fraction of the picture along that axis.
-        let centre = |c: f64, span: f64| c.max((span / 2.0).min(1.0 - span / 2.0)).min((span / 2.0).max(1.0 - span / 2.0));
-        Area { size, x: centre(self.x, fw / w), y: centre(self.y, fh / h) }
+        let center = |c: f64, span: f64| c.max((span / 2.0).min(1.0 - span / 2.0)).min((span / 2.0).max(1.0 - span / 2.0));
+        Area { size, x: center(self.x, fw / w), y: center(self.y, fh / h) }
     }
 
     /// The screen's width and height in picture pixels.
@@ -53,7 +53,7 @@ impl Placement {
     pub fn set(&mut self, a: Area) { self.area = a.clamped_for(self.w, self.h, self.aspect); }
     pub fn fill(&mut self) { self.set(Area::filled_for(self.w, self.h, self.aspect)); }
     pub fn whole(&mut self) { self.set(Area::whole_for(self.w, self.h, self.aspect)); }
-    pub fn centre(&mut self) { self.set(Area { x: 0.5, y: 0.5, ..self.area }); }
+    pub fn center(&mut self) { self.set(Area { x: 0.5, y: 0.5, ..self.area }); }
 
     /// Moves the picture by fractions of the screen's width and height.
     pub fn drag(&mut self, dx: f64, dy: f64) {

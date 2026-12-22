@@ -1,4 +1,4 @@
-//! Temperature-to-speed curves: the maths, the presets and the editing of points.
+//! Temperature-to-speed curves: the math, the presets and the editing of points.
 
 pub const MIN_TEMP: f64 = 20.0;
 /// At this liquid temperature both the pump and the fans run at 100 %.
@@ -27,7 +27,7 @@ pub enum TempSource { Cpu, Gpu, Liquid }
 /// Duty for a temperature. Always 100 % from `critical` on.
 pub fn duty_at(points: &[Point], temp: f64, min: i32, critical: f64) -> i32 {
     if temp >= critical { return 100; }
-    let Some(last) = points.last() else { return 100 }; // no curve: fail towards more cooling
+    let Some(last) = points.last() else { return 100 }; // no curve: fail toward more cooling
     let mut duty = last.duty;
     if temp <= points[0].temp { duty = points[0].duty; }
     else if let Some(i) = (1..points.len()).find(|&i| temp <= points[i].temp) {

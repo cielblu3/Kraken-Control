@@ -16,6 +16,8 @@ const NO_WINDOW: u32 = 0x0800_0000;
 
 pub const SENSOR_EXE: &str = "KrakenSensor.exe";
 pub const NOTICE: &str = "THIRD-PARTY.txt";
+/// The GPL goes along with the app.
+const LICENSE: (&str, &[u8]) = ("LICENSE.txt", include_bytes!("../LICENSE"));
 /// Parts of version 1.3's service, which this version no longer needs.
 const OLD_SENSOR_FILES: [&str; 9] = [
     "BlackSharp.Core.dll", "DiskInfoToolkit.dll", "HidSharp.dll", "LibreHardwareMonitorLib.dll", "RAMSPDToolkit-NDD.dll", "System.Buffers.dll",
@@ -55,6 +57,7 @@ impl Installer {
     pub fn install(&self, app: &[u8], setup: &Path, desktop_icon: bool) -> Result<(), String> {
         std::fs::create_dir_all(&self.folder).map_err(|e| e.to_string())?;
         put(&self.exe(), app)?;
+        put(&self.folder.join(LICENSE.0), LICENSE.1)?;
         let me = std::fs::read(setup).map_err(|e| e.to_string())?;
         if !same(setup, &self.uninstaller()) { put(&self.uninstaller(), &me)?; }
         let [menu, desktop] = self.links();
@@ -77,6 +80,7 @@ impl Installer {
     /// Removes what `install` created. The uninstaller itself is in use, so its folder goes last, separately.
     pub fn uninstall(&self) -> Result<(), String> {
         remove(&self.exe())?;
+        remove(&self.folder.join(LICENSE.0))?;
         for l in self.links() { remove(&l)?; }
         delete_key(self.hive, &self.key());
         Ok(())

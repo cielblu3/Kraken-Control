@@ -630,7 +630,7 @@ impl Ed {
         let mut offer = |d: f32, lines: Vec<Guide>| { if d.abs() < reach && best.as_ref().is_none_or(|b| d.abs() < b.0.abs() - 0.01) { best = Some((d, lines)); } };
         let line = |at: f32| Guide { x, at, piece: None, name: None };
         let mid = (b.lo(x) + b.hi(x)) / 2.0;
-        offer(full / 2.0 - mid, vec![Guide { x, at: full / 2.0, piece: None, name: Some("centre") }]);
+        offer(full / 2.0 - mid, vec![Guide { x, at: full / 2.0, piece: None, name: Some("center") }]);
         for o in others { let m = (o.lo(x) + o.hi(x)) / 2.0; offer(m - mid, vec![line(m)]); }
         let mut edges = vec![0.0, full];
         for o in others { edges.push(o.lo(x)); edges.push(o.hi(x)); }
@@ -671,7 +671,7 @@ impl Ed {
             let y = |v: f32| V::N((v / sh) as f64);
             match how {
                 "left" => e.set("x", x(l + ex + bx.w() / 2.0)),
-                "centre" => e.set("x", x((l + r) / 2.0)),
+                "center" => e.set("x", x((l + r) / 2.0)),
                 "right" => e.set("x", x(r - ex - bx.w() / 2.0)),
                 "top" => e.set("y", y(t + ey + bx.h() / 2.0)),
                 "middle" => e.set("y", y((t + b) / 2.0)),

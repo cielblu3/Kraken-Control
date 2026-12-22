@@ -1,4 +1,4 @@
-//! The designer's own controls: boxes to type in, drop-down lists with a search, a colour picker, line icons.
+//! The designer's own controls: boxes to type in, drop-down lists with a search, a color picker, line icons.
 
 use super::*;
 use kraken_lcd::tiny_skia::{self, LineCap, LineJoin, Paint, PathBuilder, Stroke, Transform};
@@ -390,8 +390,8 @@ impl Ed {
         self.redraw();
     }
 
-    // ---- colours ----
-    /// A swatch that opens the colour picker.
+    // ---- colors ----
+    /// A swatch that opens the color picker.
     pub(super) fn color_button(&mut self, id: u32, r: Rc, value: &str, what: ColorFor) {
         let hit = self.ui.press(id, r);
         if self.ui.draws(r) {
@@ -426,7 +426,7 @@ impl Ed {
         v
     }
 
-    /// A colour picked: the popup shows it and the layout gets it.
+    /// A color picked: the popup shows it and the layout gets it.
     fn set_color(&mut self, v: &str, from_hex_box: bool) {
         let what = match &mut self.popup {
             Some(Popup::Color { value, hsv, what, .. }) => { *value = v.to_string(); if !from_hex_box { } else { *hsv = rgb_to_hsv(from_hex(v).unwrap_or(0)); } what.clone() }
@@ -580,7 +580,7 @@ impl Ed {
     }
 
     // ---- line icons, drawn from the same SVG as the old page's ----
-    /// A line drawing on a 24 x 24 grid, in a colour, filling a square.
+    /// A line drawing on a 24 x 24 grid, in a color, filling a square.
     pub(super) fn icon(&mut self, markup: &'static str, r: Rc, color: u32, stroke: f32) {
         if !self.ui.draws(r) { return; }
         let s = self.ui.c.scale;

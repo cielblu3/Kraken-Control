@@ -88,7 +88,7 @@ fn sync_command(product: u32) -> u8 {
 /// The connection to a hub, real or simulated. Reports start with their id, 0xE0.
 pub trait HubPipe: Send {
     fn send(&mut self, report: &[u8]) -> Result<(), String>;
-    /// A colour list, which goes as an output report rather than a feature report.
+    /// A color list, which goes as an output report rather than a feature report.
     fn colors(&mut self, report: &[u8]) -> Result<(), String>;
     /// The hub's input report, id included.
     fn input(&mut self) -> Result<Vec<u8>, String>;
@@ -99,7 +99,7 @@ pub struct Hub {
     pub product: u32,
     /// The speed last sent, in percent.
     pub duty: Option<i32>,
-    /// Lighting on its way: a list of colours, if it needs one, and the command after it.
+    /// Lighting on its way: a list of colors, if it needs one, and the command after it.
     pending: std::collections::VecDeque<(Option<Vec<u8>>, Vec<u8>)>,
 }
 
@@ -158,7 +158,7 @@ impl Hub {
                 any = true;
                 let leds = if is_outer { rings(self.product).1 } else { rings(self.product).0 };
                 let code = mode_code(self.product, l.mode, is_outer);
-                // Steady effects take a colour for every LED; moving ones a palette of four per fan.
+                // Steady effects take a color for every LED; moving ones a palette of four per fan.
                 let list: Vec<u32> = match (l.mode, code) {
                     (Mode::Breathing, _) => (0..fans * leds).map(|i| l.color_at(i / leds)).collect(),
                     (_, Some(c)) if c > 1 => (0..fans * 4).map(|i| l.color_at(i)).collect(),
@@ -293,11 +293,11 @@ impl HubPipe for UsbHub {
         self.write_output(report).map_err(|e| format!("The Lian Li hub refused a command: {e}"))
     }
 
-    /// The hub takes colour lists as output reports. One longer than the report is cut short.
+    /// The hub takes color lists as output reports. One longer than the report is cut short.
     fn colors(&mut self, report: &[u8]) -> Result<(), String> {
         if self.output < 7 { return self.send(&report[..report.len().min(self.feature.max(7))]); }
         let cut = &report[..report.len().min(self.output)];
-        self.write_output(cut).map_err(|e| format!("The Lian Li hub refused its colours: {e}"))
+        self.write_output(cut).map_err(|e| format!("The Lian Li hub refused its colors: {e}"))
     }
 
     fn input(&mut self) -> Result<Vec<u8>, String> {
@@ -321,7 +321,7 @@ pub struct SimHubState {
     pub motherboard: [bool; 4],
     pub speed: [u8; 4],
     pub sent: Vec<Vec<u8>>,
-    /// The colour list and effect of each port, as last sent.
+    /// The color list and effect of each port, as last sent.
     pub port_colors: [Vec<u8>; 8],
     pub port_mode: [u8; 8],
     /// Speed, direction and brightness of each port.

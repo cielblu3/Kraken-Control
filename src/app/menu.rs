@@ -1,5 +1,5 @@
 //! Drop-down menus drawn like the rest of the app and like the LCD Designer's, in place of Windows' own:
-//! a dark rounded panel with a light edge, the chosen item ticked in the accent colour, the one under the mouse lit.
+//! a dark rounded panel with a light edge, the chosen item checked in the accent color, the one under the mouse lit.
 
 use kraken::paint::{rc, Align, Canvas, Font, Rc};
 use kraken::ui::{display_scale, ACCENT, CHOSEN, MUTED, TEXT, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP};
@@ -17,19 +17,19 @@ const ARROW: f32 = 18.0;
 
 #[derive(Clone)]
 pub enum Entry {
-    Item { id: usize, text: String, checked: bool, greyed: bool },
+    Item { id: usize, text: String, checked: bool, grayed: bool },
     Sep,
     Sub(String, Vec<Entry>),
     /// The items after it go in a column of their own.
     Column,
 }
 
-pub fn item(id: usize, text: impl Into<String>) -> Entry { Entry::Item { id, text: text.into(), checked: false, greyed: false } }
-pub fn check(id: usize, text: impl Into<String>, on: bool) -> Entry { Entry::Item { id, text: text.into(), checked: on, greyed: false } }
-pub fn grey(text: impl Into<String>) -> Entry { Entry::Item { id: 0, text: text.into(), checked: false, greyed: true } }
+pub fn item(id: usize, text: impl Into<String>) -> Entry { Entry::Item { id, text: text.into(), checked: false, grayed: false } }
+pub fn check(id: usize, text: impl Into<String>, on: bool) -> Entry { Entry::Item { id, text: text.into(), checked: on, grayed: false } }
+pub fn gray(text: impl Into<String>) -> Entry { Entry::Item { id: 0, text: text.into(), checked: false, grayed: true } }
 
 impl Entry {
-    fn can_pick(&self) -> bool { matches!(self, Entry::Item { greyed: false, .. } | Entry::Sub(..)) }
+    fn can_pick(&self) -> bool { matches!(self, Entry::Item { grayed: false, .. } | Entry::Sub(..)) }
 }
 
 struct Level {
@@ -85,7 +85,7 @@ pub fn pick(owner: H, under: RECT, entries: Vec<Entry>) -> usize {
                 0x202 | 0x205 | 0xA2 | 0xA5 => {
                     if !armed { continue; }
                     if let Some((li, Some(ei))) = hit(m.pt) {
-                        if let Some(id) = LEVELS.with(|l| match &l.borrow()[li].entries[ei] { Entry::Item { id, greyed: false, .. } => Some(*id), _ => None }) { choice = id; break; }
+                        if let Some(id) = LEVELS.with(|l| match &l.borrow()[li].entries[ei] { Entry::Item { id, grayed: false, .. } => Some(*id), _ => None }) { choice = id; break; }
                     }
                 }
                 0x100 | 0x104 => {
@@ -157,7 +157,7 @@ fn set_hot(li: usize, hot: Option<usize>) {
     });
 }
 
-/// Moves the lit item in the last level up or down, past lines and greyed items.
+/// Moves the lit item in the last level up or down, past lines and grayed items.
 fn step(by: i32) {
     LEVELS.with(|l| {
         let mut l = l.borrow_mut();
@@ -259,11 +259,11 @@ fn open(owner: H, entries: Vec<Entry>, anchor: RECT, beside: bool, from: usize) 
     };
     // Windows 11 rounds the window and draws its edge; elsewhere the edge is drawn here.
     const CORNERS: u32 = 33;
-    const EDGE_COLOUR: u32 = 34;
+    const EDGE_COLOR: u32 = 34;
     const ROUND: i32 = 2;
     let bgr = |c: u32| (c >> 16 & 255 | c & 0xFF00 | (c & 255) << 16) as i32;
     let own_edge = unsafe {
-        DwmSetWindowAttribute(hwnd, CORNERS, &ROUND, 4) != 0 || DwmSetWindowAttribute(hwnd, EDGE_COLOUR, &bgr(EDGE), 4) != 0
+        DwmSetWindowAttribute(hwnd, CORNERS, &ROUND, 4) != 0 || DwmSetWindowAttribute(hwnd, EDGE_COLOR, &bgr(EDGE), 4) != 0
     };
     let mut v = Level { hwnd, entries, rows, size, at: RECT { l: left, t: top, r: left + w, b: top + h }, c, hot: None, from, own_edge };
     draw(&mut v);
@@ -279,9 +279,9 @@ fn draw(v: &mut Level) {
         match e {
             Entry::Sep => c.fill(rc(r.x + 6.0, r.y + (SEP / 2.0).floor(), r.w - 12.0, 1.0), EDGE),
             Entry::Column => {}
-            Entry::Item { text, checked, greyed, .. } => {
+            Entry::Item { text, checked, grayed, .. } => {
                 if v.hot == Some(i) { c.round(*r, 5.0, CHOSEN, 1.0); }
-                let color = if *greyed { MUTED } else if *checked { ACCENT } else { TEXT };
+                let color = if *grayed { MUTED } else if *checked { ACCENT } else { TEXT };
                 let (name, keys) = text.split_once('\t').unwrap_or((text.as_str(), ""));
                 let t = if *checked { format!("✓ {name}") } else { name.to_string() };
                 c.text(rc(r.x + SIDE, r.y, r.w - 2.0 * SIDE, r.h), &t, Font::Medium, color, Align::Left, false);

@@ -37,7 +37,7 @@ const EDITOR: u32 = 1;
 const SLIDER: u32 = 2;
 const FILL: u32 = 3;
 const WHOLE: u32 = 4;
-const CENTRE: u32 = 5;
+const CENTER: u32 = 5;
 const CANCEL: u32 = 6;
 const USE: u32 = 7;
 
@@ -122,7 +122,7 @@ impl Picker {
         let y = y + 44.0;
         if u.button(FILL, rc(20.0, y, 60.0, 34.0), "Fill", Some(RAISED)) { e.fill(); }
         if u.button(WHOLE, rc(88.0, y, 90.0, 34.0), "Fit Whole", Some(RAISED)) { e.whole(); }
-        if u.button(CENTRE, rc(186.0, y, 74.0, 34.0), "Centre", Some(RAISED)) { e.centre(); }
+        if u.button(CENTER, rc(186.0, y, 74.0, 34.0), "Center", Some(RAISED)) { e.center(); }
         let y = y + 46.0;
         let mut answer = None;
         if u.button(CANCEL, rc(250.0, y, 80.0, 34.0), "Cancel", Some(RAISED)) || ev == Ev::Key(VK_ESCAPE) { answer = Some(None); }

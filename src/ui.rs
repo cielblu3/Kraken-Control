@@ -24,7 +24,7 @@ pub const SOFT: u32 = 0xB8BFC7;
 pub const MUTED: u32 = 0xA3ABB4;
 pub const ACCENT: u32 = 0x3EC6E0;
 pub const PRIMARY: u32 = 0x3EC6E0;
-/// Text on the primary colour.
+/// Text on the primary color.
 pub const ON_PRIMARY: u32 = 0x062026;
 pub const WARN: u32 = 0xF6C892;
 /// Axis labels and the like.
@@ -70,7 +70,7 @@ pub struct Ui {
     /// The part to draw.
     dirty: Rc,
     pub used: bool,
-    /// Controls drawn now cannot be used: they are greyed out.
+    /// Controls drawn now cannot be used: they are grayed out.
     pub disabled: bool,
     /// Changes glide instead of jumping. The window must then draw again while `moving` is set.
     pub smooth: bool,
@@ -89,7 +89,7 @@ pub struct Ui {
 pub const EASE_GLIDE: u64 = 1 << 40;
 pub const EASE_OWN: u64 = 2 << 40;
 
-/// Blends two colours: t = 0 gives a, 1 gives b.
+/// Blends two colors: t = 0 gives a, 1 gives b.
 pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     let t = t.clamp(0.0, 1.0);
     [16, 8, 0].iter().map(|s| { let (x, y) = ((a >> s & 255) as f32, (b >> s & 255) as f32); ((x + (y - x) * t).round() as u32) << s }).sum()
@@ -144,7 +144,7 @@ impl Ui {
         moved || self.ev != Ev::Move || self.active != 0
     }
 
-    /// Moves a value a step towards `target`, about 90% of the way in a tenth of a second, and gives it.
+    /// Moves a value a step toward `target`, about 90% of the way in a tenth of a second, and gives it.
     /// Only drawing passes move it; without `smooth` it is at the target at once.
     pub fn ease(&mut self, key: u64, target: f32, eps: f32) -> f32 {
         let before = self.moving;
@@ -320,7 +320,7 @@ impl Ui {
         picked
     }
 
-    /// An option that stands by itself, with its own edge. `mark` is a colour shown in front of the text.
+    /// An option that stands by itself, with its own edge. `mark` is a color shown in front of the text.
     pub fn chip(&mut self, id: u32, r: Rc, t: &str, on: bool, radius: f32, mark: Option<u32>) -> bool {
         let hit = self.press(id, r);
         if self.draws(r) {
@@ -362,7 +362,7 @@ impl Ui {
         hit
     }
 
-    /// A setting: its name, a line about it, and a box to tick on the right. All of it can be pressed.
+    /// A setting: its name, a line about it, and a box to check on the right. All of it can be pressed.
     pub fn setting(&mut self, id: u32, r: Rc, t: &str, about: &str, on: &mut bool) -> bool {
         let hit = self.press(id, r);
         if hit { *on = !*on; }
@@ -392,7 +392,7 @@ impl Ui {
         hit
     }
 
-    /// The box of a checkbox, ticked from 0 to 1.
+    /// The box of a checkbox, checked from 0 to 1.
     fn tick(&mut self, b: Rc, k: f32, lit: f32) {
         if k < 1.0 { self.c.outline(b, 5.0, 1.4, mix(0x5A636E, TEXT, lit), 1.0 - k); }
         if k <= 0.0 { return; }
@@ -403,7 +403,7 @@ impl Ui {
         self.c.line(at(7.0, 11.0), at(12.0, 5.2), 1.8, ink);
     }
 
-    /// A line drawing, in a colour.
+    /// A line drawing, in a color.
     pub fn icon(&mut self, i: Icon, r: Rc, color: u32) {
         if !self.draws(r) { return; }
         let k = r.w / 24.0;

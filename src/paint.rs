@@ -140,7 +140,7 @@ impl Canvas {
         *p = mix(0xFF00FF) | mix(0x00FF00);
     }
 
-    /// Colours every pixel near a box by a function of its distance from the shape's edge (negative inside).
+    /// Colors every pixel near a box by a function of its distance from the shape's edge (negative inside).
     fn shape(&mut self, r: Rc, color: u32, alpha: f32, distance: impl Fn(f32, f32) -> f32) {
         unsafe { GdiFlush() };
         let b = self.to_px(r.grow(1.0));
@@ -323,7 +323,7 @@ impl Canvas {
         let p = self.to_px(r);
         let c = self.clip;
         if t.is_empty() || p.l >= c.r || p.r <= c.l || p.t >= c.b || p.b <= c.t { return; }
-        const ONE_LINE: u32 = 0x20 | 4 | 0x100 | 0x8000; // centred in the height, not cut off there, with an ellipsis when too long
+        const ONE_LINE: u32 = 0x20 | 4 | 0x100 | 0x8000; // centered in the height, not cut off there, with an ellipsis when too long
         const WRAP: u32 = 0x10;
         const NO_PREFIX: u32 = 0x800;
         self.font(f);
@@ -485,7 +485,7 @@ impl Canvas {
     /// Copies the finished part to a window.
     pub fn show(&self, dc: H, r: RECT) { const COPY: u32 = 0xCC0020; unsafe { BitBlt(dc, r.l, r.t, r.r - r.l, r.b - r.t, self.dc, r.l, r.t, COPY) }; }
 
-    /// Colour of one pixel, for checks.
+    /// Color of one pixel, for checks.
     pub fn pixel(&self, x: i32, y: i32) -> u32 { unsafe { GdiFlush(); *self.px.add((y * self.w + x) as usize) & 0xFFFFFF } }
 }
 
@@ -507,7 +507,7 @@ fn box_distance(x: f32, y: f32, hw: f32, hh: f32, k: f32) -> f32 {
     qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - k
 }
 
-/// Stores colours in 16 bits, with a fine pattern in place of visible steps.
+/// Stores colors in 16 bits, with a fine pattern in place of visible steps.
 pub fn small_colors(px: &[u32], size: usize) -> Vec<u16> {
     px.iter().enumerate().map(|(i, p)| {
         let d = crate::media::bayer(i % size, i / size); // -32 to 31

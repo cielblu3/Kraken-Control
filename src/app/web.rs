@@ -540,7 +540,7 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
         let mut token = 0i64;
         handing(NAVIGATED, move |_, args| navigated(kind, args), |h| call!(v.view.0, 15, Ptr = h, *mut i64 = &mut token));
         handing(PROCESS_FAILED, move |_, args| failed(kind, args), |h| call!(v.view.0, 25, Ptr = h, *mut i64 = &mut token));
-        // Pages may not save files on this PC: every download is cancelled before it starts.
+        // Pages may not save files on this PC: every download is canceled before it starts.
         if let Some(v4) = v.view.query(&WEBVIEW4) {
             handing(DOWNLOAD, |_, args| { if args != 0 { call!(args as Ptr, 5, i32 = 1); call!(args as Ptr, 9, i32 = 1); } }, |h| call!(v4.0, 75, Ptr = h, *mut i64 = &mut token));
         }
@@ -989,7 +989,7 @@ impl SetupWindow {
 fn edit_box(width: f32) -> Rc { rc(BOX.x, BOX.y, (width - BOX.x - 16.0 - 96.0 - 178.0).max(80.0), BOX.h) }
 
 
-/// Windows wants colours as blue, green, red.
+/// Windows wants colors as blue, green, red.
 fn bgr(c: u32) -> u32 { (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF) }
 
 /// Opens what is typed in the setup window.

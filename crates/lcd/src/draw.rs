@@ -800,7 +800,7 @@ impl Renderer {
             let built = self.build(e, i, px, media);
             let clip = built.clip;
             self.boxes[i] = Some((built.w * e.f("sx"), built.h * e.f("sy")));
-            // Where it goes: centred on its place, turned, stretched, mirrored and animated about its middle.
+            // Where it goes: centered on its place, turned, stretched, mirrored and animated about its middle.
             let (mut opacity, mut scale, mut rot, mut lift) = (e.f("opacity"), 1.0f32, 0.0f32, 0.0f32);
             let tried = self.try_anim.as_ref().filter(|t| t.0.contains(&i)).map(|t| t.1.clone());
             let anim = tried.as_deref().unwrap_or(e.s("anim"));

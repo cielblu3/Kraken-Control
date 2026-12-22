@@ -35,7 +35,7 @@ const RAIL: f32 = 56.0;
 const LEFT: f32 = 250.0;
 const RIGHT: f32 = 300.0;
 
-// ---- colours that only the designer uses -------------------------------------------------------
+// ---- colors that only the designer uses -------------------------------------------------------
 const PANEL_BACK: u32 = 0x121519;
 const BAR_BACK: u32 = 0x101317;
 const VIEW_BACK: u32 = 0x0A0C0E;
@@ -71,7 +71,7 @@ const PRESETS: [(&str, &str, u32, u32, bool); 4] = [
 #[derive(Clone, Copy, PartialEq)]
 enum Panel { Add, Layers, Layouts, Themes }
 
-/// A copy of elements, and colours picked lately: kept while the app runs.
+/// A copy of elements, and colors picked lately: kept while the app runs.
 static CLIP: Mutex<Option<String>> = Mutex::new(None);
 static RECENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Groups of settings folded away, by name; the less used start folded.
@@ -104,7 +104,7 @@ pub struct Ed {
     grid: bool,
     space: bool,
     theme: usize,
-    recolour: bool,
+    recolor: bool,
     panel: Panel,
     tab: &'static str,
     kept: Vec<Layout>,
@@ -191,7 +191,7 @@ pub fn open(canvas: Canvas, tell: Tell) {
     let mut ed = Box::new(Ed {
         hwnd, ui, tell, saved: saved.map(|l| text_of(&l)).unwrap_or_default(), l, sw, sh, round, connected: Some(canvas), preset: "connected".into(), sel: vec![],
         past: vec![], future: vec![], told_dirty: None, zoom: None, pan: (0.0, 0.0), k: 1.0, at: (0.0, 0.0), view: Rc::default(), snap: true, grid: false, space: false,
-        theme: 0, recolour: true, panel: Panel::Add, tab: "data", kept: vec![], fonts: default_fonts(), r, media: AsyncMedia::default(), readings: gather_readings(), worker, drawn, drawing: false, again: false, pending_menu: None,
+        theme: 0, recolor: true, panel: Panel::Add, tab: "data", kept: vec![], fonts: default_fonts(), r, media: AsyncMedia::default(), readings: gather_readings(), worker, drawn, drawing: false, again: false, pending_menu: None,
         stage: vec![], stage_wh: (0, 0), canvas_px: None, layers: None, view_back: None, stage_dirty: true, moving: false, boxes: vec![], drag: None, guides: vec![], band: None, tip: None, popup: None, edit: None,
         toast: None, left_scroll: 0.0, left_height: 0.0, right_scroll: 0.0, right_height: 0.0, layer_drag: None, layer_hover: None, glide: None, add_drag: None, thumbs: HashMap::new(),
         icons: HashMap::new(), faces: HashMap::new(), picking: None, tracking: false,
@@ -205,8 +205,8 @@ pub fn open(canvas: Canvas, tell: Tell) {
         SetTimer(hwnd, T_TICK, 1000, 0);
         let icons = [app_icon(GetSystemMetrics(49)), app_icon(GetSystemMetrics(11))];
         for (i, icon) in icons.iter().enumerate() { SendMessageW(hwnd, WM_SETICON, i, *icon); }
-        const TITLE_COLOUR: u32 = 35;
-        DwmSetWindowAttribute(hwnd, TITLE_COLOUR, &0x171310, 4);
+        const TITLE_COLOR: u32 = 35;
+        DwmSetWindowAttribute(hwnd, TITLE_COLOR, &0x171310, 4);
     }
     crate::bring(hwnd, 1);
     with(|e| e.send("hello", ""));
@@ -729,7 +729,7 @@ impl Ed {
             if e.b("panel") { e.set("panelColor", s(bg)); }
         }
         self.changed();
-        self.say(&format!("{} colours applied. Ctrl+Z takes them back.", model::THEMES[id].1));
+        self.say(&format!("{} colors applied. Ctrl+Z takes them back.", model::THEMES[id].1));
     }
 
     /// The name shown for an element in Layers and at the top of its settings.
@@ -965,10 +965,10 @@ impl Ed {
 
     /// The menu of the right mouse button.
     fn menu(&mut self) {
-        use crate::menu::{grey, item, Entry};
+        use crate::menu::{gray, item, Entry};
         let n = self.sel.len();
         let mut m = vec![];
-        let on = |id: usize, t: &str, live: bool| if live { item(id, t) } else { grey(t) };
+        let on = |id: usize, t: &str, live: bool| if live { item(id, t) } else { gray(t) };
         if n > 0 {
             let locked = self.chosen().iter().all(|e| e.b("locked"));
             let hidden = self.chosen().iter().all(|e| e.b("hidden"));
@@ -1230,7 +1230,7 @@ fn start_worker(hwnd: H) -> (Sender<ToWorker>, Receiver<Picture>) {
     (tx, drawn)
 }
 
-/// Colours of the app as text: #rrggbb from 0xRRGGBB and back.
+/// Colors of the app as text: #rrggbb from 0xRRGGBB and back.
 fn hex(c: u32) -> String { format!("#{:06x}", c & 0xFFFFFF) }
 fn from_hex(s: &str) -> Option<u32> {
     let h = s.strip_prefix('#')?;

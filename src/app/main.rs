@@ -1079,7 +1079,7 @@ impl App {
     pub fn check_schedule(&mut self) {
         let want = self.scheduled();
         if want == self.dark { return; }
-        // The cooler's own brightness, to go back to afterwards.
+        // The cooler's own brightness, to go back to afterward.
         if self.settings.brightness < 0 {
             // Wait for the Kraken to say. Without one, the LT360 Vision goes by the same default.
             if !self.panel_seen && self.link == Link::Searching { return; }

@@ -3,8 +3,8 @@
 use super::*;
 use crate::History;
 
-const PUMP_COLOUR: u32 = ACCENT;
-const FAN_COLOUR: u32 = LIVE;
+const PUMP_COLOR: u32 = ACCENT;
+const FAN_COLOR: u32 = LIVE;
 
 const GO_SCREEN: u32 = 1;
 const GO_COOLING: u32 = 2;
@@ -34,8 +34,8 @@ const HEADER: u32 = 127;
 
 const TOGETHER: u32 = 200;
 const WHICH: u32 = 201;
-const COLOUR: u32 = 215;
-const ADD_COLOUR: u32 = 224;
+const COLOR: u32 = 215;
+const ADD_COLOR: u32 = 224;
 const SWATCH: u32 = 230;
 const CUSTOM: u32 = 240;
 const PACE: u32 = 241;
@@ -618,7 +618,7 @@ fn nothing_to_run(a: &App, u: &mut Ui, at: Rc, what: &str) -> f32 {
 }
 
 const CHANNELS: [Channel; 2] = [Channel::Pump, Channel::Fan];
-const COLOURS: [u32; 2] = [PUMP_COLOUR, FAN_COLOUR];
+const COLORS: [u32; 2] = [PUMP_COLOR, FAN_COLOR];
 
 pub fn cooling(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let widths = PRESETS.iter().map(|t| w.ui.c.measure(t, Font::Normal, None).0 + 24.0).sum::<f32>() + 6.0;
@@ -640,7 +640,7 @@ pub fn cooling(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let mut cx = x;
     for (k, name) in ["Edit Pump", "Edit Fans"].into_iter().enumerate() {
         let tw = w.ui.c.measure(name, Font::Normal, None).0 + 48.0;
-        if w.ui.chip(EDIT + k as u32, rc(cx, y + 17.0, tw, 32.0), name, i == k, 8.0, Some(COLOURS[k])) { w.edit = k; }
+        if w.ui.chip(EDIT + k as u32, rc(cx, y + 17.0, tw, 32.0), name, i == k, 8.0, Some(COLORS[k])) { w.edit = k; }
         cx += tw + 6.0;
     }
     if !fixed {
@@ -724,7 +724,7 @@ pub fn cooling(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         u.label(rc(r.x + 18.0, r.y + 38.0, d.x - r.x - 26.0, 18.0), &from, Font::Fine, MUTED, Align::Left);
         if u.drop_down(MODE + k as u32, d, mode_name(a.speed(c).mode)) { *act = Act::ModeMenu(c, u.c.to_px(d)); }
         let v = rc(r.right() - 18.0 - 84.0, r.y + 10.0, 84.0, 52.0);
-        u.label(rc(v.x, v.y, v.w, 28.0), &format!("{duty}%"), Font::Title, COLOURS[k], Align::Right);
+        u.label(rc(v.x, v.y, v.w, 28.0), &format!("{duty}%"), Font::Title, COLORS[k], Align::Right);
         u.label(rc(v.x, v.y + 30.0, v.w, 18.0), &format!("{rpm} rpm"), Font::Fine, MUTED, Align::Right);
         w.live.push(v);
     }
@@ -763,24 +763,24 @@ fn graph(a: &App, w: &mut Win, r: Rc, axis: f64) {
         v
     };
     let other = line(1 - i);
-    for p in other.windows(2) { u.c.line(p[0], p[1], 2.0, mix(CARD, COLOURS[1 - i], 0.45)); }
+    for p in other.windows(2) { u.c.line(p[0], p[1], 2.0, mix(CARD, COLORS[1 - i], 0.45)); }
     let s = a.speed(CHANNELS[i]);
     let now = a.temp_of(s.source).filter(|_| s.mode != SpeedMode::Fixed);
     let mine = line(i);
-    u.c.under(&mine, base, COLOURS[i], 0.10);
+    u.c.under(&mine, base, COLORS[i], 0.10);
     if let Some(t) = now {
         let (x, mut y) = at(t.clamp(curve::MIN_TEMP, axis), 100.0);
         while y < base { u.c.fill(rc(x.round() - 1.0, y, 2.0, 4.0f32.min(base - y)), LIVE); y += 8.0; }
         let label = format!("{} {:.0}°", source_name(s.source), degrees(t));
         u.c.text(rc((x - 50.0).clamp(r.x, r.right() - 100.0), r.y, 100.0, 18.0), &label, Font::Small, LIVE, Align::Center, false);
     }
-    for p in mine.windows(2) { u.c.line(p[0], p[1], 2.5, COLOURS[i]); }
+    for p in mine.windows(2) { u.c.line(p[0], p[1], 2.5, COLORS[i]); }
     if s.mode == SpeedMode::Fixed { return; }
     for (n, p) in e.points.iter().enumerate() {
         let on = e.drag.or(e.hover) == Some(n);
         let (x, y) = at(p.temp, p.duty);
         let k = if on { 9.0 } else { 8.0 };
-        u.c.disc(x, y, k, COLOURS[i]);
+        u.c.disc(x, y, k, COLORS[i]);
         if !on { u.c.disc(x, y, k - 2.5, CARD); continue; }
         let t = format!("{}% at {:.0} {}", p.duty, degrees(p.temp), unit());
         let tw = u.c.measure(&t, Font::Fine, None).0 + 16.0;
@@ -804,7 +804,7 @@ fn describe(l: &Light) -> String {
         Mode::Unchanged => "Not Changed".into(),
         Mode::Solid | Mode::Breathing | Mode::Fade => match l.shown() {
             1 => format!("{name}, {}", SWATCHES.iter().find(|s| s.1 == l.color_at(0)).map_or("Custom", |s| s.0)),
-            n => format!("{name}, {n} Colours"),
+            n => format!("{name}, {n} Colors"),
         },
         _ => name.into(),
     }
@@ -860,7 +860,7 @@ pub fn edit_light(a: &mut App, t: Target, f: impl Fn(&mut Light)) {
     let z = zones(a).into_iter().find(|z| z.place == t.place);
     let s = &mut a.settings;
     let [inner, outer] = z.map(|z| z.rings).unwrap_or_default();
-    // A painting keeps a colour for each LED it has been made for.
+    // A painting keeps a color for each LED it has been made for.
     let change = |l: &mut Light, rings: &[usize]| {
         f(l);
         let total = rings.iter().sum::<usize>();
@@ -1054,14 +1054,14 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let rh = 18.0 + two as u8 as f32 * 48.0 + gy + lit as u8 as f32 * 12.0 + uses as u8 as f32 * (78.0 + wrap as u8 as f32 * 42.0) + (l.mode == Mode::Paint) as u8 as f32 * 46.0 + warm as u8 as f32 * 124.0 + lit as u8 as f32 * 128.0 + ph + 6.0;
     let side = left - 80.0;
     let note = if !w.test_note.is_empty() { w.test_note }
-        else if l.mode == Mode::Paint && z.place == Place::Keys { "Pick a colour, then click or drag over the keys. The keyboard cannot turn off single keys, so an empty key is white." }
-        else if l.mode == Mode::Paint { "Pick a colour, then click or drag over the LEDs to paint them. Right-click turns one off." }
+        else if l.mode == Mode::Paint && z.place == Place::Keys { "Pick a color, then click or drag over the keys. The keyboard cannot turn off single keys, so an empty key is white." }
+        else if l.mode == Mode::Paint { "Pick a color, then click or drag over the LEDs to paint them. Right-click turns one off." }
         else if warm { "Blue when cool, red when hot. Updates about every second." }
         else if z.hub.is_some() { "A sketch of one fan group; all groups look the same. Hub effects run on the hub itself, so they stay smooth." }
         else if l.mode == Mode::Unchanged { "The lights stay as they are until you choose an effect." }
         else if z.place == Place::Keys { "A sketch of the effect. The keyboard runs most effects itself and forgets them when unplugged; the app then sets them again." }
         else if l.mode == Mode::External { "The card follows whatever is connected to its RGB input, such as a cable from the motherboard's RGB header. Without one it may stay dark." }
-        else if z.place == Place::Card { "A sketch of the effect. The card has one colour for all its lights. It runs Rainbow and Spectrum Cycle itself, at its own brightness; Breathing and Fade take a step a second." }
+        else if z.place == Place::Card { "A sketch of the effect. The card has one color for all its lights. It runs Rainbow and Spectrum Cycle itself, at its own brightness; Breathing and Fade take a step a second." }
         else { "Moving effects on the Kraken are drawn by the app, so it has to be running." };
     let nh = w.ui.c.measure(note, Font::Fine, Some(left - 32.0)).1;
     let h = rh.max(50.0 + side + 18.0 + nh + 14.0 + 38.0 + 16.0);
@@ -1172,11 +1172,11 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     if uses {
         let n = l.shown().max(least);
         w.slot = w.slot.min(n - 1);
-        let label = if l.mode == Mode::Paint { "Colours to Paint With".into() } else if least == most { format!("Colours ({most})") } else { format!("Colours (up to {most})") };
+        let label = if l.mode == Mode::Paint { "Colors to Paint With".into() } else if least == most { format!("Colors ({most})") } else { format!("Colors (up to {most})") };
         small_label(u, x, ry, iw, &format!("{label}{}", if l.removable() { ", right-click one to remove it" } else { "" }));
         let mut cx = x;
         for i in 0..n {
-            let (id, r) = (COLOUR + i as u32, rc(cx, ry + 22.0, 38.0, 38.0));
+            let (id, r) = (COLOR + i as u32, rc(cx, ry + 22.0, 38.0, 38.0));
             if u.press(id, r) { w.slot = i; }
             let remove = (u.ev == Ev::Right && u.over(r)) || (u.focus == id && u.key() == Some(VK_DELETE));
             if remove && l.removable() { edit_light(a, t, |l| if l.removable() && i < l.colors.len() { l.colors.remove(i); }); u.used = true; }
@@ -1184,7 +1184,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
             cx += 46.0;
         }
         if n < most {
-            if u.quiet_button(ADD_COLOUR, rc(cx, ry + 22.0, 38.0, 38.0), "+") {
+            if u.quiet_button(ADD_COLOR, rc(cx, ry + 22.0, 38.0, 38.0), "+") {
                 edit_light(a, t, |l| { let c = SWATCHES.iter().map(|s| s.1).find(|c| !l.colors.contains(c)).unwrap_or(light::DEFAULT_COLOR); l.colors.push(c); });
                 w.slot = n;
             }
@@ -1215,7 +1215,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     }
     if warm {
         const FROM: [TempSource; 3] = [TempSource::Cpu, TempSource::Gpu, TempSource::Liquid];
-        u.label(rc(x, ry, 100.0, 34.0), "Colour Follows", Font::Normal, MUTED, Align::Left);
+        u.label(rc(x, ry, 100.0, 34.0), "Color Follows", Font::Normal, MUTED, Align::Left);
         if let Some(i) = u.segments(HEAT_FROM, x + 102.0, ry, &["CPU", "GPU", "Liquid"], FROM.iter().position(|s| *s == l.source)).0 { edit_light(a, t, |l| l.source = FROM[i]); }
         let bar = rc(x, ry + 46.0, iw, 14.0);
         if u.draws(rc(x, ry + 46.0, iw, 70.0)) {
@@ -1232,9 +1232,9 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
             let text = match temp_now(a, l.source) {
                 Some(v) => {
                     u.c.disc(x + 7.0, ry + 100.0, 7.0, light::heat(v));
-                    format!("Now {:.0}°, so the lights are this colour.", degrees(v))
+                    format!("Now {:.0}°, so the lights are this color.", degrees(v))
                 }
-                None => { u.c.disc(x + 7.0, ry + 100.0, 7.0, 0x8A939D); "No reading yet, so the lights are grey.".into() }
+                None => { u.c.disc(x + 7.0, ry + 100.0, 7.0, 0x8A939D); "No reading yet, so the lights are gray.".into() }
             };
             u.c.text(rc(x + 22.0, ry + 90.0, iw - 22.0, 20.0), &text, Font::Normal, 0xC9CFD5, Align::Left, false);
         }
@@ -1311,7 +1311,7 @@ fn general_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     if u.setting(KEEP, rc(x, y, iw, ROW), "Close to Tray", "The window closes, cooling keeps running", &mut a.settings.keep_running) { a.save_soon(); }
     y += ROW;
     line(u, y);
-    let about = if a.demo || kraken::handoff::available() { "Cooling, lights and screen run from startup, also while this app is closed" } else { "Needs the service: run the setup again and tick its service option" };
+    let about = if a.demo || kraken::handoff::available() { "Cooling, lights and screen run from startup, also while this app is closed" } else { "Needs the service: run the setup again and check its service option" };
     if u.setting(SERVICE, rc(x, y, iw, ROW), "Run as a Service", about, &mut a.settings.service) {
         a.save_soon();
         if !a.demo { kraken::handoff::tell_owner(kraken::util::folder(), a.settings.service); }
@@ -1420,9 +1420,9 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
         let about = match d.kind {
             Kind::Hub if option && a.settings.lian_li => "The fans on this hub follow the fan curve and the fans' lighting while this app runs. Close L-Connect first.",
             Kind::Hub if option => "The hub can follow the fan curve and the fans' lighting in place of the Kraken's fan header. The pump stays on the Kraken.",
-            Kind::Keys if a.settings.keyboard => "Works by cable or with the 2.4 GHz receiver, not over Bluetooth. Unticked, it keeps this lighting until it is switched off.",
+            Kind::Keys if a.settings.keyboard => "Works by cable or with the 2.4 GHz receiver, not over Bluetooth. Unchecked, it keeps this lighting until it is switched off.",
             Kind::Keys => "Runs the keys' lighting by cable or 2.4 GHz receiver. Nothing is stored in the keyboard.",
-            Kind::Card => "Goes through AMD's driver, so nothing else has to be installed. Close Sapphire TriXX first. Unticked, the app no longer changes the card's lights.",
+            Kind::Card => "Goes through AMD's driver, so nothing else has to be installed. Close Sapphire TriXX first. Unchecked, the app no longer changes the card's lights.",
             Kind::Deep if d.connected => "Screen only. The motherboard runs its pump, fans and lights.",
             _ => "",
         };

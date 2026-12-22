@@ -244,11 +244,11 @@ impl MediaFile {
     }
 }
 
-/// Scales the part of `src` (sw x sh pixels) from `left`, `top`, `fw` by `fh` to w x h opaque pixels, blending neighbours.
+/// Scales the part of `src` (sw x sh pixels) from `left`, `top`, `fw` by `fh` to w x h opaque pixels, blending neighbors.
 /// What lies outside the picture is left as it is in `out`.
 fn scale(src: &[u32], sw: usize, sh: usize, (left, top, fw, fh): (f64, f64, f64, f64), out: &mut [u32], w: usize, h: usize) {
     const OPAQUE: u32 = 0xFF00_0000;
-    // For each pixel: the two neighbours it lies between and how far along, in 256ths; None outside the picture.
+    // For each pixel: the two neighbors it lies between and how far along, in 256ths; None outside the picture.
     let spots = |n: usize, from: f64, len: f64, size: usize| -> Vec<Option<(usize, usize, u32)>> {
         (0..n).map(|i| {
             let p = from + (i as f64 + 0.5) * len / n as f64;
@@ -507,7 +507,7 @@ impl GifWriter {
         self.lzw(&idx, bits);
     }
 
-    /// Colour reduction: median cut over 15-bit colour cells.
+    /// Color reduction: median cut over 15-bit color cells.
     fn quantize(&mut self, px: &[u32], x0: usize, y0: usize, w: usize, h: usize) -> (Vec<u32>, Vec<u8>) {
         self.cells.fill(Cell::default());
         let mut at = Vec::with_capacity(w * h);
@@ -602,9 +602,9 @@ impl GifWriter {
     }
 }
 
-/// Compresses pixels for the screen's live mode: "q565", a variant of QOI with 16-bit colours.
+/// Compresses pixels for the screen's live mode: "q565", a variant of QOI with 16-bit colors.
 /// Only plain pixels and repeats are used, the two codes others confirmed on this cooler.
-/// `shift` drops more low bits of each colour, for fewer and longer repeats.
+/// `shift` drops more low bits of each color, for fewer and longer repeats.
 pub fn q565(px: &[u32], width: usize, height: usize, shift: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity(px.len() / 2);
     out.extend(b"q565");

@@ -1,5 +1,5 @@
 //! The lights of Keychron keyboards that run QMK, over their cable or their 2.4 GHz receiver. The keyboard runs its effects itself;
-//! the app picks them the way VIA does, and on firmware that can, sets the colour of every key.
+//! the app picks them the way VIA does, and on firmware that can, sets the color of every key.
 //! Nothing is stored in the keyboard: plugged in anew, it has its own lighting again.
 //! The protocol facts come from Keychron's firmware source; see README.
 
@@ -44,7 +44,7 @@ const PATIENCE: u64 = 1500;
 
 /// Over the receiver every message costs battery, so the keyboard is seldom asked whether it is still there.
 const WIRELESS_CHECK: Duration = Duration::from_secs(60);
-/// And colours the app changes itself change this often.
+/// And colors the app changes itself change this often.
 const WIRELESS_FRAME: f64 = 1.0;
 /// Keys in one report.
 const PER_REPORT: usize = 9;
@@ -115,7 +115,7 @@ pub fn open() -> Result<Option<Box<dyn Lamp>>, String> {
     problem.map_or(Ok(None), Err)
 }
 
-/// A colour as the keyboard takes it: hue, saturation and value, each 0 to 255.
+/// A color as the keyboard takes it: hue, saturation and value, each 0 to 255.
 pub fn hsv(c: u32) -> [u8; 3] {
     let [r, g, b] = [16, 8, 0].map(|s| (c >> s & 255) as f64);
     let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
@@ -164,7 +164,7 @@ impl Keyboard {
         if k.wireless { k.name = if product == V1_MAX { "Keychron V1 Max (2.4 GHz)".into() } else { "Keychron Keyboard (2.4 GHz)".into() }; }
         let now = k.ask(&[GET, RGB_MATRIX, EFFECT])?;
         if now.is_none() { return Err("This keyboard's firmware does not let apps set its lights. Updating it at launcher.keychron.com may help.".into()); }
-        // Bit 7 of the first byte: a colour for each key.
+        // Bit 7 of the first byte: a color for each key.
         let features = k.ask(&[FEATURES])?.map_or([0; 2], |a| [a[2], a[3]]);
         if features[0] & 0x80 != 0 { k.leds = k.ask(&[KEY_COLORS, LED_COUNT])?.filter(|a| a[2] == 0).map_or(0, |a| a[3] as usize); }
         // Painting needs the place of every key, which is known for this one layout.
@@ -210,7 +210,7 @@ impl Keyboard {
             }
             self.told.keys = t.keys.clone();
         }
-        // The effect goes last, so it starts with its own colour, speed and brightness.
+        // The effect goes last, so it starts with its own color, speed and brightness.
         if let Some(v) = t.color.filter(|_| t.color != self.told.color) { self.set(COLOR, &v)?; self.told.color = t.color; }
         if let Some(v) = t.speed.filter(|_| t.speed != self.told.speed) { self.set(SPEED, &[v])?; self.told.speed = t.speed; }
         if let Some(v) = t.brightness.filter(|_| t.brightness != self.told.brightness) { self.set(BRIGHTNESS, &[v])?; self.told.brightness = t.brightness; }
@@ -237,11 +237,11 @@ impl Lamp for Keyboard {
                 Told { effect: Some(PER_KEY), brightness: Some(percent(l.brightness)), speed: Some(speed), keys, ..Default::default() }
             } else if let Some(c) = self.code(l.mode).filter(|&c| c > 1) {
                 let [h, s, v] = hsv(l.color_at(0));
-                // Effects that bring their own colours take the saturation from here.
+                // Effects that bring their own colors take the saturation from here.
                 let own = l.uses_colors();
                 Told { effect: Some(c), color: Some(if own { [h, s] } else { [0, 255] }), brightness: Some((percent(l.brightness) as u32 * if own { v as u32 } else { 255 } / 255) as u8), speed: Some(speed), ..Default::default() }
             } else {
-                // One colour all over, which the app changes: solid, breathing, fade and temperature.
+                // One color all over, which the app changes: solid, breathing, fade and temperature.
                 let whole = if l.mode == Mode::Paint { Light { mode: Mode::Solid, colors: vec![l.color_at(0)], ..l.clone() } } else { l.clone() };
                 let [h, s, v] = hsv(whole.whole(seconds, temp));
                 Told { effect: Some(1), color: Some([h, s]), brightness: Some(v), ..Default::default() }
@@ -282,7 +282,7 @@ pub struct SimKeysState {
     /// Brightness, effect, speed, hue and saturation, as VIA numbers them.
     pub rgb: [u8; 5],
     pub keys: Vec<[u8; 3]>,
-    /// Firmware from before colours for each key.
+    /// Firmware from before colors for each key.
     pub old: bool,
     pub gone: bool,
     /// Behind a receiver, and out of its reach.

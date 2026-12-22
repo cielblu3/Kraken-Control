@@ -122,7 +122,7 @@ fn gif_conversion() {
     let noisy = MediaFile::open(&make_gif("noise.gif", 320, 90, true)).unwrap();
     let t = Instant::now();
     let r = encode(&noisy, Area::FILLED, 0, DEFAULT_LIMIT, &mut |_| true).unwrap();
-    println!("noise: {:.1} MB, {}/{} frames, {} colours, {:.1} s", r.data.len() as f64 / 1048576.0, r.used, r.total, r.colors, t.elapsed().as_secs_f64());
+    println!("noise: {:.1} MB, {}/{} frames, {} colors, {:.1} s", r.data.len() as f64 / 1048576.0, r.used, r.total, r.colors, t.elapsed().as_secs_f64());
     assert!(r.data.len() < DEFAULT_LIMIT);
     let out = dir().join("noise-converted.gif");
     std::fs::write(&out, &r.data).unwrap();
@@ -543,7 +543,7 @@ fn every_effect_draws() {
     for (m, name) in MODES {
         let mut l = Light { brightness: 100, ..Default::default() };
         l.choose(m);
-        assert!(l.shown() >= m.colors().0, "{name} has the colours it needs");
+        assert!(l.shown() >= m.colors().0, "{name} has the colors it needs");
         let seen: Vec<Vec<u32>> = (0..80).map(|t| l.frame(&[24, 8], t as f64 * 0.25)).collect();
         assert!(seen.iter().all(|f| f.len() == 32));
         let dark = matches!(m, Mode::Unchanged | Mode::Off | Mode::Paint | Mode::External);
@@ -655,7 +655,7 @@ fn installer() {
     i.install(&[1, 2, 3, 4], &setup, true).unwrap(); // an update over the top
     let key = r"Software\KrakenControlTests2\Software\Microsoft\Windows\CurrentVersion\Uninstall\KrakenControl";
     assert_eq!(Key::open(HKCU, key).unwrap().text("DisplayVersion").as_deref(), Some(crate::VERSION));
-    assert!(std::fs::read(i.exe()).unwrap().len() == 4 && i.folder.join("Uninstall.exe").is_file());
+    assert!(std::fs::read(i.exe()).unwrap().len() == 4 && i.folder.join("Uninstall.exe").is_file() && i.folder.join("LICENSE.txt").is_file());
     assert!(menu.join("Kraken Control.lnk").is_file() && desktop.join("Kraken Control.lnk").is_file());
     let s = i.folder.join("Sensor");
     std::fs::create_dir_all(&s).unwrap();
@@ -1165,11 +1165,11 @@ fn keychron_with_older_firmware() {
     let mut k = Keyboard::new(Box::new(sim.clone()), "V1 Max".into(), 0x0913).unwrap();
     assert!(!k.info().paint);
     k.show(&Light { mode: Mode::Paint, colors: vec![0x00FF00], paint: vec![1; 24], ..Default::default() }, 0.0, None, false).unwrap();
-    assert_eq!(sim.state.lock().unwrap().rgb, [255, 1, 0, 85, 255], "one colour stands in for the painting");
+    assert_eq!(sim.state.lock().unwrap().rgb, [255, 1, 0, 85, 255], "one color stands in for the painting");
 }
 
 #[test]
-fn hsv_of_colours() {
+fn hsv_of_colors() {
     for (c, h) in [(0xFFFFFF, [0, 0, 255]), (0, [0, 0, 0]), (0xFF0000, [0, 255, 255]), (0x00FF00, [85, 255, 255]), (0x000080, [170, 255, 128]), (0xFF00FF, [212, 255, 255])] {
         let v = hsv(c);
         assert!((0..3).all(|i| v[i].abs_diff(h[i]) <= 1), "{c:06X}: {v:?}");
@@ -1197,7 +1197,7 @@ fn sapphire_card() {
     let s = || sim.state.lock().unwrap();
     assert!(s().written.is_empty(), "opening only reads");
     c.show(&Light { brightness: 50, ..solid(0xFF8000) }, 0.0, None, false).unwrap();
-    assert_eq!(s().written, [(0x1A, 128), (0x1B, 64), (0x1C, 0), (0x0F, 0), (0x10, 6)], "the colour first, then the switch to it");
+    assert_eq!(s().written, [(0x1A, 128), (0x1B, 64), (0x1C, 0), (0x0F, 0), (0x10, 6)], "the color first, then the switch to it");
     s().written.clear();
     c.show(&Light { brightness: 50, ..solid(0xFF8000) }, 1.0, None, false).unwrap();
     assert!(s().written.is_empty(), "nothing is sent twice");

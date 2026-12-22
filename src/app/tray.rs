@@ -55,9 +55,9 @@ pub fn open(a: &mut App) {
         const NO_ACTIVATE: u32 = 0x10;
         SetWindowPos(hwnd, 0, x, y, w, h, NO_ACTIVATE | 4);
         const CORNERS: u32 = 33;
-        const EDGE_COLOUR: u32 = 34;
+        const EDGE_COLOR: u32 = 34;
         DwmSetWindowAttribute(hwnd, CORNERS, &2, 4);
-        DwmSetWindowAttribute(hwnd, EDGE_COLOUR, &0x362F2A, 4);
+        DwmSetWindowAttribute(hwnd, EDGE_COLOR, &0x362F2A, 4);
     }
 }
 

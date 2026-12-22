@@ -2,9 +2,11 @@
 
 ## 3.3.0
 
-- **Keychron keyboards with QMK:** solid, breathing, fade, Temperature Colour and 14 effects the keyboard runs itself, such as Pinwheel, Raindrops, Typing Heatmap and Splash. On a V1 Max (ANSI, with knob) every key can have its own colour, if its firmware can. Tick **Run the Keyboard's Lights**. It works by cable and, with firmware that takes commands through it, over the 2.4 GHz receiver, but not over Bluetooth. Nothing is stored in the keyboard.
-- **Sapphire NITRO+ RX 9070 XT:** solid, breathing, fade, rainbow, spectrum cycle and Temperature Colour for the card's lights, through AMD's driver, and **External Source**, which lets the card follow its RGB input. Tick **Run the Card's Lights** and close Sapphire TriXX first.
-- Both are off until you tick them, are part of profiles, follow **Same Lighting Everywhere**, and work without a cooler connected. The service runs them too while the app is closed.
+- **Keychron keyboards with QMK:** solid, breathing, fade, Temperature Color and 14 effects the keyboard runs itself, such as Pinwheel, Raindrops, Typing Heatmap and Splash. On a V1 Max (ANSI, with knob) every key can have its own color, if its firmware can. Check **Run the Keyboard's Lights**. It works by cable and, with firmware that takes commands through it, over the 2.4 GHz receiver, but not over Bluetooth. Nothing is stored in the keyboard.
+- **Sapphire NITRO+ RX 9070 XT:** solid, breathing, fade, rainbow, spectrum cycle and Temperature Color for the card's lights, through AMD's driver, and **External Source**, which lets the card follow its RGB input. Check **Run the Card's Lights** and close Sapphire TriXX first.
+- Both are off until you check them, are part of profiles, follow **Same Lighting Everywhere**, and work without a cooler connected. The service runs them too while the app is closed.
+- **New license:** from this version on, Kraken Control is under the GNU General Public License, version 3 or later, instead of the MIT license. That allows it to share code with OpenRGB. Earlier versions stay under MIT.
+- **US English** throughout: color, center, gray.
 
 ## 3.2.0
 
@@ -32,7 +34,7 @@
 - **No more WebView2 for the LCD Designer:** the Designer and its layouts on the screen are now drawn by the app itself. WebView2 is only used for web pages, and only while one is chosen.
 - **Much lighter:** with a Designer layout on the screen the app uses about 30 to 40 MB of memory instead of 110 to 190 MB, and the Designer opens in about half a second. Memory stays flat with GIF and video backgrounds.
 - **The PC sleeps normally** with a Designer layout on the screen, as nothing keeps the display awake any more.
-- **The Designer** looks and works as in 3.0, with every element, panel, tab, the colour picker, undo, import and export. Dragging elements and the window is smooth, and animations pause while the window is moved.
+- **The Designer** looks and works as in 3.0, with every element, panel, tab, the color picker, undo, import and export. Dragging elements and the window is smooth, and animations pause while the window is moved.
 - **Animations turn about the element's middle**, where the old drawing sometimes mirrored or spun them around the wrong point.
 - **WebM videos** can be used as backgrounds (they need the free VP9 Video Extensions from the Microsoft Store; H.264 MP4 always works).
 
@@ -50,11 +52,11 @@
 - **Lighting, many more effects:** pick a zone (the pump ring, or the fans) and the page lists only the effects it can do, with a moving preview of its LEDs.
   - Kraken: **Spectrum Wave, Marquee, Alternating, Candle** and **Starry Night**, drawn by the app.
   - Lian Li hubs: the hub's own effects, such as **Meteor, Tide, Runway, Neon, Mixing, Color Cycle** and **Tunnel**, as far as the hub has them. Fans with two rings can have one effect on the inner ring and another on the outer.
-  - **Temperature Colour:** the lights go from blue to red with the CPU, GPU or liquid temperature. **Custom Paint:** a colour of its own for each LED.
-  - Five speeds, a direction, and up to six colours where an effect uses them.
+  - **Temperature Color:** the lights go from blue to red with the CPU, GPU or liquid temperature. **Custom Paint:** a color of its own for each LED.
+  - Five speeds, a direction, and up to six colors where an effect uses them.
 - **LCD Designer 3.0:** a new look with Add, Layers, Layouts and Themes at the left and the settings of what is selected at the right, under Data, Look, Motion and When.
   - **Layouts** shows the ones you saved and the starters as small pictures. Opening another one asks first if the one open has changes.
-  - Elements are dragged onto the screen, and have **eight handles**: corners keep the proportions, sides stretch one way. **Snapping** to edges, centres and equal gaps, with lines that show it.
+  - Elements are dragged onto the screen, and have **eight handles**: corners keep the proportions, sides stretch one way. **Snapping** to edges, centers and equal gaps, with lines that show it.
   - **Zoom** with Ctrl+wheel, move the view with Space or the middle button. The wheel alone no longer changes sizes.
   - Layers can be **named and grouped**, and have a right-click menu. Settings that several selected elements share change together.
   - Moving and changing an element draws only that element again, so layouts with many stay smooth.
@@ -68,31 +70,31 @@
 
 ## 2.7.3
 
-- **Reading and Gauge are one element:** add a Reading and pick its Style: Number, Arc, Ring, Half Circle or Bar. Changing the style keeps its reading, label, colours and size.
+- **Reading and Gauge are one element:** add a Reading and pick its Style: Number, Arc, Ring, Half Circle or Bar. Changing the style keeps its reading, label, colors and size.
 - **Sizes match:** Size is now how tall the digits are for every reading, so a Number and a gauge of the same size show the same digits. Saved layouts are converted and look as before.
 - **Backgrounds and text no longer turn black after resizing** the LCD Designer or Web Integration window. Web pages now draw in a GPU process of their own, which WebView2 starts again by itself if the graphics card resets, instead of inside its main process, where nothing could recover.
 - **Much less GPU use for still layouts:** a designer layout where nothing moves by itself (no video, GIF, animation, slideshow or fast graph) is pictured for the cooler twice a second instead of at the chosen frame rate. Readings change once a second, so it looks the same.
 - **Diagnostic log can be turned off:** Settings has "Keep a Diagnostic Log", on for a new install. Turned off, nothing is written and the old log is removed.
-- **Drop-downs match the LCD Designer's:** the Show, Profile, Apps, saved pictures, night hours and tray menus are now drawn by the app, like the Designer's drop-downs: a dark rounded panel, the chosen item ticked in the accent colour. They work with the mouse and the arrow keys.
+- **Drop-downs match the LCD Designer's:** the Show, Profile, Apps, saved pictures, night hours and tray menus are now drawn by the app, like the Designer's drop-downs: a dark rounded panel, the chosen item checked in the accent color. They work with the mouse and the arrow keys.
 - **LCD Designer:** the picture button says "Change" (or "Choose"), which fits in the button.
-- **Less GPU use in the LCD Designer:** a graph is drawn again only when its line has moved by half a pixel, so a graph of minutes redraws a few times a second instead of 30, and the designer stops drawing while it is minimised.
+- **Less GPU use in the LCD Designer:** a graph is drawn again only when its line has moved by half a pixel, so a graph of minutes redraws a few times a second instead of 30, and the designer stops drawing while it is minimized.
 - **The LCD Designer no longer stays black** after part of WebView2 stops: the designer's page loads again by itself, and if WebView2 as a whole stopped, it is started again with the screen and the designer, without restarting the app.
 - **Readings no longer flash "--"** when one is missing for a moment, such as a graphics card's speed: the last value stays for up to 5 seconds.
 - **Graphs glide instead of jumping:** with Scroll Smoothly on, a graph's line runs a couple of seconds behind the readings and is drawn along its final curve, so its end always reaches the right edge with no hook, and nothing already drawn changes shape when a new reading comes in, even when readings come late. The number shows the newest reading. Old readings slide out smoothly at the left edge of the graph's box instead of sticking out past it and being cut off once a second, and its range widens and narrows gradually instead of jumping. Such a graph keeps the cooler's screen at the chosen frame rate; turn Scroll Smoothly off to save the graphics card.
 - **Graphs:** can show as little as the last 5 seconds, draw curved lines with three levels of smoothing, and scroll smoothly between readings.
-- **Gauge units** can have their own colour and size.
+- **Gauge units** can have their own color and size.
 - **Yuji Syuku font** comes with the app for the LCD Designer, and shows on the cooler's screen too.
 - **The designer's preview no longer flashes** while you edit: pictures, videos and GIFs keep playing instead of loading again on every change, animations keep their place, and a slideshow stays on its slide.
 - **Smooth animations:** buttons, options, checkboxes and sliders fade in and out on hover, the chosen option slides to a new choice, pages fade in, and the wheel scrolls smoothly. Frames follow the screen's refresh rate, scrolling moves what is already drawn instead of drawing the whole window again, and a new page fades in from a picture of itself, so it stays smooth. The window only draws these while something moves, so it uses no more CPU when nothing does. The LCD Designer's buttons and lists fade as well.
 - **No more Max Speed slider on curves:** the highest point of a curve is the fastest the pump or fans run. A Max Speed you set before is folded into your curves once, so they keep running as they did (a preset with a cap becomes a Custom curve). Fixed keeps its own speed slider.
 - **LCD Designer, many more options:**
-  - Gauges: a **Number Only** style (just the value and label, no gauge), any **arc length** from 30° to 360°, **fill the other way**, **tick marks**, track opacity, glow, the label above or below the value, and their own sizes, weight and label colour. Show Unit can be turned off.
-  - Readings: the label **above, below, left or right**, its own size and weight, a **smaller unit**, text before and after the value, and left, centre or right alignment.
+  - Gauges: a **Number Only** style (just the value and label, no gauge), any **arc length** from 30° to 360°, **fill the other way**, **tick marks**, track opacity, glow, the label above or below the value, and their own sizes, weight and label color. Show Unit can be turned off.
+  - Readings: the label **above, below, left or right**, its own size and weight, a **smaller unit**, text before and after the value, and left, center or right alignment.
   - Graphs: grid lines, fill opacity and text size. Clocks: alignment. Pictures: cut to a circle, a border and glow.
-  - **For every element:** a **shadow** (colour, blur and offset), **mirror**, **blend** with what is behind it, glow, and **animation** (pulse, breathe, blink, float, spin or sway, at any speed).
+  - **For every element:** a **shadow** (color, blur and offset), **mirror**, **blend** with what is behind it, glow, and **animation** (pulse, breathe, blink, float, spin or sway, at any speed).
   - **Show only when:** any element can appear only while a reading is at or above, or below, a value, like a warning sign above 85 °C. The editor shows it faded while it would be hidden.
   - **Readings inside text:** write {cpu.temp}, {gpu.load}, {pump} or any reading in a Text element, with :1 or :2 for decimals.
-  - Text: capitals, line height, outline, and a gradient at any angle. Gauges: a **needle**. Pictures: colour strength and brightness.
+  - Text: capitals, line height, outline, and a gradient at any angle. Gauges: a **needle**. Pictures: color strength and brightness.
   - The settings panel is tidier: every element's settings are in the same groups (Style, Look, Label, Warning, Panel, Effects, Visibility, Place), and each group folds away.
   - Layouts made before keep their look.
 - **Clearer wording** across the window: Fixed instead of Fixed Speed, a Follows label for the CPU or Liquid choice, Stay On / Turn Off for the screen schedule, Don't Change for lights, and shorter notes.
@@ -107,15 +109,15 @@
 
 ## 2.7.0
 
-- **Fixed: the LCD Designer's drop-down lists did not open** (Screen / Preview As, Start From a Layout, and the colour boxes). They were the browser's own pop-ups, which open as separate windows; the designer's window pulled the keyboard focus back into the page every time it got focus, and that closed them at once. The designer now has its own drop-downs and colour picker, drawn inside the page, and only takes focus when its window is switched to. Long lists, like fonts, can be searched by typing; arrow keys and Enter work too.
+- **Fixed: the LCD Designer's drop-down lists did not open** (Screen / Preview As, Start From a Layout, and the color boxes). They were the browser's own pop-ups, which open as separate windows; the designer's window pulled the keyboard focus back into the page every time it got focus, and that closed them at once. The designer now has its own drop-downs and color picker, drawn inside the page, and only takes focus when its window is switched to. Long lists, like fonts, can be searched by typing; arrow keys and Enter work too.
 - **A much more flexible LCD Designer:**
   - **New elements:** **Graph** (a reading over the last 30 seconds to 10 minutes, filled or as a line, scaled to fit), **Shape** (rectangle, circle or oval, ring and line, with gradients, corners, borders and glow) and **Icon** (12 line icons drawn for the program: CPU, graphics card, liquid, fan, pump, thermometer, power and more).
-  - **Text styles:** any font installed on the PC, weight from Light to Black, italic, letter spacing, gradient colours and glow. Any element can sit on a **background panel** with its own colour, opacity, corners, padding and a blur of what is behind it.
-  - **Readings:** °C or °F, 0 to 2 decimals, a **warning colour** from a value you choose, and a hotter colour towards the top of gauges. Gauges come as arcs, rings, half circles or bars, with round or square ends.
-  - **Backgrounds:** a colour, a straight or round **gradient**, a picture, GIF or **video loop**, or a **slideshow** of pictures, with blur and darkening.
+  - **Text styles:** any font installed on the PC, weight from Light to Black, italic, letter spacing, gradient colors and glow. Any element can sit on a **background panel** with its own color, opacity, corners, padding and a blur of what is behind it.
+  - **Readings:** °C or °F, 0 to 2 decimals, a **warning color** from a value you choose, and a hotter color toward the top of gauges. Gauges come as arcs, rings, half circles or bars, with round or square ends.
+  - **Backgrounds:** a color, a straight or round **gradient**, a picture, GIF or **video loop**, or a **slideshow** of pictures, with blur and darkening.
   - **Layers** panel: the front element on top, drag to reorder, hide and lock. **Multi-select** with Shift or Ctrl, **align** to the screen or to each other and space evenly, **snap** to the middle and to other elements with guide lines, and an optional **grid**.
   - **Undo and redo** (Ctrl+Z, Ctrl+Y), **copy, cut, paste and duplicate** (Ctrl+C, X, V, D), Ctrl+A, and [ and ] to move an element back or forward.
-  - **Themes:** Ice, Ember, Neon, Ocean, Forest, Sunset and Mono recolour the whole layout at once.
+  - **Themes:** Ice, Ember, Neon, Ocean, Forest, Sunset and Mono recolor the whole layout at once.
   - **Ten starter layouts:** CPU and GPU, Single Big Ring, Clock and Readings, Minimal, Four Gauges, Temperature Graph, Neon Glow, Icons and Readings, Liquid and Pump, and Empty. Each lays itself out for round, wide and tall screens.
   - **Export with pictures:** **Export ▸ Layout With Its Pictures** makes one `.zip` with the layout and every picture it uses; **Import** opens it again on any PC, keeping your other pictures apart.
   - **Profiles remember the layout:** a profile saved while the screen shows the designer's layout keeps that layout and puts it back when you switch to it, also when an app switches profiles.
@@ -131,7 +133,7 @@
 ## 2.6.0-alpha.2 (pre-release)
 
 - **LCD Designer**, built into the program and working without internet. Pick **LCD Designer** in the **Show** menu and press **Open Designer**.
-  - Drag and drop readings (CPU and GPU temperature, load, clock and power, GPU fan, liquid temperature, pump and fan speed, RAM), ring, arc and bar gauges, text, clocks with a date format, and pictures, GIFs or videos, over a background colour, image, GIF or video.
+  - Drag and drop readings (CPU and GPU temperature, load, clock and power, GPU fan, liquid temperature, pump and fan speed, RAM), ring, arc and bar gauges, text, clocks with a date format, and pictures, GIFs or videos, over a background color, image, GIF or video.
   - Resize with the corner handle or the mouse wheel, turn with the dot above, nudge with the arrow keys; every setting is in the panel on the right.
   - Layouts keep positions as fractions of the screen, so they fit any size and shape. The canvas follows the connected cooler: round 640 x 640 for the NZXT Kraken Elite, 854 x 480 for the DeepCool LT360 Vision (and its rotation). **Preview As** shows other screens.
   - Four starter layouts: CPU and GPU, Single Big Ring, Clock and Readings, Minimal. Each one lays itself out for round, wide and tall screens.

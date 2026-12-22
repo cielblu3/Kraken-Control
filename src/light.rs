@@ -14,7 +14,7 @@ pub enum Mode {
     Wave, Marquee, Alternating, Candle, Starry,
     // Run by a Lian Li hub.
     Cycle, Neon, Meteor, Tide, Runway, Staggered, Mixing, ColorCycle, Stack, StackMulti, Groove, Render, Tunnel,
-    // A colour from a temperature, and one for each LED.
+    // A color from a temperature, and one for each LED.
     Temperature, Paint,
     // Run by a Keychron keyboard, besides Cycle.
     Chevron, OutIn, Pinwheel, Spiral, Beacon, Raindrops, PixelRain, DigitalRain, Heatmap, Reactive, ReactiveWide, Splash, SolidSplash,
@@ -29,7 +29,7 @@ pub const MODES: [(Mode, &str); 40] = [
     (Wave, "Spectrum Wave"), (Marquee, "Marquee"), (Alternating, "Alternating"), (Candle, "Candle"), (Starry, "Starry Night"),
     (Cycle, "Spectrum Cycle"), (Neon, "Neon"), (Meteor, "Meteor"), (Tide, "Tide"), (Runway, "Runway"), (Staggered, "Staggered"), (Mixing, "Mixing"),
     (ColorCycle, "Color Cycle"), (Stack, "Stack"), (StackMulti, "Stack Multi Color"), (Groove, "Groove"), (Render, "Render"), (Tunnel, "Tunnel"),
-    (Temperature, "Temperature Colour"), (Paint, "Custom Paint"),
+    (Temperature, "Temperature Color"), (Paint, "Custom Paint"),
     (Chevron, "Chevron"), (OutIn, "Out and In"), (Pinwheel, "Pinwheel"), (Spiral, "Spiral"), (Beacon, "Beacon"), (Raindrops, "Raindrops"), (PixelRain, "Pixel Rain"), (DigitalRain, "Digital Rain"),
     (Heatmap, "Typing Heatmap"), (Reactive, "Key Press"), (ReactiveWide, "Key Press Wide"), (Splash, "Rainbow Splash"), (SolidSplash, "Splash"),
     (External, "External Source"),
@@ -42,7 +42,7 @@ impl Mode {
     pub fn name(self) -> &'static str { MODES.iter().find(|m| m.0 == self).map_or("", |m| m.1) }
     /// Every kind of light can do it.
     pub fn common(self) -> bool { SIMPLE.contains(&self) || SMART.contains(&self) }
-    /// The fewest and the most colours it uses.
+    /// The fewest and the most colors it uses.
     pub fn colors(self) -> (usize, usize) {
         match self {
             Solid | Starry | Stack | Groove | Reactive | ReactiveWide | SolidSplash => (1, 1),
@@ -66,7 +66,7 @@ pub const PACES: [Pace; 5] = [Pace::Slowest, Pace::Slow, Pace::Normal, Pace::Fas
 
 pub const MAX_COLORS: usize = 6;
 pub const DEFAULT_COLOR: u32 = 0x4FC3D9;
-/// What an effect that needs more colours than chosen starts with.
+/// What an effect that needs more colors than chosen starts with.
 const MORE: [u32; 6] = [DEFAULT_COLOR, 0x7C3AED, 0xF0A35E, 0x4FD18B, 0xEF4B5A, 0xE8ECEF];
 /// LEDs a painting made for every kind of light has, as one ring.
 pub const PAINTED: usize = 24;
@@ -74,15 +74,15 @@ pub const PAINTED: usize = 24;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Light {
     pub mode: Mode,
-    /// Colours as 0xRRGGBB.
+    /// Colors as 0xRRGGBB.
     pub colors: Vec<u32>,
     pub brightness: i32,
     pub pace: Pace,
     /// Runs to the left, counter-clockwise on a ring, rather than to the right.
     pub left: bool,
-    /// What Temperature Colour follows.
+    /// What Temperature Color follows.
     pub source: TempSource,
-    /// The colour of each LED for Custom Paint, all rings in a row, or one ring that each ring copies.
+    /// The color of each LED for Custom Paint, all rings in a row, or one ring that each ring copies.
     pub paint: Vec<u32>,
 }
 
@@ -92,20 +92,20 @@ impl Light {
     pub fn animated(&self) -> bool { self.mode.animated() }
     pub fn uses_colors(&self) -> bool { self.mode.colors().1 > 0 }
 
-    /// Colours shown for editing, and whether one of them may be removed.
+    /// Colors shown for editing, and whether one of them may be removed.
     pub fn shown(&self) -> usize { self.colors.len().min(self.mode.colors().1) }
     pub fn removable(&self) -> bool { self.shown() > self.mode.colors().0 }
 
     pub fn choose(&mut self, m: Mode) {
         self.mode = m;
-        // Start each effect with the colours it needs.
+        // Start each effect with the colors it needs.
         while self.colors.len() < m.colors().0 { let c = MORE.into_iter().find(|c| !self.colors.contains(c)).unwrap_or(DEFAULT_COLOR); self.colors.push(c); }
     }
 
-    /// The colour of every LED at a moment, for several rings of lights in a row. Each ring has its own full rainbow.
+    /// The color of every LED at a moment, for several rings of lights in a row. Each ring has its own full rainbow.
     pub fn frame(&self, rings: &[usize], seconds: f64) -> Vec<u32> { self.picture(rings, seconds, None) }
 
-    /// The same, with the temperature that Temperature Colour follows.
+    /// The same, with the temperature that Temperature Color follows.
     pub fn picture(&self, rings: &[usize], seconds: f64, temp: Option<f64>) -> Vec<u32> {
         let cycle = match self.pace { Pace::Slowest => 20.0, Pace::Slow => 12.0, Pace::Normal => 6.0, Pace::Fast => 3.0, Pace::Fastest => 1.8 };
         let turn = seconds / cycle;
@@ -125,7 +125,7 @@ impl Light {
         out
     }
 
-    /// The one colour of a light that is the same all over, as a keyboard shows the effects that every kind of light can do.
+    /// The one color of a light that is the same all over, as a keyboard shows the effects that every kind of light can do.
     pub fn whole(&self, seconds: f64, temp: Option<f64>) -> u32 { self.picture(&[1], seconds, temp)[0] }
 
     /// A sketch of what a keyboard does with this light. `at` is the middle of each key, from 0 to 1 across the board
@@ -174,13 +174,13 @@ impl Light {
         }).collect()
     }
 
-    /// The painted colour of LED `k` of `total`, the `i`th of `n` in its ring.
+    /// The painted color of LED `k` of `total`, the `i`th of `n` in its ring.
     pub fn painted(&self, k: usize, total: usize, i: usize, n: usize) -> u32 {
         let at = if self.paint.len() == total { k } else { i * self.paint.len() / n.max(1) };
         self.paint.get(at).copied().unwrap_or(0)
     }
 
-    /// One LED of a moving or still effect: its colour and how bright it is. `k` counts over all rings.
+    /// One LED of a moving or still effect: its color and how bright it is. `k` counts over all rings.
     fn led(&self, i: usize, n: usize, k: usize, turn: f64) -> ([f64; 3], f64) {
         let place = i as f64 / n as f64;
         let step = turn.floor() as usize;
@@ -193,11 +193,11 @@ impl Light {
         const DARK: [f64; 3] = [0.0; 3];
         match self.mode {
             Solid => (self.color(0), 1.0),
-            // One colour per breath, changing at the dimmest point.
+            // One color per breath, changing at the dimmest point.
             Breathing => (self.color(step), 0.08 + 0.92 * wave(turn)),
             Fade | Staggered => (blend(self.color(step), self.color(step + 1), part), 1.0),
             Rainbow => (hue(run), 1.0),
-            // A soft band of light that runs round while its colour goes through the rainbow.
+            // A soft band of light that runs round while its color goes through the rainbow.
             Wave => (hue(turn / 3.0 + place * 0.3), 0.12 + 0.88 * wave(run + 0.5)),
             Marquee => {
                 let at = fract(run * (n as f64 / 8.0).max(1.0).round());
@@ -235,7 +235,7 @@ impl Light {
 
     fn color(&self, i: usize) -> [f64; 3] { rgb(self.color_at(i)) }
 
-    /// One of the colours this effect uses, over and over.
+    /// One of the colors this effect uses, over and over.
     pub fn color_at(&self, i: usize) -> u32 { match self.shown() { 0 => DEFAULT_COLOR, n => self.colors[i % n] } }
 }
 
@@ -259,10 +259,10 @@ fn noise(k: usize, t: f64) -> f64 {
     at(s) * (1.0 - p) + at(s + 1) * p
 }
 
-/// The colours of Temperature Colour and where they are, in °C.
+/// The colors of Temperature Color and where they are, in °C.
 pub const HEAT: [(f64, u32); 5] = [(30.0, 0x3D7BFF), (45.0, 0x3EC6E0), (60.0, 0x4FD18B), (75.0, 0xF0A35E), (90.0, 0xEF4B5A)];
 
-/// The colour for a temperature: blue when cool, red when hot.
+/// The color for a temperature: blue when cool, red when hot.
 pub fn heat(t: f64) -> u32 {
     let t = t.clamp(HEAT[0].0, HEAT[4].0);
     let i = HEAT.windows(2).position(|w| t <= w[1].0).unwrap_or(3);
@@ -281,7 +281,7 @@ fn hue(h: f64) -> [f64; 3] {
 }
 
 /// A picture that shows how the LEDs are wired: one ring in four quarters, red, green, blue
-/// and white in LED order; several fans in one of those colours each, with the first LED white.
+/// and white in LED order; several fans in one of those colors each, with the first LED white.
 pub fn test_pattern(rings: &[usize]) -> Vec<u32> {
     const C: [u32; 4] = [0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF];
     let single = rings.len() == 1;

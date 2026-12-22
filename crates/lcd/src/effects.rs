@@ -1,4 +1,4 @@
-//! Blurs and colour filters on pictures in memory, for glows, shadows and blurred backgrounds.
+//! Blurs and color filters on pictures in memory, for glows, shadows and blurred backgrounds.
 
 use tiny_skia::{IntRect, Pixmap};
 
@@ -135,7 +135,7 @@ pub fn blur_pixmap(p: &mut Pixmap, sigma: f32, repeat: bool) {
     blur(p.data_mut(), w, h, 4, sigma, repeat);
 }
 
-/// The picture's coverage, blurred and painted in one colour (premultiplied rgba, alpha 0..1), shifted by (dx, dy):
+/// The picture's coverage, blurred and painted in one color (premultiplied rgba, alpha 0..1), shifted by (dx, dy):
 /// a glow or a drop shadow, as a picture of its own the same size.
 pub fn shadow_of(p: &Pixmap, sigma: f32, dx: i32, dy: i32, rgba: [f32; 4]) -> Option<Pixmap> {
     let (w, h) = (p.width() as usize, p.height() as usize);

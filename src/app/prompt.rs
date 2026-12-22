@@ -8,7 +8,7 @@ thread_local! { static TEXT: RefCell<String> = const { RefCell::new(String::new(
 
 const EDIT_ID: i32 = 100;
 
-/// Asks for a line of text. None when cancelled or left empty.
+/// Asks for a line of text. None when canceled or left empty.
 pub fn ask(owner: H, title: &str, question: &str, start: &str) -> Option<String> {
     TEXT.with(|t| *t.borrow_mut() = start.to_string());
     let t = template(title, question);

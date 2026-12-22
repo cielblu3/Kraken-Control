@@ -21,7 +21,7 @@ pub struct Info {
     pub name: String,
     /// LEDs of its own, 0 when it does not say.
     pub leds: usize,
-    /// It can have a colour for each LED.
+    /// It can have a color for each LED.
     pub paint: bool,
 }
 

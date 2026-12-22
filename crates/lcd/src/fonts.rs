@@ -203,7 +203,7 @@ impl Fonts {
         for c in text.chars() {
             if c == '\n' || c == '\r' { continue; }
             let mut found = self.with_face(&pick, |f| f.glyph_index(c).map(|g| g.0)).flatten().map(|g| (pick, g));
-            // A font that lists a letter but has no outline for it (bitmap or colour-only fonts) counts as lacking it.
+            // A font that lists a letter but has no outline for it (bitmap or color-only fonts) counts as lacking it.
             if let Some((p, g)) = found { if !c.is_whitespace() && self.glyph(&p, g).path.is_none() { found = None; } }
             if found.is_none() && !c.is_whitespace() && !c.is_control() {
                 let fb = fallbacks.get_or_insert_with(|| self.fallbacks(pick.wght.unwrap_or(if pick.synth_bold { 700.0 } else { 400.0 }), pick.synth_italic));

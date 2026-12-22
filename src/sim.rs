@@ -1,5 +1,5 @@
 //! Stands in for the cooler in tests and in demo mode (--demo). It models the documented
-//! firmware behaviour, including the two LCD quirks: the slot on display cannot be deleted,
+//! firmware behavior, including the two LCD quirks: the slot on display cannot be deleted,
 //! and a switch sent right after a GIF upload is acknowledged but ignored.
 
 use crate::cpu::Reading;
@@ -29,7 +29,7 @@ pub struct Sim {
     pub keep: bool,
     pub sent: Vec<Vec<u8>>,
     stored: [[u8; 120]; 2],
-    /// LED colours on show, green-red-blue, for the ring and the fans.
+    /// LED colors on show, green-red-blue, for the ring and the fans.
     pub lights: [[u8; 120]; 2],
     /// False for a firmware without the 0x26 light commands.
     pub live_lights: bool,
@@ -158,7 +158,7 @@ impl Sim {
                     if d[12] == 1 { self.switch_ready = Instant::now() + Duration::from_millis(self.settle_ms); }
                     bucket.data = Some(d);
                     self.receiving = None;
-                    self.lights = self.stored; // the real cooler shows its stored colours again
+                    self.lights = self.stored; // the real cooler shows its stored colors again
                 }
                 self.reply(0x37, sub, true);
             }

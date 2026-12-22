@@ -159,8 +159,8 @@ impl Device {
 
     /// Sets every LED of a zone, at most 40.
     /// The cooler draws a live picture over a stored one, and shows the stored one again whenever
-    /// the screen changes. So colours that should last are also stored, which takes about 0.4 s.
-    /// All LEDs go in one report: split over two, some keep an old colour.
+    /// the screen changes. So colors that should last are also stored, which takes about 0.4 s.
+    /// All LEDs go in one report: split over two, some keep an old color.
     /// Returns false when the cooler did not confirm the live picture in time (it was busy).
     pub fn set_lights(&mut self, zone: Zone, colors: &[u32], store: bool) -> Result<bool, String> {
         let ch = zone as u8; // channel number and mask are the same for two channels

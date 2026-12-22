@@ -1,5 +1,5 @@
 //! The lights of a Sapphire NITRO+ RX 9070 XT. A small controller on the card runs them, and AMD's driver
-//! passes commands on to it. It takes one colour for all of its lights and has a few effects of its own.
+//! passes commands on to it. It takes one color for all of its lights and has a few effects of its own.
 //! The protocol facts come from OpenRGB; see README.
 
 use crate::glow::{Info, Lamp};
@@ -25,7 +25,7 @@ const CYCLE: u8 = 2;
 const CUSTOM: u8 = 6;
 const OFF: u8 = 7;
 
-/// Colours the app changes: one a second, as it is not known how much the controller likes to be written to.
+/// Colors the app changes: one a second, as it is not known how much the controller likes to be written to.
 const STEP: f64 = 0.95;
 const CHECK: Duration = Duration::from_secs(60);
 

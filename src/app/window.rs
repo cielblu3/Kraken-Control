@@ -84,7 +84,7 @@ pub struct Win {
     /// The curve being edited, 0 for the pump and 1 for the fans, and the zone of the lights being edited.
     edit: usize,
     light: usize,
-    /// The rings being edited of fans that have two, and the colour a swatch changes.
+    /// The rings being edited of fans that have two, and the color a swatch changes.
     rings: usize,
     slot: usize,
     /// Where the lights are shown, and since when they move.
@@ -117,8 +117,8 @@ impl Win {
         unsafe {
             for (i, icon) in icons.iter().enumerate() { SendMessageW(hwnd, WM_SETICON, i, *icon); }
             if let Some(p) = place { SetWindowPos(hwnd, 0, p.l, p.t, p.r - p.l, p.b - p.t, 0x14); }
-            const TITLE_COLOUR: u32 = 35; // on Windows 11; refused elsewhere
-            DwmSetWindowAttribute(hwnd, TITLE_COLOUR, &0x0E0C0A, 4);
+            const TITLE_COLOR: u32 = 35; // on Windows 11; refused elsewhere
+            DwmSetWindowAttribute(hwnd, TITLE_COLOR, &0x0E0C0A, 4);
             DragAcceptFiles(hwnd, 1);
             SetTimer(hwnd, CAM_CHECK, 5000, 0);
         }
@@ -514,7 +514,7 @@ fn sidebar(a: &App, w: &mut Win, act: &mut Act, height: f32) {
     if let Some(p) = go { if p != w.page { w.go(p); } }
 }
 
-use crate::menu::{self, check, grey, item, Entry};
+use crate::menu::{self, check, gray, item, Entry};
 
 /// Shows a menu under a place in the window and returns the number of the item picked, or 0.
 fn menu_at(owner: H, entries: Vec<Entry>, at: RECT) -> usize {
@@ -563,7 +563,7 @@ pub fn rules_menu(owner: H, at: RECT, rules: &[kraken::settings::Rule], running:
 /// What an app switches to: a profile or a saved picture.
 pub fn target_menu(owner: H, at: RECT, app: &str, profiles: &[String], saved: &[kraken::settings::Saved]) -> Option<kraken::settings::Target> {
     use kraken::settings::Target;
-    let mut m = vec![grey(format!("While {app} runs, switch to:"))];
+    let mut m = vec![gray(format!("While {app} runs, switch to:"))];
     m.extend(profiles.iter().enumerate().map(|(i, p)| item(100 + i, format!("Profile: {p}"))));
     if !profiles.is_empty() && !saved.is_empty() { m.push(Entry::Sep); }
     m.extend(saved.iter().enumerate().map(|(i, s)| item(1000 + i, format!("Picture: {}", s.path.rsplit(['\\', '/']).next().unwrap_or(&s.path)))));
@@ -594,7 +594,7 @@ pub fn mode_menu(owner: H, at: RECT, now: SpeedMode) -> Option<SpeedMode> {
 /// What to add to the gallery: 1 for a file, 2 for a web page.
 pub fn add_menu(owner: H, at: RECT) -> usize { menu_at(owner, vec![item(1, "GIF, Image or Video\u{2026}"), item(2, "Web Page\u{2026}")], at) }
 
-/// Windows' own colour window.
+/// Windows' own color window.
 pub fn pick_color(owner: H, color: u32) -> Option<u32> {
     thread_local! { static CUSTOM: std::cell::Cell<[u32; 16]> = const { std::cell::Cell::new([0xFFFFFF; 16]) }; }
     let swap = |c: u32| c >> 16 & 255 | c & 0xFF00 | (c & 255) << 16;
@@ -605,7 +605,7 @@ pub fn pick_color(owner: H, color: u32) -> Option<u32> {
         c.owner = owner;
         c.rgb = swap(color);
         c.custom = custom.as_mut_ptr();
-        c.flags = 1 | 2; // start with this colour, fully open
+        c.flags = 1 | 2; // start with this color, fully open
         let ok = ChooseColorW(&mut c) != 0;
         CUSTOM.with(|k| k.set(custom));
         ok.then(|| swap(c.rgb))

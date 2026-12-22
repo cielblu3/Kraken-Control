@@ -205,7 +205,7 @@ impl Ed {
             }
         }
         *y += 5.0 * 86.0 + 4.0;
-        self.note_at(x, y, w, "Click to put one in the centre, or drag it onto the screen.");
+        self.note_at(x, y, w, "Click to put one in the center, or drag it onto the screen.");
     }
 
     /// The small drawing on a tile of the Add panel, 60 by 34.
@@ -414,13 +414,13 @@ impl Ed {
 
     fn themes_panel(&mut self, x: f32, y: &mut f32, w: f32) {
         self.heading(x, y, w, "Themes");
-        let mut on = self.recolour;
-        if self.ui.checkbox(THEME - 1, x, *y, "Recolour the whole layout", &mut on).0 { self.recolour = on; }
+        let mut on = self.recolor;
+        if self.ui.checkbox(THEME - 1, x, *y, "Recolor the whole layout", &mut on).0 { self.recolor = on; }
         *y += 34.0;
         for (n, (_, name, t)) in model::THEMES.iter().enumerate() {
             let r = rc(x, *y, w, 44.0);
             let id = THEME + n as u32;
-            if self.ui.press(id, r) { self.theme = n; if self.recolour { self.apply_theme(n); } self.redraw(); }
+            if self.ui.press(id, r) { self.theme = n; if self.recolor { self.apply_theme(n); } self.redraw(); }
             if self.ui.draws(r) {
                 let chosen = self.theme == n;
                 let lit = self.ui.hover(id, r);
@@ -436,6 +436,6 @@ impl Ed {
             }
             *y += 50.0;
         }
-        self.note_at(x, y, w, "New elements take the colours of the theme chosen here.");
+        self.note_at(x, y, w, "New elements take the colors of the theme chosen here.");
     }
 }

@@ -75,7 +75,7 @@ const LIGHT_FASTEST: Duration = Duration::from_millis(33);
 const LIGHT_LOG: Duration = Duration::from_secs(60);
 // A screen upload disturbs the ring for a moment, so the lights are repeated for a while.
 const REPAINT_TIME: Duration = Duration::from_secs(8);
-// Colours are stored once they stop changing, and shown again now and then: others saw single
+// Colors are stored once they stop changing, and shown again now and then: others saw single
 // LEDs of this cooler turn green after a while.
 const STORE_DELAY: Duration = Duration::from_millis(600);
 const REFRESH: Duration = Duration::from_secs(10);
@@ -91,7 +91,7 @@ const HUB_RETRY: Duration = Duration::from_secs(5);
 /// The shortest time between two pictures of a web page; the page decides how often they come.
 const FRAME_GAP: Duration = Duration::from_millis(12);
 const FRAME_REPEAT: Duration = Duration::from_secs(1);
-/// Frames above this size are sent with fewer colours. Others measured up to 390 KB.
+/// Frames above this size are sent with fewer colors. Others measured up to 390 KB.
 const FRAME_TARGET: usize = 450 * 1024;
 
 /// Held while the converted image is read or replaced.
@@ -222,7 +222,7 @@ struct Run {
     hub_lights: bool,
     /// Lighting is on its way to the hub.
     hub_busy: bool,
-    /// The colours Temperature Colour last sent to the hub, and when to look again.
+    /// The colors Temperature Color last sent to the hub, and when to look again.
     hub_heat: Option<([u32; 2], Instant)>,
     read_cpu: Box<dyn FnMut() -> Reading>,
     gpu: gpu::Monitor,
@@ -374,7 +374,7 @@ impl Run {
             self.hub_heat = [&inner, &outer].into_iter().find(|l| l.mode == Mode::Temperature).map(|_| ([&inner, &outer].map(|l| heat_of(l, temps)), Instant::now() + SECOND));
             if let Some(h) = self.hub.as_mut() { h.queue_light(&inner, &outer, temps); self.hub_busy = true; }
         }
-        // Temperature Colour is sent again once the colour has changed enough to see.
+        // Temperature Color is sent again once the color has changed enough to see.
         if let Some((sent, due)) = self.hub_heat.filter(|_| !self.hub_busy && self.hub.is_some()) {
             if Instant::now() >= due {
                 let lights = self.shared.0.lock().unwrap().lights.clone();
@@ -575,7 +575,7 @@ impl Run {
         if todo & LIGHTS != 0 { self.next_lights = Some(Instant::now()); self.store = Store::At(Instant::now() + STORE_DELAY); }
         let panel = todo & PANEL != 0 && (b >= 0 || o >= 0);
         let media = screen.filter(|&k| todo & MEDIA != 0 && k != LcdKind::None);
-        // The cooler shows the stored colours when the screen changes, so store the current ones first.
+        // The cooler shows the stored colors when the screen changes, so store the current ones first.
         if panel || media.is_some() { self.store = Store::BeforeScreen; self.lights(d)?; }
         if panel { d.set_screen(if b >= 0 { b } else { d.brightness }, if o >= 0 { o } else { d.orientation })?; }
         if let Some(kind) = media.filter(|&k| k != LcdKind::Web) {
@@ -645,7 +645,7 @@ impl Run {
             self.light_missed += 1;
             self.light_gap = (self.light_gap * 2).min(LIGHT_INTERVAL);
         } else {
-            // Back towards the fastest rate, a little at a time.
+            // Back toward the fastest rate, a little at a time.
             self.light_gap = self.light_gap.saturating_sub(Duration::from_millis(5)).max(LIGHT_FASTEST);
         }
         let since = self.light_logged.elapsed();
@@ -659,5 +659,5 @@ impl Run {
 
 fn heat_of(l: &Light, temps: [Option<f64>; 3]) -> u32 { if l.mode == Mode::Temperature { temps[l.source as usize].map_or(0, light::heat) } else { 0 } }
 
-/// Two colours differ enough to see.
+/// Two colors differ enough to see.
 fn far(a: u32, b: u32) -> bool { [16, 8, 0].iter().any(|s| (a >> s & 255).abs_diff(b >> s & 255) >= 6) }

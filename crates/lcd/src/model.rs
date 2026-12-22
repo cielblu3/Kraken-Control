@@ -44,7 +44,7 @@ pub const ICONS: [(&str, &str, &str); 12] = [
 ];
 pub fn icon(key: &str) -> Option<&'static str> { ICONS.iter().find(|i| i.0 == key).map(|i| i.2) }
 
-/// Colour themes: key, name, then accent, accent2, text, muted, track, bg, bg2.
+/// Color themes: key, name, then accent, accent2, text, muted, track, bg, bg2.
 pub const THEMES: [(&str, &str, [&str; 7]); 7] = [
     ("ice", "Ice", ["#4fd1e8", "#9a7cf0", "#ffffff", "#8c959f", "#23282f", "#05080b", "#0d2233"]),
     ("ember", "Ember", ["#ff7a3d", "#ffcc33", "#fff4e6", "#b9937f", "#2c1f19", "#100604", "#3a1208"]),
@@ -94,7 +94,7 @@ const fn text(k: &'static str, def: &'static str, name: &'static str, max: usize
 const fn pick(k: &'static str, def: PV, name: &'static str, opts: &'static [(PV, &'static str)]) -> Field { f(k, T::Pick { def, opts }, name) }
 
 pub const WEIGHTS: &[(PV, &str)] = &[(PV::N(300.0), "Light"), (PV::N(400.0), "Regular"), (PV::N(600.0), "Semibold"), (PV::N(700.0), "Bold"), (PV::N(900.0), "Black")];
-pub const ALIGNS: &[(PV, &str)] = &[(PV::S("left"), "Left"), (PV::S("center"), "Centre"), (PV::S("right"), "Right")];
+pub const ALIGNS: &[(PV, &str)] = &[(PV::S("left"), "Left"), (PV::S("center"), "Center"), (PV::S("right"), "Right")];
 pub const ANIMS: &[(PV, &str)] = &[(PV::S("none"), "None"), (PV::S("pulse"), "Pulse"), (PV::S("breathe"), "Breathe"), (PV::S("blink"), "Blink"), (PV::S("float"), "Float"), (PV::S("spin"), "Spin"), (PV::S("sway"), "Sway")];
 const FLIPS: &[(PV, &str)] = &[(PV::S("none"), "None"), (PV::S("h"), "Left to Right"), (PV::S("v"), "Top to Bottom"), (PV::S("both"), "Both")];
 const BLENDS: &[(PV, &str)] = &[(PV::S("normal"), "Normal"), (PV::S("screen"), "Screen"), (PV::S("lighten"), "Lighten"), (PV::S("overlay"), "Overlay"), (PV::S("multiply"), "Multiply"), (PV::S("difference"), "Difference")];
@@ -105,7 +105,7 @@ pub const GAUGE_STYLES: &[(PV, &str)] = &[(PV::S("arc"), "Arc"), (PV::S("ring"),
 const GAUGE_LABEL_POS: &[(PV, &str)] = &[(PV::S("below"), "Below the Value"), (PV::S("above"), "Above the Value")];
 const SMOOTHS: &[(PV, &str)] = &[(PV::S("off"), "Off"), (PV::S("curve"), "Curved"), (PV::S("soft"), "Curved and Calm"), (PV::S("calmest"), "Calmest")];
 pub const SHAPES: &[(PV, &str)] = &[(PV::S("rect"), "Rectangle"), (PV::S("ellipse"), "Circle or Oval"), (PV::S("ring"), "Ring"), (PV::S("line"), "Line")];
-const BG_TYPES: &[(PV, &str)] = &[(PV::S("color"), "Colour"), (PV::S("gradient"), "Gradient"), (PV::S("media"), "Picture, GIF or Video"), (PV::S("slides"), "Slideshow")];
+const BG_TYPES: &[(PV, &str)] = &[(PV::S("color"), "Color"), (PV::S("gradient"), "Gradient"), (PV::S("media"), "Picture, GIF or Video"), (PV::S("slides"), "Slideshow")];
 const FITS: &[(PV, &str)] = &[(PV::S("cover"), "Fill"), (PV::S("contain"), "Fit Whole"), (PV::S("stretch"), "Stretch")];
 
 fn is_temp(e: &Element) -> bool { sensor(e.s("sensor")).is_some_and(|s| s.unit == "°C") }
@@ -126,19 +126,19 @@ fn text_style(font: &'static str, weight: f64, col: &'static str) -> Vec<Field> 
         f("font", T::Font(font), "Font").g("Style"), pick("weight", PV::N(weight), "Weight", WEIGHTS).g("Style"),
         boolean("italic", false, "Italic").g("Style"), boolean("upper", false, "Capitals").g("Style"),
         num("spacing", 0.0, "Letter Spacing", -0.1, 0.6, 0.01).g("Style"), num("lineHeight", 1.05, "Line Height", 0.6, 2.5, 0.05).g("Style"),
-        color("color", col, "Colour").g("Style"), boolean("gradient", false, "Gradient").g("Style"),
-        color("color2", "#4fd1e8", "Second Colour").g("Style").when(|e| e.b("gradient")),
+        color("color", col, "Color").g("Style"), boolean("gradient", false, "Gradient").g("Style"),
+        color("color2", "#4fd1e8", "Second Color").g("Style").when(|e| e.b("gradient")),
         num("gradAngle", 180.0, "Gradient Angle", 0.0, 360.0, 5.0).g("Style").when(|e| e.b("gradient")),
-        num("outline", 0.0, "Outline", 0.0, 0.1, 0.005).g("Style"), color("outlineColor", "#000000", "Outline Colour").g("Style").when(|e| e.n("outline") > 0.0),
+        num("outline", 0.0, "Outline", 0.0, 0.1, 0.005).g("Style"), color("outlineColor", "#000000", "Outline Color").g("Style").when(|e| e.n("outline") > 0.0),
     ]
 }
 
 fn more() -> Vec<Field> {
     let shadow = |e: &Element| e.b("shadow");
     vec![
-        num("glow", 0.0, "Glow", 0.0, 1.0, 0.05).g("Effects"), color("glowColor", "#4fd1e8", "Glow Colour").g("Effects").when(|e| e.n("glow") > 0.0),
+        num("glow", 0.0, "Glow", 0.0, 1.0, 0.05).g("Effects"), color("glowColor", "#4fd1e8", "Glow Color").g("Effects").when(|e| e.n("glow") > 0.0),
         boolean("shadow", false, "Shadow").g("Effects"),
-        color("shadowColor", "#000000", "Shadow Colour").g("Effects").when(shadow),
+        color("shadowColor", "#000000", "Shadow Color").g("Effects").when(shadow),
         num("shadowBlur", 0.3, "Shadow Blur", 0.0, 1.0, 0.05).g("Effects").when(shadow),
         num("shadowX", 0.0, "Shadow Across", -0.5, 0.5, 0.01).g("Effects").when(shadow),
         num("shadowY", 0.06, "Shadow Down", -0.5, 0.5, 0.01).g("Effects").when(shadow),
@@ -156,7 +156,7 @@ fn panel() -> Vec<Field> {
     let on = |e: &Element| e.b("panel");
     vec![
         boolean("panel", false, "Background Panel").g("Panel"),
-        color("panelColor", "#000000", "Colour").g("Panel").when(on),
+        color("panelColor", "#000000", "Color").g("Panel").when(on),
         num("panelOpacity", 0.45, "Opacity", 0.05, 1.0, 0.05).g("Panel").when(on),
         num("panelRadius", 0.25, "Corners", 0.0, 1.0, 0.05).g("Panel").when(on),
         num("panelPad", 0.25, "Padding", 0.0, 1.0, 0.05).g("Panel").when(on),
@@ -166,9 +166,9 @@ fn panel() -> Vec<Field> {
 
 fn warn() -> Vec<Field> {
     vec![
-        boolean("warn", false, "Warning Colour").g("Warning"),
+        boolean("warn", false, "Warning Color").g("Warning"),
         num("warnAt", 80.0, "From", -100.0, 100000.0, 1.0).g("Warning").when(|e| e.b("warn")),
-        color("warnColor", "#ff4d4d", "Colour").g("Warning").when(|e| e.b("warn")),
+        color("warnColor", "#ff4d4d", "Color").g("Warning").when(|e| e.b("warn")),
     ]
 }
 
@@ -184,8 +184,8 @@ fn fields_for(kind: &str) -> Vec<Field> {
             v.extend([
                 f("sensor", T::Sensor("cpu.temp"), "Reading"), boolean("unit", true, "Show Unit"),
                 num("unitSize", 1.0, "Unit Size", 0.2, 2.0, 0.05).when(|e| e.b("unit")), unit(),
-                boolean("unitOwn", false, "Own Colour for the Unit").when(|e| e.b("unit")),
-                color("unitColor", "#8c959f", "Unit Colour").when(|e| e.b("unit") && e.b("unitOwn")),
+                boolean("unitOwn", false, "Own Color for the Unit").when(|e| e.b("unit")),
+                color("unitColor", "#8c959f", "Unit Color").when(|e| e.b("unit") && e.b("unitOwn")),
                 int("decimals", 0.0, "Decimals", 0.0, 2.0),
                 text("prefix", "", "Text Before", 20), text("suffix", "", "Text After", 20),
                 pick("align", PV::S("center"), "Align", ALIGNS),
@@ -193,7 +193,7 @@ fn fields_for(kind: &str) -> Vec<Field> {
                 pick("labelPos", PV::S("above"), "Position", LABEL_POS).g("Label").when(has_label),
                 num("labelSize", 0.38, "Size", 0.1, 1.5, 0.01).g("Label").when(has_label),
                 pick("labelWeight", PV::N(600.0), "Weight", WEIGHTS).g("Label").when(has_label),
-                color("labelColor", "#8c959f", "Colour").g("Label").when(has_label),
+                color("labelColor", "#8c959f", "Color").g("Label").when(has_label),
             ]);
             v.extend(text_style("Bahnschrift", 700.0, "#ffffff"));
             v.extend(warn());
@@ -209,25 +209,25 @@ fn fields_for(kind: &str) -> Vec<Field> {
                 boolean("value", true, "Show Value"), boolean("unit", true, "Show Unit").when(|e| e.b("value")), unit(), int("decimals", 0.0, "Decimals", 0.0, 2.0),
                 text("label", "CPU", "Label", 40),
                 pick("labelPos", PV::S("below"), "Label Position", GAUGE_LABEL_POS).when(|e| has_label(e) && e.s("style") != "bar"),
-                boolean("unitOwn", false, "Own Colour for the Unit").g("Text").when(|e| e.b("value") && e.b("unit")),
-                color("unitColor", "#8c959f", "Unit Colour").g("Text").when(|e| e.b("value") && e.b("unit") && e.b("unitOwn")),
+                boolean("unitOwn", false, "Own Color for the Unit").g("Text").when(|e| e.b("value") && e.b("unit")),
+                color("unitColor", "#8c959f", "Unit Color").g("Text").when(|e| e.b("value") && e.b("unit") && e.b("unitOwn")),
                 num("unitSize", 1.0, "Unit Size", 0.3, 2.0, 0.05).g("Text").when(|e| e.b("value") && e.b("unit")),
-                color("textColor", "#ffffff", "Value Colour").g("Text"), f("font", T::Font("Bahnschrift"), "Font").g("Text"),
+                color("textColor", "#ffffff", "Value Color").g("Text"), f("font", T::Font("Bahnschrift"), "Font").g("Text"),
                 num("valueSize", 1.0, "Value Size", 0.3, 3.0, 0.05).g("Text").when(|e| e.b("value")),
                 pick("valueWeight", PV::N(700.0), "Value Weight", WEIGHTS).g("Text").when(|e| e.b("value")),
                 num("labelSize", 1.0, "Label Size", 0.3, 4.0, 0.05).g("Text").when(has_label),
-                color("labelColor", "#ffffff", "Label Colour").g("Text").when(has_label),
+                color("labelColor", "#ffffff", "Label Color").g("Text").when(has_label),
                 num("labelOpacity", 0.7, "Label Opacity", 0.1, 1.0, 0.05).g("Text").when(has_label),
-                color("color", "#4fd1e8", "Colour").g("Look"),
-                boolean("heat", true, "Hotter Colour Near the Top").g("Look"),
-                color("color2", "#f0a35e", "Hot Colour").g("Look").when(|e| e.b("heat")),
+                color("color", "#4fd1e8", "Color").g("Look"),
+                boolean("heat", true, "Hotter Color Near the Top").g("Look"),
+                color("color2", "#f0a35e", "Hot Color").g("Look").when(|e| e.b("heat")),
                 color("track", "#23282f", "Track").g("Look"),
                 num("trackOpacity", 1.0, "Track Opacity", 0.0, 1.0, 0.05).g("Look"),
                 num("thickness", 0.09, "Thickness", 0.02, 0.5, 0.01).g("Look"),
                 boolean("round", true, "Round Ends").g("Look"),
                 int("ticks", 0.0, "Tick Marks", 0.0, 30.0).g("Look").when(circular),
                 boolean("needle", false, "Needle").g("Look").when(circular),
-                color("needleColor", "#ffffff", "Needle Colour").g("Look").when(|e| e.b("needle") && circular(e)),
+                color("needleColor", "#ffffff", "Needle Color").g("Look").when(|e| e.b("needle") && circular(e)),
             ]);
             v.extend(warn());
             v.extend(panel());
@@ -240,11 +240,11 @@ fn fields_for(kind: &str) -> Vec<Field> {
                 boolean("auto", true, "Fit to the Readings"),
                 num("min", 0.0, "Lowest", -1000.0, 100000.0, 1.0).when(|e| !e.b("auto")), num("max", 100.0, "Highest", -1000.0, 100000.0, 1.0).when(|e| !e.b("auto")),
                 boolean("value", true, "Show Value"), text("label", "CPU", "Label", 40), unit(), int("decimals", 0.0, "Decimals", 0.0, 2.0),
-                color("color", "#4fd1e8", "Line Colour").g("Look"), boolean("fill", true, "Fill Under the Line").g("Look"),
+                color("color", "#4fd1e8", "Line Color").g("Look"), boolean("fill", true, "Fill Under the Line").g("Look"),
                 num("fillOpacity", 0.45, "Fill Opacity", 0.05, 1.0, 0.05).g("Look").when(|e| e.b("fill")), boolean("grid", false, "Grid Lines").g("Look"),
                 num("textSize", 1.0, "Text Size", 0.5, 3.0, 0.05).g("Look").when(|e| e.b("value") || has_label(e)),
                 num("thickness", 0.012, "Line Width", 0.002, 0.06, 0.001).g("Look"), num("aspect", 2.4, "Width : Height", 0.5, 12.0, 0.1).g("Look"),
-                color("textColor", "#ffffff", "Text Colour").g("Look"), f("font", T::Font("Bahnschrift"), "Font").g("Look"),
+                color("textColor", "#ffffff", "Text Color").g("Look"), f("font", T::Font("Bahnschrift"), "Font").g("Look"),
             ]);
             v.extend(warn());
             v.extend(panel());
@@ -265,22 +265,22 @@ fn fields_for(kind: &str) -> Vec<Field> {
             v.extend([
                 pick("shape", PV::S("rect"), "Shape", SHAPES),
                 num("aspect", 1.6, "Width : Height", 0.1, 12.0, 0.05).when(|e| e.s("shape") != "line"),
-                color("color", "#4fd1e8", "Colour"), boolean("gradient", false, "Gradient").when(|e| e.s("shape") != "ring"),
-                color("color2", "#9a7cf0", "Second Colour").when(|e| e.b("gradient") && e.s("shape") != "ring"),
+                color("color", "#4fd1e8", "Color"), boolean("gradient", false, "Gradient").when(|e| e.s("shape") != "ring"),
+                color("color2", "#9a7cf0", "Second Color").when(|e| e.b("gradient") && e.s("shape") != "ring"),
                 num("angle", 135.0, "Angle", 0.0, 360.0, 5.0).when(|e| e.b("gradient") && e.s("shape") != "ring"),
                 num("radius", 0.15, "Corners", 0.0, 0.5, 0.01).when(|e| e.s("shape") == "rect"),
                 num("border", 0.0, "Line Width", 0.0, 0.2, 0.005),
-                color("borderColor", "#ffffff", "Line Colour").when(|e| e.n("border") > 0.0 && e.s("shape") != "ring" && e.s("shape") != "line"),
+                color("borderColor", "#ffffff", "Line Color").when(|e| e.n("border") > 0.0 && e.s("shape") != "ring" && e.s("shape") != "line"),
             ]);
         }
         "icon" => {
-            v.extend([f("icon", T::Icon("cpu"), "Icon"), color("color", "#4fd1e8", "Colour"), num("stroke", 1.8, "Line Width", 0.8, 3.5, 0.1)]);
+            v.extend([f("icon", T::Icon("cpu"), "Icon"), color("color", "#4fd1e8", "Color"), num("stroke", 1.8, "Line Width", 0.8, 3.5, 0.1)]);
         }
         "image" => {
             v.extend([
                 f("src", T::Media, "Picture"), num("radius", 0.0, "Corners", 0.0, 0.5, 0.01), boolean("round", false, "Cut to a Circle"),
-                num("border", 0.0, "Border", 0.0, 0.1, 0.005), color("borderColor", "#ffffff", "Border Colour").when(|e| e.n("border") > 0.0),
-                num("saturate", 1.0, "Colour Strength", 0.0, 2.0, 0.05), num("bright", 1.0, "Brightness", 0.2, 2.0, 0.05),
+                num("border", 0.0, "Border", 0.0, 0.1, 0.005), color("borderColor", "#ffffff", "Border Color").when(|e| e.n("border") > 0.0),
+                num("saturate", 1.0, "Color Strength", 0.0, 2.0, 0.05), num("bright", 1.0, "Brightness", 0.2, 2.0, 0.05),
             ]);
         }
         _ => {}
@@ -304,7 +304,7 @@ pub fn background_fields() -> &'static [Field] {
         let picture = |b: &Element| matches!(b.s("type"), "media" | "slides");
         vec![
             pick("type", PV::S("color"), "Type", BG_TYPES),
-            color("color", "#000000", "Colour"), color("color2", "#0d2233", "Second Colour").when(|b| b.s("type") == "gradient"),
+            color("color", "#000000", "Color"), color("color2", "#0d2233", "Second Color").when(|b| b.s("type") == "gradient"),
             boolean("radial", false, "Round Gradient").when(|b| b.s("type") == "gradient"),
             num("angle", 160.0, "Angle", 0.0, 360.0, 5.0).when(|b| b.s("type") == "gradient" && !b.b("radial")),
             f("media", T::Media, "Picture").when(|b| b.s("type") == "media"),
@@ -443,7 +443,7 @@ pub fn normalize(raw: &Json) -> Layout {
         let put = |src: &mut Vec<(String, Json)>, k: &str, v: Json| { src.retain(|(key, _)| key != k); src.push((k.to_string(), v)); };
         // Version 1 had bold instead of a weight.
         if !has(&src, "weight") { if let Some(Json::Bool(bold)) = get(&src, "bold") { put(&mut src, "weight", Json::Num(if bold { 700.0 } else { 400.0 })); } }
-        // Before 2.7.3 a gauge's label took the text colour.
+        // Before 2.7.3 a gauge's label took the text color.
         if kind == "gauge" && !has(&src, "labelColor") { if let Some(Json::Str(c)) = get(&src, "textColor") { if is_color(&c) { put(&mut src, "labelColor", Json::Str(c)); } } }
         let style = get(&src, "style").and_then(|s| s.as_str().map(String::from)).unwrap_or_default();
         // Before version 3 a gauge's size was its ring; now it is its digits, as for a Number.

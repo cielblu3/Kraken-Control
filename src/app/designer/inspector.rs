@@ -22,7 +22,7 @@ const TIPS: [(&str, &str); 5] = [
 ];
 
 const ALIGNS: [(&str, &str, &str); 8] = [
-    ("left", "Left", r#"<path d="M4 3v18M8 7h10M8 12h6M8 17h12"/>"#), ("centre", "Centre", r#"<path d="M12 3v18M6 7h12M8 12h8M5 17h14"/>"#),
+    ("left", "Left", r#"<path d="M4 3v18M8 7h10M8 12h6M8 17h12"/>"#), ("center", "Center", r#"<path d="M12 3v18M6 7h12M8 12h8M5 17h14"/>"#),
     ("right", "Right", r#"<path d="M20 3v18M6 7h10M10 12h6M4 17h12"/>"#), ("top", "Top", r#"<path d="M3 4h18M7 8v10M12 8v6M17 8v12"/>"#),
     ("middle", "Middle", r#"<path d="M3 12h18M7 6v12M12 8v8M17 5v14"/>"#), ("bottom", "Bottom", r#"<path d="M3 20h18M7 6v10M12 10v6M17 4v12"/>"#),
     ("across", "Space Evenly Across", r#"<path d="M4 4v16M20 4v16M9 8h2v8H9zM13 8h2v8h-2z"/>"#), ("down", "Space Evenly Down", r#"<path d="M4 4h16M4 20h16M8 9v2h8V9zM8 13v2h8v-2z"/>"#),
@@ -195,7 +195,7 @@ impl Ed {
         } else if self.r.try_anim.is_some() { self.r.try_anim = None; self.stage_dirty = true; }
         let mut group = "";
         let mut open = true;
-        let titles = |g: &str| match g { "Visibility" => "Show Only When", "Warning" => "Warning Colour", g => g }.to_string();
+        let titles = |g: &str| match g { "Visibility" => "Show Only When", "Warning" => "Warning Color", g => g }.to_string();
         let all = model::fields(kind);
         for f in fields {
             if tab_of(kind, f) != self.tab || f.k == "anim" { continue; }

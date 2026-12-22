@@ -28,7 +28,7 @@ static PAUSED: AtomicBool = AtomicBool::new(false);
 
 /// At most this many pictures a second, below the 10 the web page path keeps to by default.
 const MOST_PER_SECOND: u64 = 10;
-/// Frames are kept as 16-bit colours, up to this much memory.
+/// Frames are kept as 16-bit colors, up to this much memory.
 const MOST_MEMORY: usize = 24 << 20;
 
 /// Starts drawing over the picture, or keeps going when it already does.
@@ -97,7 +97,7 @@ pub fn draw_stats(c: &mut Canvas, x: f32, y: f32, size: f32) {
 pub fn gpu(t: Option<f64>) { VALUES.lock().unwrap().gpu = t; }
 
 fn run(path: &str, area: Option<Area>, fill: bool, turns: i32, frames: &Frames, stop: &AtomicBool, gpu: &Monitor) -> Result<(), String> {
-    // The picture's frames at the screen's size, kept as 16-bit colours.
+    // The picture's frames at the screen's size, kept as 16-bit colors.
     let alone = path.is_empty();
     let (pictures, delays) = if alone { (vec![vec![0u16; LCD_SIZE * LCD_SIZE]], vec![Duration::from_secs(1)]) } else {
         let m = MediaFile::open(std::path::Path::new(path))?;
@@ -108,7 +108,7 @@ fn run(path: &str, area: Option<Area>, fill: bool, turns: i32, frames: &Frames, 
         for (i, d) in m.delays.chunks(step).enumerate() {
             if stop.load(Ordering::Relaxed) { return Ok(()); }
             m.render(i * step, LCD_SIZE, area, 0, &mut px);
-            // Not dithered: the live format packs runs of the same colour, and dots would make each picture too big.
+            // Not dithered: the live format packs runs of the same color, and dots would make each picture too big.
             pictures.push(px.iter().map(|p| (p >> 8 & 0xF800 | p >> 5 & 0x7E0 | p >> 3 & 0x1F) as u16).collect::<Vec<u16>>());
             delays.push(Duration::from_millis(d.iter().sum::<u32>().max(2) as u64 * 10));
         }
