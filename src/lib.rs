@@ -2,6 +2,7 @@
 //! Uses nothing but Windows itself and the Rust standard library.
 
 pub mod area;
+pub mod audio;
 pub mod cpu;
 pub mod curve;
 pub mod deepcool;

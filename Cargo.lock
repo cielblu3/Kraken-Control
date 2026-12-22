@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "kraken"
-version = "3.4.0"
+version = "3.5.0-alpha.1"
 dependencies = [
  "kraken-lcd",
 ]

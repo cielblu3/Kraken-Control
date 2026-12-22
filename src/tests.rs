@@ -1330,6 +1330,18 @@ fn nzxt_reports() {
 }
 
 #[test]
+fn audio_settings() {
+    let mut s = Settings::default();
+    assert!(!s.audio.on && s.audio.back, "off until somebody turns it on");
+    assert_eq!(Settings::parse(&s.text()).unwrap(), s);
+    s.audio = crate::audio::Options { on: true, back: false, microphone: true };
+    s.audio_before = [Some("{0.0.0.00000000}.{a&\"b}".into()), None];
+    assert_eq!(Settings::parse(&s.text()).unwrap(), s);
+    let old = Settings::parse("<AppSettings></AppSettings>").unwrap();
+    assert_eq!(old.audio, Settings::default().audio, "a file from an earlier version");
+}
+
+#[test]
 fn glow_settings() {
     let mut s = Settings::default();
     let t = Settings::parse(&s.text()).unwrap();

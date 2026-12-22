@@ -419,6 +419,7 @@ on_demand! { "ole32.dll";
     fn CoCreateInstance(clsid: *const GUID, outer: Ptr, ctx: u32, iid: *const GUID, out: *mut Ptr) -> i32;
     fn CoTaskMemAlloc(n: usize) -> Ptr;
     fn CoTaskMemFree(p: Ptr) -> ();
+    fn PropVariantClear(p: Ptr) -> i32;
 }
 
 #[repr(C)]

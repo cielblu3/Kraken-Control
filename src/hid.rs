@@ -85,6 +85,9 @@ impl Hid {
         Ok(d)
     }
 
+    /// The longest reports it sends and takes.
+    pub fn lengths(&self) -> (usize, usize) { (self.input.len(), self.output) }
+
     /// Waits for an operation started with `ov`. Bytes moved, or None on timeout.
     fn complete(&self, started: i32, ov: &mut OVERLAPPED, ms: u32) -> Result<Option<u32>, String> {
         const IO_PENDING: u32 = 997;

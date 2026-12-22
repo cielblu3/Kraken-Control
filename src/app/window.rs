@@ -48,14 +48,16 @@ const RING_BACK: u32 = 0x090B0D;
 
 /// The pages of the window, picked in its sidebar.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Home, Screen, Cooling, Lighting, Settings }
-const PAGES: [(Page, &str, Icon); 5] = [(Page::Home, "Home", Icon::Home), (Page::Screen, "Screen", Icon::Screen), (Page::Cooling, "Cooling", Icon::Cooling), (Page::Lighting, "Lighting", Icon::Lighting), (Page::Settings, "Settings", Icon::Settings)];
+pub enum Page { Home, Screen, Cooling, Lighting, Audio, Settings }
+const PAGES: [(Page, &str, Icon); 6] = [(Page::Home, "Home", Icon::Home), (Page::Screen, "Screen", Icon::Screen), (Page::Cooling, "Cooling", Icon::Cooling), (Page::Lighting, "Lighting", Icon::Lighting), (Page::Audio, "Audio", Icon::Audio), (Page::Settings, "Settings", Icon::Settings)];
 
 pub struct Win {
     pub hwnd: H,
     pub page: Page,
     pub ui: Ui,
     pub cam: bool,
+    /// Barracuda Switch, which this app took over from, is still running.
+    pub old_switch: bool,
     /// NZXT devices seen when the cooler was not found.
     pub products: Vec<String>,
     /// Places that show readings.
@@ -128,7 +130,7 @@ impl Win {
         unsafe { GetClientRect(hwnd, &mut r) };
         ui.c.resize(r.r, r.b);
         Win {
-            hwnd, page: Page::Home, ui, cam: false, products: vec![], live: vec![], scroll: 0.0, scroll_to: 0.0, gliding: None, fade: None, fade_soon: false, last_frame: std::time::Instant::now(), content: 0.0, view: Rc::default(), bar_grab: 0.0,
+            hwnd, page: Page::Home, ui, cam: false, old_switch: false, products: vec![], live: vec![], scroll: 0.0, scroll_to: 0.0, gliding: None, fade: None, fade_soon: false, last_frame: std::time::Instant::now(), content: 0.0, view: Rc::default(), bar_grab: 0.0,
             editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false, dark: false, edit: 0, light: 0, rings: pages::BOTH, slot: 0, light_at: Rc::default(), light_start: std::time::Instant::now(), filter: 0, thumbs: HashMap::new(), gone: vec![],
             report_label: "Copy Diagnostic Report", test_note: "", autostart: false, overlay: false, rules_at: RECT::default(), icons, tracking: false,
         }
@@ -374,6 +376,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         Page::Screen => pages::screen(a, &mut w, &mut act, at),
         Page::Cooling => pages::cooling(a, &mut w, &mut act, at),
         Page::Lighting => pages::lighting(a, &mut w, &mut act, at),
+        Page::Audio => pages::audio(a, &mut w, at),
         Page::Settings => pages::settings(a, &mut w, &mut act, at),
     } + 24.0;
     w.content = bottom - origin;

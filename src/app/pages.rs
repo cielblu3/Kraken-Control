@@ -1,4 +1,4 @@
-//! The five pages of the main window. Each draws itself at a place and returns its lower end.
+//! The six pages of the main window. Each draws itself at a place and returns its lower end.
 
 use super::*;
 use crate::History;
@@ -48,6 +48,11 @@ const FILL_ALL: u32 = 260;
 const CLEAR_ALL: u32 = 261;
 const LEDS: u32 = 262;
 const EFFECT: u32 = 270; // one for each of light::MODES
+
+const SOUND_ON: u32 = 580;
+const SOUND_BACK: u32 = 581;
+const SOUND_MIC: u32 = 582;
+const SOUND_NOW: u32 = 583;
 
 const AUTOSTART: u32 = 601;
 const KEEP: u32 = 602;
@@ -1319,6 +1324,62 @@ fn swatch(u: &mut Ui, id: u32, r: Rc, color: u32, on: bool) {
     if on { u.c.round(r, 10.0, TEXT, 1.0); u.c.round(r.grow(-2.0), 8.0, CARD, 1.0); } else if u.hot == id { u.c.round(r, 10.0, 0x3A424C, 1.0); }
     u.c.round(r.grow(-3.0), 7.0, color, 1.0);
     u.ring(id, r, 10.0);
+}
+
+// ---- Audio ------------------------------------------------------------------------
+
+/// Switching the sound to a headset when it turns on.
+pub fn audio(a: &mut App, w: &mut Win, at: Rc) -> f32 {
+    const ROW: f32 = 62.0;
+    let mut y = at.y + heading(&mut w.ui, at, "Audio", "Send the sound to your headset when it turns on.");
+    let old = w.old_switch;
+    let u = &mut w.ui;
+    let cw = at.w.min(640.0);
+    let (x, iw) = (at.x + 18.0, cw - 36.0);
+    let (on, s) = (a.settings.audio.on, a.sound.clone());
+    let (state, dot) = match (on, s.receiver, s.on) {
+        (false, ..) => ("Not in Use", IDLE_DOT),
+        (_, false, _) => ("Receiver Not Found", IDLE_DOT),
+        (_, _, Some(true)) => ("Headset On", ACCENT),
+        (_, _, Some(false)) => ("Headset Off", IDLE_DOT),
+        _ => ("Waiting for an Answer", IDLE_DOT),
+    };
+    let line = match (&s.output, on) {
+        (Some(o), _) => format!("Sound goes to {o}"),
+        (None, false) => "For the Barracuda X with its 2.4 GHz USB receiver".into(),
+        (None, true) if !s.receiver => "Plug in the headset's USB receiver".into(),
+        _ => "Windows has no sound device".into(),
+    };
+    let card = rc(at.x, y, cw, 74.0);
+    u.card(card);
+    u.label(rc(x, y + 14.0, iw - 190.0, 22.0), "Razer Barracuda X", Font::Heading, TEXT, Align::Left);
+    u.label(rc(x, y + 40.0, iw, 18.0), &line, Font::Fine, MUTED, Align::Left);
+    let sw = u.c.measure(state, Font::Fine, None).0 + 2.0;
+    u.label(rc(x + iw - sw, y + 14.0, sw, 22.0), state, Font::Fine, MUTED, Align::Left);
+    if u.draws(rc(x + iw - sw - 16.0, y + 14.0, 10.0, 22.0)) { u.c.disc(x + iw - sw - 11.0, y + 25.5, 3.5, dot); }
+    y = card.bottom() + 16.0;
+
+    let card = rc(at.x, y, cw, 4.0 + 3.0 * ROW);
+    u.card(card);
+    y += 2.0;
+    let mut o = a.settings.audio;
+    let rows = [(SOUND_ON, "Switch When the Headset Turns On", "Makes it the default device for sound, media and calls", &mut o.on),
+        (SOUND_BACK, "Switch Back When It Turns Off", "Goes back to the device that was used before", &mut o.back),
+        (SOUND_MIC, "Switch the Microphone Too", "Leave this off if you use a separate microphone", &mut o.microphone)];
+    for (i, (id, name, about, value)) in rows.into_iter().enumerate() {
+        if i > 0 && u.draws(rc(x, y, iw, 1.0)) { u.c.fill(rc(x, y, iw, 1.0), 0x20242B); }
+        u.setting(id, rc(x, y, iw, ROW), name, about, value);
+        y += ROW;
+    }
+    y = card.bottom() + 16.0;
+    if u.quiet_button(SOUND_NOW, rc(at.x, y, 190.0, 38.0), "Use the Headset Now") { a.tell_audio(kraken::audio::Order::UseHeadset); }
+    y += 38.0;
+    if o != a.settings.audio { a.settings.audio = o; a.audio_changed(); }
+    let mut notes = vec![];
+    if old { notes.push("Barracuda Switch is still running and does the same job. Exit it from its tray icon, and turn off its Start with Windows option.".to_string()); }
+    notes.extend(s.problem);
+    for n in notes { y += 14.0; y += u.note(at.x + 2.0, y, cw - 4.0, &n, WARN, Align::Left); }
+    y + 14.0 + u.note(at.x + 2.0, y + 14.0, cw - 4.0, "Works while Kraken Control runs, also in the tray. If the headset is not noticed, close Razer Synapse.", MUTED, Align::Left)
 }
 
 // ---- Settings ---------------------------------------------------------------------

@@ -26,6 +26,9 @@ pub fn processes() -> Vec<(u32, String)> {
 
 pub fn cam_running() -> bool { processes().iter().any(|p| p.1.to_uppercase().starts_with("NZXT CAM")) }
 
+/// The separate program that switched the sound to the headset before this app did.
+pub fn old_switch_running() -> bool { processes().iter().any(|p| p.1.eq_ignore_ascii_case("barracuda-switch.exe")) }
+
 /// Product ids of the NZXT devices Windows sees, such as "3012".
 pub fn nzxt_products() -> Vec<String> {
     let mut ids: Vec<String> = crate::usb::find_nzxt().iter().filter_map(|p| p.to_lowercase().split("pid_").nth(1)?.get(..4).map(String::from)).collect();
@@ -62,6 +65,7 @@ pub fn report() -> String {
     let _ = writeln!(s, "Other RGB devices: {}", list(crate::rgb::plugged().into_iter().map(|d| format!("{} ({})", d.name, d.id)).collect()));
     let _ = writeln!(s, "Memory: {}", list(crate::rgb::ram::installed().iter().map(|(p, k)| format!("{p} {k}").trim().to_string()).collect()));
     for l in crate::rgb::last() { let _ = writeln!(s, "  {l}"); }
+    let _ = writeln!(s, "Headset receivers: {}, Barracuda Switch running: {}", list(crate::hid::find(crate::audio::barracuda::VENDOR).iter().filter(|f| crate::audio::barracuda::is_receiver(f)).map(|f| format!("1532:{:04x}", f.product)).collect()), if old_switch_running() { "yes" } else { "no" });
     let _ = writeln!(s, "CPU temperature: {}{}\n\nLog:", cpu.temp.map_or("none. ".into(), |t| format!("{t:.1} °C, ")), cpu.detail);
     match std::fs::read(log_path()) {
         Ok(b) => {

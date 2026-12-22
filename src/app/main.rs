@@ -16,6 +16,7 @@ mod web;
 mod window;
 
 use kraken::area::Area;
+use kraken::audio::{self, Audio};
 use kraken::cpu::{self, Reading};
 use kraken::curve::{Channel, Speed, SpeedMode, TempSource};
 use kraken::device::{Device, LcdKind, Status};
@@ -63,6 +64,8 @@ pub enum Msg {
     Deep(deepcool::Event),
     /// From the keyboard's and the graphics card's lights.
     Glow(kraken::glow::Event),
+    /// From the thread that switches the sound to the headset.
+    Sound(audio::State),
     /// A newer version is out, by its tag.
     Update(String),
     /// A program was chosen to switch profiles for.
@@ -182,6 +185,9 @@ pub struct App {
     /// what it has or why it does not work, while this app runs it.
     glow: Glow,
     pub glow_plugged: [Option<String>; 2],
+    /// Switches the sound to the headset. None in the service, which has no sound of its own.
+    pub audio: Option<Audio>,
+    pub sound: audio::State,
     /// The devices in rgb that are plugged in.
     pub rgb: Vec<rgb::Device>,
     /// How each is doing, by Lit::index.
@@ -382,8 +388,16 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     let mut settings = Settings::load();
     // Web pages need a browser, which the service cannot run: it shows the liquid temperature instead.
     if headless() && settings.screen == LcdKind::Web && !layout::is_designer(&settings.web) { settings.screen = LcdKind::Temperature; }
+    let t = tell.clone();
+    let tell_sound = move |s| t.send(Msg::Sound(s));
+    let before = settings.audio_before.clone();
+    // The default sound device belongs to whoever is signed in, so the service leaves it alone.
+    let audio = if headless() { None } else if demo {
+        let sim = audio::Sim { by_itself: true, ..Default::default() };
+        Some(Audio::start(Box::new(sim.clone()), Box::new(sim), [None, None], tell_sound))
+    } else { Some(Audio::start(Box::new(audio::Usb::default()), Box::new(audio::sounds::Windows), before, tell_sound)) };
     let mut app = App {
-        host, worker, deep, deep_link: Link::Searching, hub_plugged: None, deep_detail: String::new(), glow, glow_plugged: [None, None], rgb: vec![], glow_state: vec![None, None], counted: vec![], simulated: if demo { rgb::simulated() } else { vec![] }, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
+        audio, sound: audio::State::default(), host, worker, deep, deep_link: Link::Searching, hub_plugged: None, deep_detail: String::new(), glow, glow_plugged: [None, None], rgb: vec![], glow_state: vec![None, None], counted: vec![], simulated: if demo { rgb::simulated() } else { vec![] }, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, gpu: monitor, gpu_now: None, gpu_missing: 0, cpu_name: String::new(), cpu_load: None, cpu_times: (0, 0), history: History::default(),
         layouts: vec![], layout_now: String::new(), thumb_due: None, preview_deep: false, panel_window: None, panel_closed: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
@@ -395,6 +409,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     app.send_speed(Channel::Pump);
     app.send_speed(Channel::Fan);
     app.send_lights();
+    app.send_audio();
     let s = &app.settings;
     if s.brightness >= 0 || s.orientation >= 0 { app.worker.set_panel(s.brightness, s.orientation); }
     web::set_frame_rate(s.web_fps);
@@ -912,6 +927,9 @@ impl App {
         self.save_soon();
         self.redraw();
     }
+    fn send_audio(&self) { self.tell_audio(audio::Order::Set(self.settings.audio)); }
+    pub fn tell_audio(&self, o: audio::Order) { if let Some(a) = &self.audio { a.send(o); } }
+    pub fn audio_changed(&self) { self.send_audio(); self.save_soon(); self.redraw(); }
     fn send_lights(&mut self) {
         self.look_after_others();
         let s = &self.settings;
@@ -1175,7 +1193,8 @@ impl App {
 
     pub fn check_cam(&mut self) {
         let cam = !self.demo && diag::cam_running();
-        if let Some(w) = &mut self.win { if w.cam != cam { w.cam = cam; self.redraw(); } }
+        let old = !self.demo && diag::old_switch_running();
+        if let Some(w) = &mut self.win { if (w.cam, w.old_switch) != (cam, old) { (w.cam, w.old_switch) = (cam, old); self.redraw(); } }
     }
 
     /// Leaves the web page, when the screen is to show something else.
@@ -1345,6 +1364,11 @@ impl App {
                     self.cpu_now = r;
                     self.live_soon();
                 },
+                Msg::Sound(s) => {
+                    if s.before != self.settings.audio_before { self.settings.audio_before = s.before.clone(); self.save_soon(); }
+                    self.sound = s;
+                    self.redraw();
+                }
                 Msg::Update(tag) => if tag != self.settings.update_skipped && self.settings.check_updates {
                     if self.win.is_none() && self.settings.show_tray && !self.update_told {
                         self.update_told = true;
@@ -1518,7 +1542,7 @@ unsafe extern "system" fn host_proc(h: H, msg: u32, w: usize, l: isize) -> isize
                 match w {
                     SAVE_TIMER => a.settings.save(),
                     LIVE_TIMER => a.show_live(),
-                    DEVICES_TIMER => { a.look_for_hub(); a.redraw(); }
+                    DEVICES_TIMER => { a.look_for_hub(); a.tell_audio(audio::Order::Look); a.redraw(); }
                     PUMP_TIMER => a.send_speed(Channel::Pump),
                     FAN_TIMER => a.send_speed(Channel::Fan),
                     APPS_TIMER => { a.check_apps(); a.arm_timers(); }
@@ -1532,7 +1556,7 @@ unsafe extern "system" fn host_proc(h: H, msg: u32, w: usize, l: isize) -> isize
                 Act::None
             });
         }
-        WM_POWERBROADCAST if w == RESUMED => with_app(|a| { a.worker.reconnect(); a.deep.reconnect(); a.glow.reconnect(); a.check_schedule(); Act::None }),
+        WM_POWERBROADCAST if w == RESUMED => with_app(|a| { a.worker.reconnect(); a.deep.reconnect(); a.glow.reconnect(); a.tell_audio(audio::Order::Look); a.check_schedule(); Act::None }),
         // Something was plugged in or out. Windows says so several times in a row.
         WM_DEVICECHANGE => { SetTimer(h, DEVICES_TIMER, 500, 0); return 1; }
         WM_ENDSESSION if w != 0 => perform(Act::Quit),

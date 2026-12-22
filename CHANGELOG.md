@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.5.0
+
+- **New Audio page, for the Razer Barracuda X** with its 2.4 GHz USB receiver: the headset becomes Windows' default sound device when it turns on, and the device from before comes back when it turns off. A device you pick by hand meanwhile is left alone. The microphone can follow too.
+- It is off until you check **Switch When the Headset Turns On**, and until then the app does not open the receiver. It works while Kraken Control runs, also in the tray. The service does not switch sound, because the default sound device belongs to whoever is signed in.
+- It takes the place of the separate Barracuda Switch program. The page says so if that is still running, as only one of them should do the job.
+
 ## 3.4.0
 
 - **Lights of other makers, with drivers from OpenRGB:** 178 Razer keyboards, mice, laptops and accessories; Corsair Lighting Node Core and Pro, Commander Pro, LS100, LT100, Obsidian 1000D and SPEC-OMEGA RGB; NZXT Hue 2, Smart Device V2, RGB & Fan Controller, RGB Controller and the lights of the Kraken X3.

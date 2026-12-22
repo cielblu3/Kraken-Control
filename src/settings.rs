@@ -21,6 +21,10 @@ pub struct Settings {
     pub card_light: Light,
     /// Devices of other makers whose lights this app has run.
     pub others: Vec<Other>,
+    /// Switching the sound to a headset. Not part of profiles.
+    pub audio: crate::audio::Options,
+    /// The sound devices to go back to, by Windows' ids.
+    pub audio_before: crate::audio::Before,
     pub ring_light: Light,
     pub fan_light: Light,
     /// The outer ring of fans on a Lian Li hub, when it is lit unlike the inner one.
@@ -152,7 +156,7 @@ pub const MAX_SAVED: usize = 12;
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            pump: Speed::default(), fan: Speed::default(), lian_li: false, keyboard: false, card: false, key_light: Light::default(), card_light: Light::default(), others: vec![], ring_light: Light::default(), fan_light: Light::default(), outer_light: None, lights_together: true,
+            pump: Speed::default(), fan: Speed::default(), lian_li: false, keyboard: false, card: false, key_light: Light::default(), card_light: Light::default(), others: vec![], audio: crate::audio::Options { on: false, back: true, microphone: false }, audio_before: [None, None], ring_light: Light::default(), fan_light: Light::default(), outer_light: None, lights_together: true,
             screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), pages: vec![], layout: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
             overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, screen_off: false, fahrenheit: false, check_updates: true, log: true, service: true, update_skipped: String::new(),
@@ -250,6 +254,9 @@ impl Settings {
         if self.lian_li { s.push_str("  <FanController>LianLi</FanController>\r\n"); }
         if self.keyboard { s.push_str("  <KeyboardLights>true</KeyboardLights>\r\n"); }
         if self.card { s.push_str("  <GraphicsCardLights>true</GraphicsCardLights>\r\n"); }
+        let _ = write!(s, "  <HeadsetSound On=\"{}\" Back=\"{}\" Microphone=\"{}\"", self.audio.on, self.audio.back, self.audio.microphone);
+        for (k, v) in ["OutputBefore", "MicrophoneBefore"].iter().zip(&self.audio_before) { if let Some(v) = v { let _ = write!(s, " {k}=\"{}\"", attribute(v)); } }
+        s.push_str(" />\r\n");
         for o in &self.others {
             let leds: Vec<String> = o.leds.iter().map(|n| n.to_string()).collect();
             let _ = write!(s, "  <OtherLights Id=\"{}\" On=\"{}\" Leds=\"{}\" />\r\n", attribute(&o.id), o.on, leds.join(" "));
@@ -316,6 +323,11 @@ impl Settings {
                     s.others[i].on = n.attribute("On") == Some("true");
                     s.others[i].leds = n.attribute("Leds").unwrap_or("").split_whitespace().filter_map(|v| v.parse().ok()).map(|v: usize| v.min(crate::rgb::corsair::MOST)).take(8).collect();
                 },
+                "HeadsetSound" => {
+                    let is = |k: &str| n.attribute(k) == Some("true");
+                    s.audio = crate::audio::Options { on: is("On"), back: is("Back"), microphone: is("Microphone") };
+                    s.audio_before = ["OutputBefore", "MicrophoneBefore"].map(|k| n.attribute(k).filter(|v| !v.is_empty()).map(String::from));
+                }
                 "GraphicsCardLights" => s.card = n.text == "true",
                 "LightsTogether" => s.lights_together = n.text == "true",
                 "Screen" => s.screen = pick(&n.text, &[LcdKind::None, LcdKind::Temperature, LcdKind::Stats, LcdKind::Static, LcdKind::Gif], s.screen),

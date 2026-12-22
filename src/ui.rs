@@ -442,7 +442,7 @@ impl Ui {
 
 /// The app's line drawings, on a grid of 24 by 24.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Icon { Home, Screen, Cooling, Lighting, Settings, Globe, Play, Picture, Layout, Power, More }
+pub enum Icon { Home, Screen, Cooling, Lighting, Audio, Settings, Globe, Play, Picture, Layout, Power, More }
 
 impl Icon {
     fn lines(self) -> Vec<Vec<(f32, f32)>> {
@@ -469,6 +469,7 @@ impl Icon {
                 bulb.extend([(15.4, 14.4), (15.0, 16.0), (9.0, 16.0)]);
                 vec![bulb, vec![(9.0, 18.5), (15.0, 18.5)], vec![(10.0, 21.0), (14.0, 21.0)]]
             }
+            Icon::Audio => vec![arc(12.0, 12.5, 8.5, 8.5, 180.0, 360.0), vec![(3.5, 12.5), (3.5, 19.5), (7.5, 19.5), (7.5, 13.5), (3.5, 13.5)], vec![(20.5, 12.5), (20.5, 19.5), (16.5, 19.5), (16.5, 13.5), (20.5, 13.5)]],
             Icon::Settings => vec![vec![(4.0, 7.0), (14.0, 7.0)], vec![(18.0, 7.0), (20.0, 7.0)], vec![(4.0, 17.0), (8.0, 17.0)], vec![(12.0, 17.0), (20.0, 17.0)], vec![(16.0, 5.0), (16.0, 9.0)], vec![(10.0, 15.0), (10.0, 19.0)]],
             Icon::Globe => vec![arc(12.0, 12.0, 9.0, 9.0, 0.0, 360.0), arc(12.0, 12.0, 4.0, 9.0, 0.0, 360.0), vec![(3.0, 12.0), (21.0, 12.0)]],
             Icon::Play => vec![vec![(8.0, 5.0), (19.0, 12.0), (8.0, 19.0), (8.0, 5.0)]],

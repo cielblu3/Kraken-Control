@@ -11,7 +11,7 @@ It also runs the screen of the **DeepCool LT360 Vision**, fans and lighting on a
 
 ## Features
 
-- **Five pages in a sidebar:** **Home** shows the screen live and all readings with a graph of the last minute; **Screen**, **Cooling** and **Lighting** set them up; **Settings** has the app's options, the screen schedule and the devices. The profiles are one click away under them.
+- **Six pages in a sidebar:** **Home** shows the screen live and all readings with a graph of the last minute; **Screen**, **Cooling** and **Lighting** set them up; **Audio** sends the sound to a headset; **Settings** has the app's options, the screen schedule and the devices. The profiles are one click away under them.
 - **Only connected devices are shown:** a device appears when it is plugged in and goes when it is unplugged.
 - **Gallery:** the GIFs, images, videos, web pages and LCD Designer layouts you used before stay on the **Screen** page with a small picture. Click one to put it on the screen.
 - **LCD screen:** show a GIF, an image, a video, the liquid temperature, or the CPU and GPU temperatures, with brightness and rotation.
@@ -33,6 +33,7 @@ It also runs the screen of the **DeepCool LT360 Vision**, fans and lighting on a
   - Sapphire NITRO+ RX 9070 XT: one color for the whole card with the simple effects, spectrum cycle, and External Source, which follows the card's RGB input.
   - Razer, Corsair and NZXT lighting devices, new and not tested yet, see below: the same effects as the Kraken's lights.
   - Everywhere: **Temperature Color**, from blue to red with the CPU, GPU or liquid temperature, and **Custom Paint**, a color for each LED.
+- **Headset sound:** a Razer Barracuda X becomes the default sound device when it turns on, and the one before comes back when it turns off. For the 2.4 GHz USB receivers `1532:054e` and `1532:0550`; the second has not been tested. Off until you check it on the **Audio** page.
 - **Runs in the background:** starts with Windows if you like, with or without a tray icon.
 - **Screen schedule:** dim the screen or turn it off at night, or turn it off when the PC is idle.
 - **Update check:** once a day, the app asks GitHub whether a newer version is out and offers to open its download page. It can be turned off in Settings.
