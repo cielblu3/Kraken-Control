@@ -18,6 +18,7 @@ pub mod lianli;
 pub mod light;
 pub mod media;
 pub mod paint;
+pub mod rgb;
 pub mod sapphire;
 pub mod sensor;
 pub mod service;

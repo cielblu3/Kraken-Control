@@ -5,7 +5,7 @@
 
 A small, unofficial replacement for NZXT CAM on Windows, for the **NZXT Kraken Elite V2** (Kraken Elite 2024, USB `1e71:3012`).
 It shows GIFs, images and web pages on the pump's screen and controls pump speed, fan speed and RGB lighting.
-It also runs the screen of the **DeepCool LT360 Vision**, fans and lighting on a **Lian Li UNI FAN** hub, and the lights of **Keychron QMK keyboards** and the **Sapphire NITRO+ RX 9070 XT**, see below.
+It also runs the screen of the **DeepCool LT360 Vision**, fans and lighting on a **Lian Li UNI FAN** hub, and the lights of **Keychron QMK keyboards** and the **Sapphire NITRO+ RX 9070 XT**, see below. Lights of **Razer, Corsair and NZXT** devices are new, with drivers from OpenRGB.
 
 ![The Home page: the screen's preview, temperatures, load and speeds with a graph of the last minute](screenshots/main.png)
 
@@ -31,6 +31,7 @@ It also runs the screen of the **DeepCool LT360 Vision**, fans and lighting on a
   - Fans on a Lian Li hub: the hub's own effects, such as meteor, tide, runway, neon and tunnel, as far as the hub has them. The inner and outer rings can differ.
   - Keychron keyboards with QMK, by cable or 2.4 GHz receiver: the simple effects and 14 the keyboard runs itself, such as pinwheel, raindrops, typing heatmap and splash.
   - Sapphire NITRO+ RX 9070 XT: one color for the whole card with the simple effects, spectrum cycle, and External Source, which follows the card's RGB input.
+  - Razer, Corsair and NZXT lighting devices, new and not tested yet, see below: the same effects as the Kraken's lights.
   - Everywhere: **Temperature Color**, from blue to red with the CPU, GPU or liquid temperature, and **Custom Paint**, a color for each LED.
 - **Runs in the background:** starts with Windows if you like, with or without a tray icon.
 - **Screen schedule:** dim the screen or turn it off at night, or turn it off when the PC is idle.
@@ -89,6 +90,10 @@ Uninstalling leaves PawnIO in place, because other programs may use it.
 - **Lian Li hubs** cannot store a curve, so their fans follow the curve only while the app runs. When it closes, the hub keeps the speed the liquid asked for at that moment. All four ports get the same speed and lighting. The hub plays the lighting effects itself (solid, breathing, fade as its color cycle, rainbow, and more that depend on the hub), so they look a little different from the pump ring and from the preview; the effects beyond those four come from OpenRGB's description of these hubs and are not tried on every hub. Test Lights does not touch them. Close L-Connect first, as both cannot control the hub at once. Unchecking **Run the Fans From This Hub** hands the hub to the motherboard's fan header again.
 - **Keychron:** keyboards with QMK firmware and RGB, connected by cable or by their 2.4 GHz receiver (not Bluetooth). Without the cable, the keyboard and its receiver need firmware that passes light commands on, which Keychron's official keyboard firmware may leave out, breathing uses the first color only, and Color Fade takes one step a second to spare the battery. Check **Run the Keyboard's Lights**. The keyboard runs most effects itself; plugged in anew, it has its own lighting until the app sets it again. Custom Paint needs a V1 Max (ANSI, with knob) with firmware that has per-key colors; a single key cannot be turned off, so an unpainted key is white. Close VIA or Keychron Launcher if the lights do not follow. Confirmed on a V1 Max.
 - **Sapphire NITRO+ RX 9070 XT:** check **Run the Card's Lights** in **Settings**, under Devices, and close Sapphire TriXX. The app reaches the card's light controller through AMD's driver (PCI id `1002:7550` by `1da2:e489` or `1da2:4892`) and speaks to nothing else on that bus. The card takes one color for all its lights; it runs rainbow and spectrum cycle itself, at its own brightness, and breathing and fade take one step a second. **External Source** hands the lights to whatever is connected to the card's RGB input, such as a cable from the motherboard's RGB header. Confirmed on a real card (`1da2:e489`), except External Source.
+- **Razer, Corsair and NZXT lighting devices:** their drivers are ported from OpenRGB and **not tested on real devices yet**. A supported one that is plugged in appears in **Settings**, under Devices; the app opens it only after you check **Run This Device's Lights**. Close Razer Synapse, Corsair iCUE or NZXT CAM first. The app draws the effects, and saves nothing in the device. Of two devices of exactly the same model, only one is lit.
+  - Razer: 178 keyboards, mice, laptops and accessories with Chroma, by cable or receiver, not over Bluetooth. Not the Kraken headsets, nor Chroma addressable controllers.
+  - Corsair: Lighting Node Core and Pro, Commander Pro, LS100, LT100, Obsidian 1000D and SPEC-OMEGA RGB. They cannot tell how many LEDs are connected, so set that for each channel, also in Settings. Without the app they go back to their own lighting after 20 seconds.
+  - NZXT: Hue 2, Smart Device V2, RGB & Fan Controller, RGB Controller, and the lights of the Kraken X3. Up to 40 LEDs on a channel. Fans on them are left alone.
 - `KrakenControl.exe --demo` runs the app with a simulated cooler. Add `--lt360` for a simulated LT360 Vision too, `--no-kraken` to leave the Kraken out, and `--designer` to open the LCD Designer at start.
 
 ## DeepCool LT360 Vision
@@ -121,6 +126,7 @@ NZXT publishes no protocol documentation. The protocol facts used here were work
 [OpenRGB](https://openrgb.org) and [sanshoku](https://github.com/ushineko/sanshoku).
 The Lian Li hub commands come from [uni-sync](https://github.com/EightB1ts/uni-sync), liquidctl's Lian Li Uni driver and [lian-li-linux](https://github.com/sgtaziz/lian-li-linux).
 The Keychron commands come from [Keychron's QMK firmware](https://github.com/Keychron/qmk_firmware), and those of the Sapphire card from [OpenRGB](https://openrgb.org).
+The drivers in `src\rgb\` are ports of [OpenRGB](https://openrgb.org)'s (GPL-2.0-or-later), by Adam Honse and the OpenRGB contributors; the Razer one builds on [OpenRazer](https://openrazer.github.io).
 The CPU temperature decoding follows [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) and the Linux k10temp driver.
 The live picture format for web pages and its safety rules come from the protocol notes of the kraken-unleashed project.
 The DeepCool LT360 Vision protocol comes from the notes of [deepcool-lt360-driver](https://github.com/hereisren/deepcool-lt360-driver) (MIT). WebView2 is started the way [OpenWebView2Loader](https://github.com/jchv/OpenWebView2Loader) does, and the readings passed to pages follow [NZXT's web integration types](https://github.com/NZXTCorp/web-integrations-types).

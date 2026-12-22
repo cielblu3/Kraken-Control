@@ -27,13 +27,13 @@ use kraken::settings::{media_cache, Look, NightMode, Settings, Target};
 use kraken::util::*;
 use kraken::win::*;
 use kraken::worker::{Event, Link, Worker, MEDIA_FILE};
-use kraken::{deepcool, diag, gpu, layout, sim, ui, usb};
+use kraken::{deepcool, diag, gpu, layout, rgb, sim, ui, usb};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use window::{Tile, Win};
 
@@ -182,7 +182,14 @@ pub struct App {
     /// what it has or why it does not work, while this app runs it.
     glow: Glow,
     pub glow_plugged: [Option<String>; 2],
-    pub glow_state: [Option<Result<glow::Info, String>>; 2],
+    /// The devices in rgb that are plugged in.
+    pub rgb: Vec<rgb::Device>,
+    /// How each is doing, by Lit::index.
+    pub glow_state: Vec<Option<Result<glow::Info, String>>>,
+    /// The LEDs somebody counted, for the threads that open the devices.
+    counted: Vec<Arc<Mutex<Vec<usize>>>>,
+    /// The demo's devices.
+    simulated: Vec<(rgb::Device, rgb::SimLeds)>,
     pub demo: bool,
     pub exe: String,
     rx: Receiver<Msg>,
@@ -376,7 +383,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     // Web pages need a browser, which the service cannot run: it shows the liquid temperature instead.
     if headless() && settings.screen == LcdKind::Web && !layout::is_designer(&settings.web) { settings.screen = LcdKind::Temperature; }
     let mut app = App {
-        host, worker, deep, deep_link: Link::Searching, hub_plugged: None, deep_detail: String::new(), glow, glow_plugged: [None, None], glow_state: [None, None], demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
+        host, worker, deep, deep_link: Link::Searching, hub_plugged: None, deep_detail: String::new(), glow, glow_plugged: [None, None], rgb: vec![], glow_state: vec![None, None], counted: vec![], simulated: if demo { rgb::simulated() } else { vec![] }, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, gpu: monitor, gpu_now: None, gpu_missing: 0, cpu_name: String::new(), cpu_load: None, cpu_times: (0, 0), history: History::default(),
         layouts: vec![], layout_now: String::new(), thumb_due: None, preview_deep: false, panel_window: None, panel_closed: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
@@ -873,6 +880,7 @@ impl App {
         // A file in the demo's folder stands for pulling the simulated hub's plug.
         self.hub_plugged = if self.demo { (!folder().join("unplug-hub").exists()).then_some(0xA102) } else { kraken::lianli::plugged() };
         self.glow_plugged = if self.demo { DEMO_LIGHTS.map(|n| Some(n.to_string())) } else { [kraken::keychron::plugged(), kraken::sapphire::plugged()] };
+        self.rgb = if self.demo { self.simulated.iter().map(|s| s.0.clone()).collect() } else { rgb::plugged() };
     }
 
     /// The LT360 Vision is connected and the Kraken is not.
@@ -904,22 +912,46 @@ impl App {
         self.save_soon();
         self.redraw();
     }
-    fn send_lights(&self) {
+    fn send_lights(&mut self) {
+        self.look_after_others();
         let s = &self.settings;
         self.worker.set_all_lights(s.ring_light.clone(), s.fan_lighting().clone(), s.outer_lighting().clone());
-        let glow = [(Lit::Keys, s.keyboard, s.key_lighting()), (Lit::Card, s.card, s.card_lighting())];
-        self.worker.follow_liquid(glow.iter().any(|(_, on, l)| *on && l.mode == Mode::Temperature && l.source == TempSource::Liquid));
+        let glow = [(Lit::Keys, s.keyboard, s.key_lighting()), (Lit::Card, s.card, s.card_lighting())].into_iter().chain(s.others.iter().enumerate().map(|(i, o)| (Lit::Other(i), o.on, s.other_lighting(i))));
+        self.worker.follow_liquid(glow.clone().any(|(_, on, l)| on && l.mode == Mode::Temperature && l.source == TempSource::Liquid));
         for (which, on, l) in glow { self.glow.set(which, on, l.clone()); }
+    }
+    /// Starts a thread for each of the other devices up to the last one whose lights are run from here.
+    fn look_after_others(&mut self) {
+        let need = self.settings.others.iter().rposition(|o| o.on).map_or(0, |i| i + 1);
+        while self.counted.len() < need {
+            let o = &self.settings.others[self.counted.len()];
+            let (id, leds) = (o.id.clone(), Arc::new(Mutex::new(o.leds.clone())));
+            self.counted.push(leds.clone());
+            let simulated = self.simulated.iter().find(|s| s.0.id == id).cloned();
+            self.glow.add(Box::new(move || {
+                let leds = leds.lock().unwrap().clone();
+                match &simulated { Some((d, sim)) => rgb::start(d, Box::new(sim.clone()), &leds).map(Some), None => rgb::open(&id, &leds) }
+            }));
+        }
+    }
+    /// Changes how many LEDs a channel of one of the other devices has.
+    pub fn count_leds(&mut self, i: usize, channel: usize, n: usize) {
+        let o = &mut self.settings.others[i];
+        if o.leds.len() <= channel { o.leds.resize(channel + 1, 0); }
+        o.leds[channel] = n;
+        if let Some(c) = self.counted.get(i) { *c.lock().unwrap() = o.leds.clone(); }
+        self.glow.reopen(Lit::Other(i));
+        self.save_soon();
     }
     /// Takes over the lights of one of them, or lets go of them.
     pub fn use_glow(&mut self, which: Lit, on: bool) {
         log(&format!("{which:?} lights: {}", if on { "run by this app" } else { "left alone" }));
-        match which { Lit::Keys => self.settings.keyboard = on, Lit::Card => self.settings.card = on }
+        match which { Lit::Keys => self.settings.keyboard = on, Lit::Card => self.settings.card = on, Lit::Other(i) => self.settings.others[i].on = on }
         self.lights_changed();
         self.redraw();
     }
     pub fn test_glow(&self, which: Lit) { self.glow.test(which); }
-    pub fn lights_changed(&self) { self.send_lights(); self.save_soon(); }
+    pub fn lights_changed(&mut self) { self.send_lights(); self.save_soon(); }
 
     /// The brightness and rotation to the cooler, with the night or idle schedule taken in.
     pub fn send_panel(&self) { self.worker.set_panel(self.dark.unwrap_or(self.settings.brightness), self.settings.orientation); self.deep.set_brightness(self.dark.unwrap_or(self.brightness())); }
@@ -961,6 +993,7 @@ impl App {
         let s = &mut self.settings;
         (s.pump, s.fan, s.ring_light, s.fan_light, s.outer_light, s.lights_together) = (l.pump.clone(), l.fan.clone(), l.ring_light.clone(), l.fan_light.clone(), l.outer_light.clone(), l.lights_together);
         (s.key_light, s.card_light) = (l.key_light.clone(), l.card_light.clone());
+        s.set_other_lights(&l.other_lights);
         (s.brightness, s.overlay) = (l.brightness, l.overlay);
         self.send_speed(Channel::Pump);
         self.send_speed(Channel::Fan);
@@ -1297,7 +1330,7 @@ impl App {
                 Msg::Designer(m) => self.designer_message(&m),
                 Msg::DesignerReply(name, text) => web::designer_reply(&name, &text),
                 Msg::WebLoaded => if self.settings.screen == LcdKind::Web && (self.info.1 || self.deep_only() || self.info.0 == LOADING) { self.set_info("", false) },
-                Msg::Glow(glow::Event(which, state)) => { self.glow_state[which as usize] = state; self.look_for_hub(); self.redraw(); }
+                Msg::Glow(glow::Event(which, state)) => { let i = which.index(); if self.glow_state.len() <= i { self.glow_state.resize(i + 1, None); } self.glow_state[i] = state; self.look_for_hub(); self.redraw(); }
                 Msg::Deep(deepcool::Event::Link(l, d)) => {
                     (self.deep_link, self.deep_detail) = (l, d);
                     if l != Link::Connected && self.link != Link::Connected { self.cpu_now = Reading::default(); }

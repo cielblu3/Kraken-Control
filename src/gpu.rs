@@ -413,14 +413,14 @@ pub type Source = Box<dyn FnMut() -> Reading>;
 type Opener = Box<dyn Fn() -> Option<Source> + Send + Sync>;
 
 #[derive(Default)]
-struct Watched { wanted: u8, running: bool, latest: Option<(std::time::Instant, Reading)> }
+struct Watched { wanted: u32, running: bool, latest: Option<(std::time::Instant, Reading)> }
 
 /// Who wants the readings.
-pub const FOR_CURVES: u8 = 1;
-pub const FOR_WINDOW: u8 = 2;
-pub const FOR_SCREEN: u8 = 4;
-pub const FOR_KEYS: u8 = 8;
-pub const FOR_CARD: u8 = 16;
+pub const FOR_CURVES: u32 = 1;
+pub const FOR_WINDOW: u32 = 2;
+pub const FOR_SCREEN: u32 = 4;
+/// The first of the lights in glow; each has the next bit.
+pub const FOR_LIGHTS: u32 = 8;
 
 impl Monitor {
     pub fn new(open: impl Fn() -> Option<Source> + Send + Sync + 'static) -> Monitor { Monitor(std::sync::Arc::new((Box::new(open), Default::default()))) }
@@ -428,7 +428,7 @@ impl Monitor {
     /// The PC's own graphics card.
     pub fn real() -> Monitor { Monitor::new(|| Gpu::open().map(|mut g| Box::new(move || g.read()) as Source)) }
 
-    pub fn want(&self, who: u8, on: bool) {
+    pub fn want(&self, who: u32, on: bool) {
         let mut w = self.0 .1.lock().unwrap();
         if on { w.wanted |= who } else { w.wanted &= !who }
         if w.wanted == 0 || w.running { return; }

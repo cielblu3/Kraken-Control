@@ -59,6 +59,8 @@ pub fn report() -> String {
     let trixx = processes().iter().any(|p| p.1.to_lowercase().starts_with("trixx"));
     let _ = writeln!(s, "Graphics cards: {}, TriXX running: {}", list(crate::gpu::cards().iter().map(|c| format!("{:04x}:{:04x} by {:04x}:{:04x}", c.0, c.1, c.2 & 0xFFFF, c.2 >> 16)).collect()), if trixx { "yes" } else { "no" });
     if !crate::sapphire::last().is_empty() { let _ = writeln!(s, "Sapphire light controller: {}", crate::sapphire::last()); }
+    let _ = writeln!(s, "Other RGB devices: {}", list(crate::rgb::plugged().into_iter().map(|d| format!("{} ({})", d.name, d.id)).collect()));
+    for l in crate::rgb::last() { let _ = writeln!(s, "  {l}"); }
     let _ = writeln!(s, "CPU temperature: {}{}\n\nLog:", cpu.temp.map_or("none. ".into(), |t| format!("{t:.1} °C, ")), cpu.detail);
     match std::fs::read(log_path()) {
         Ok(b) => {

@@ -1,5 +1,5 @@
-//! Lights besides the cooler's: the keyboard's and the graphics card's. Each has a thread of its own,
-//! so nothing they do can hold up each other, the pump or the fans, and they work without a cooler.
+//! Lights besides the cooler's: the keyboard's, the graphics card's, and those of the devices in rgb. Each has a
+//! thread of its own, so nothing they do can hold up each other, the pump or the fans, and they work without a cooler.
 
 use crate::cpu::{Reading, Smoother};
 use crate::curve::TempSource;
@@ -9,11 +9,13 @@ use crate::util::log;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-/// Which of them.
+/// Which of them. The others are numbered as in the settings.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Lit { Keys = 0, Card = 1 }
-pub const ALL: [Lit; 2] = [Lit::Keys, Lit::Card];
-const COUNT: usize = ALL.len();
+pub enum Lit { Keys, Card, Other(usize) }
+
+impl Lit {
+    pub fn index(self) -> usize { match self { Lit::Keys => 0, Lit::Card => 1, Lit::Other(i) => 2 + i } }
+}
 
 /// What a connected device has.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +25,8 @@ pub struct Info {
     pub leds: usize,
     /// It can have a color for each LED.
     pub paint: bool,
+    /// Its strips, or the rows of its surface, with a name and a number of LEDs. Empty where the window knows its shape.
+    pub strips: Vec<(String, usize)>,
 }
 
 /// A connected device with lights.
@@ -49,28 +53,36 @@ const CHECK: Duration = Duration::from_secs(5);
 const TEST_TIME: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
-struct Wants {
-    stop: bool,
-    reconnect: [bool; COUNT],
-    changed: [bool; COUNT],
-    on: [bool; COUNT],
-    lights: [Light; COUNT],
-    liquid: Option<f64>,
-    test_until: [Option<Instant>; COUNT],
-}
+struct Wants { stop: bool, liquid: Option<f64>, each: Vec<Want> }
 
-pub struct Glow { shared: Arc<(Mutex<Wants>, Condvar)>, threads: Vec<std::thread::JoinHandle<()>> }
+/// What one device should do.
+#[derive(Default)]
+struct Want { reconnect: bool, changed: bool, on: bool, light: Light, test_until: Option<Instant> }
+
+type Shared = Arc<(Mutex<Wants>, Condvar)>;
+type ReadCpu = Arc<Mutex<dyn FnMut() -> Reading + Send>>;
+type Tell = Arc<Mutex<dyn Fn(Event) + Send>>;
+
+pub struct Glow { shared: Shared, threads: Vec<std::thread::JoinHandle<()>>, read_cpu: ReadCpu, gpu: gpu::Monitor, tell: Tell }
 
 impl Glow {
-    pub fn start(open: [Open; COUNT], read_cpu: impl FnMut() -> Reading + Send + 'static, gpu: gpu::Monitor, tell: impl Fn(Event) + Send + 'static) -> Glow {
-        let shared = Arc::new((Mutex::new(Wants::default()), Condvar::new()));
-        let read: Arc<Mutex<dyn FnMut() -> Reading + Send>> = Arc::new(Mutex::new(read_cpu));
-        let tell: Arc<Mutex<dyn Fn(Event) + Send>> = Arc::new(Mutex::new(tell));
-        let threads = ALL.into_iter().zip(open).filter_map(|(which, open)| {
-            let (s, read, gpu, tell) = (shared.clone(), read.clone(), gpu.clone(), tell.clone());
-            std::thread::Builder::new().name(format!("Lights {which:?}")).stack_size(256 * 1024).spawn(move || run(which, s, open, read, gpu, tell)).ok()
-        }).collect();
-        Glow { shared, threads }
+    /// Looks after the keyboard and the graphics card; `add` takes more.
+    pub fn start(open: [Open; 2], read_cpu: impl FnMut() -> Reading + Send + 'static, gpu: gpu::Monitor, tell: impl Fn(Event) + Send + 'static) -> Glow {
+        let mut g = Glow { shared: Default::default(), threads: vec![], read_cpu: Arc::new(Mutex::new(read_cpu)), gpu, tell: Arc::new(Mutex::new(tell)) };
+        for o in open { g.add(o); }
+        g
+    }
+
+    /// Looks after one more device. The first is the keyboard, the second the card, then come the others.
+    pub fn add(&mut self, open: Open) {
+        let i = {
+            let mut w = self.shared.0.lock().unwrap();
+            w.each.push(Want::default());
+            w.each.len() - 1
+        };
+        let which = match i { 0 => Lit::Keys, 1 => Lit::Card, _ => Lit::Other(i - 2) };
+        let (s, read, gpu, tell) = (self.shared.clone(), self.read_cpu.clone(), self.gpu.clone(), self.tell.clone());
+        self.threads.extend(std::thread::Builder::new().name(format!("Lights {which:?}")).stack_size(256 * 1024).spawn(move || run(which, s, open, read, gpu, tell)).ok());
     }
 
     fn want(&self, set: impl FnOnce(&mut Wants)) {
@@ -80,14 +92,15 @@ impl Glow {
 
     /// Runs a device's lights from here, or leaves them alone.
     pub fn set(&self, which: Lit, on: bool, l: Light) {
-        let i = which as usize;
-        self.want(|w| if w.on[i] != on || w.lights[i] != l { w.on[i] = on; w.lights[i] = l; w.changed[i] = true; });
+        self.want(|w| if let Some(w) = w.each.get_mut(which.index()).filter(|w| w.on != on || w.light != l) { (w.on, w.light, w.changed) = (on, l, true); });
     }
     /// The liquid's temperature, which only the cooler knows.
     pub fn set_liquid(&self, t: Option<f64>) { self.shared.0.lock().unwrap().liquid = t; }
-    pub fn test(&self, which: Lit) { self.want(|w| { w.test_until[which as usize] = Some(Instant::now() + TEST_TIME); w.changed[which as usize] = true; }); }
+    pub fn test(&self, which: Lit) { self.want(|w| if let Some(w) = w.each.get_mut(which.index()) { (w.test_until, w.changed) = (Some(Instant::now() + TEST_TIME), true); }); }
     /// For waking from sleep: devices may have lost what they were told.
-    pub fn reconnect(&self) { self.want(|w| w.reconnect = [true; COUNT]); }
+    pub fn reconnect(&self) { self.want(|w| for w in &mut w.each { w.reconnect = true; }); }
+    /// Opens one of them anew.
+    pub fn reopen(&self, which: Lit) { self.want(|w| if let Some(w) = w.each.get_mut(which.index()) { w.reconnect = true; }); }
 }
 
 impl Drop for Glow {
@@ -100,9 +113,9 @@ impl Drop for Glow {
 /// One device: the connection, and when something is due.
 struct Slot { open: Open, lamp: Option<Box<dyn Lamp>>, retry: Instant, next: Option<Instant>, check: Instant, told: Option<Result<Info, String>> }
 
-fn run(which: Lit, shared: Arc<(Mutex<Wants>, Condvar)>, open: Open, read_cpu: Arc<Mutex<dyn FnMut() -> Reading + Send>>, gpu: gpu::Monitor, tell: Arc<Mutex<dyn Fn(Event) + Send>>) {
-    let i = which as usize;
-    let for_gpu = [gpu::FOR_KEYS, gpu::FOR_CARD][i];
+fn run(which: Lit, shared: Shared, open: Open, read_cpu: ReadCpu, gpu: gpu::Monitor, tell: Tell) {
+    let i = which.index();
+    let for_gpu = gpu::FOR_LIGHTS << i;
     let start = Instant::now();
     let mut slot = Slot { open, lamp: None, retry: start, next: None, check: start, told: None };
     let (mut cpu, mut card) = (Smoother::default(), Smoother::default());
@@ -111,8 +124,10 @@ fn run(which: Lit, shared: Arc<(Mutex<Wants>, Condvar)>, open: Open, read_cpu: A
         let (on, light, liquid, test, changed) = {
             let mut w = shared.0.lock().unwrap();
             if w.stop { break; }
-            if std::mem::take(&mut w.reconnect[i]) { slot.lamp = None; slot.retry = Instant::now(); }
-            (w.on[i], w.lights[i].clone(), w.liquid, w.test_until[i], std::mem::take(&mut w.changed[i]))
+            let liquid = w.liquid;
+            let w = &mut w.each[i];
+            if std::mem::take(&mut w.reconnect) { slot.lamp = None; slot.retry = Instant::now(); }
+            (w.on, w.light.clone(), liquid, w.test_until, std::mem::take(&mut w.changed))
         };
         // Temperatures are only read while a light follows them.
         let follows = |t: TempSource| on && light.mode == Mode::Temperature && light.source == t;
@@ -138,7 +153,7 @@ fn run(which: Lit, shared: Arc<(Mutex<Wants>, Condvar)>, open: Open, read_cpu: A
         if warm_cpu || warm_gpu { until = until.min(next_temp); }
         if on { until = until.min(if slot.lamp.is_some() { slot.next.map_or(slot.check, |n| n.min(slot.check)) } else { slot.retry }); }
         let w = shared.0.lock().unwrap();
-        let _ = shared.1.wait_timeout_while(w, until.saturating_duration_since(Instant::now()), |w| !w.stop && !w.reconnect[i] && !w.changed[i]);
+        let _ = shared.1.wait_timeout_while(w, until.saturating_duration_since(Instant::now()), |w| !w.stop && !w.each[i].reconnect && !w.each[i].changed);
     }
     gpu.want(for_gpu, false);
 }

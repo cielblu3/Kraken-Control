@@ -1095,7 +1095,7 @@ fn keychron_commands() {
     let sim = SimKeys::default();
     let s = || sim.state.lock().unwrap();
     let mut k = Keyboard::new(Box::new(sim.clone()), "V1 Max".into(), 0x0913).unwrap();
-    assert_eq!(k.info(), Info { name: "V1 Max".into(), leds: 81, paint: true });
+    assert_eq!(k.info(), Info { name: "V1 Max".into(), leds: 81, paint: true, strips: vec![] });
     assert!(s().sent.iter().all(|r| r[0] != 0x07), "opening it leaves the lights alone");
     k.show(&Light { brightness: 50, ..solid(0xFF0000) }, 0.0, None, false).unwrap();
     assert_eq!(s().rgb, [128, 1, 0, 0, 255]);
@@ -1126,7 +1126,7 @@ fn keychron_over_its_receiver() {
     let s = || sim.state.lock().unwrap();
     s().wireless = true;
     let mut k = Keyboard::new(Box::new(sim.clone()), "Keychron Link".into(), 0xD030).unwrap();
-    assert_eq!(k.info(), Info { name: "Keychron V1 Max (2.4 GHz)".into(), leds: 81, paint: true });
+    assert_eq!(k.info(), Info { name: "Keychron V1 Max (2.4 GHz)".into(), leds: 81, paint: true, strips: vec![] });
     let breathing = Light { mode: Mode::Breathing, colors: vec![0x0000FF], ..Default::default() };
     assert!(!k.moves(&breathing), "it breathes by itself");
     k.show(&breathing, 0.0, None, false).unwrap();
@@ -1234,6 +1234,101 @@ fn amd_finds_the_card() {
     assert_eq!(crate::gpu::adapter_of(&list, (0x1002, 0x7550, 0x48921DA2)), None, "never another card's bus");
 }
 
+/// The simulated device of a maker, opened.
+fn simulated(vendor: &str, leds: &[usize]) -> (crate::rgb::SimLeds, Box<dyn Lamp>) {
+    let (d, sim) = crate::rgb::simulated().into_iter().find(|d| d.0.id.starts_with(vendor)).unwrap();
+    let lamp = crate::rgb::start(&d, Box::new(sim.clone()), leds).unwrap();
+    (sim, lamp)
+}
+
+#[test]
+fn razer_reports() {
+    use crate::rgb::razer::{Kind, LENGTH, MODELS};
+    let (sim, mut l) = simulated("1532", &[]);
+    let sent = || std::mem::take(&mut sim.state.lock().unwrap().sent);
+    assert!(sent().is_empty(), "opening says nothing");
+    assert_eq!((l.info().leds, l.info().strips.len()), (108, 6));
+    l.show(&solid(0x102030), 0.0, None, false).unwrap();
+    let s = sent();
+    assert_eq!(s.len(), 8, "brightness, six rows, and showing them");
+    assert!(s.iter().all(|r| r.len() == LENGTH && r[..2] == [0, 0] && r[2] == 0x3F && r[89] == r[3..89].iter().fold(0, |a, b| a ^ b) && r[90] == 0));
+    assert_eq!(s[0][6..12], [3, 0x0F, 0x04, 0, 5, 255]);
+    assert_eq!(s[2][6..17], [18 * 3 + 5, 0x0F, 0x03, 0, 0, 1, 0, 17, 0x10, 0x20, 0x30]);
+    assert_eq!(s[7][6..12], [0x0C, 0x0F, 0x02, 0, 0, 8]);
+    l.show(&solid(0x102030), 1.0, None, false).unwrap();
+    assert!(sent().is_empty(), "nothing is sent twice");
+    // A painting has a color for each LED.
+    l.show(&Light { mode: Mode::Paint, paint: (0..108).collect(), ..Default::default() }, 2.0, None, false).unwrap();
+    assert_eq!(sent()[5][14 + 17 * 3..14 + 18 * 3], [0, 0, 107]);
+    sim.state.lock().unwrap().gone = true;
+    assert!(l.alive().is_err() && l.show(&solid(1), 3.0, None, false).is_err());
+
+    // The other two ways, and the whole list.
+    let of = |kind: Kind| {
+        let m = MODELS.iter().find(|m| m.kind == kind).unwrap();
+        let sim = crate::rgb::SimLeds::default();
+        let mut r = crate::rgb::razer::Razer::new(Box::new(sim.clone()), m).unwrap();
+        crate::rgb::Leds::send(&mut r, &vec![0x010203; m.rows * m.columns]).unwrap();
+        let s = std::mem::take(&mut sim.state.lock().unwrap().sent);
+        assert_eq!(s.len(), m.rows + 2);
+        (m.columns as u8, s[0].clone(), s[1].clone(), s[m.rows + 1].clone())
+    };
+    let (n, first, row, last) = of(Kind::Standard);
+    assert_eq!((&first[6..9], &row[6..16], &last[6..11]), (&[3, 3, 3][..], &[n * 3 + 4, 3, 0x0B, 0xFF, 0, 0, n - 1, 1, 2, 3][..], &[2, 3, 0x0A, 5, 0][..]));
+    let (n, _, row, last) = of(Kind::Linear);
+    assert_eq!((&row[6..14], &last[6..11]), (&[0x32, 3, 0x0C, 0, n - 1, 1, 2, 3][..], &[2, 3, 0x0A, 5, 0][..]));
+    for (i, m) in MODELS.iter().enumerate() { assert!(!m.at.is_empty() && MODELS[i + 1..].iter().all(|o| o.product != m.product), "{}", m.name); }
+}
+
+#[test]
+fn razer_finds_the_right_interface() {
+    let f = |path: &str, usage| crate::hid::Found { path: path.into(), product: 0x0A24, usage, name: String::new() };
+    let model = |f| crate::rgb::razer::model(&f).map(|m| m.name);
+    assert_eq!(model(f(r"\\?\hid#vid_1532&pid_0a24&mi_02#7&1&0&0000#{4d1e55b2}", (1, 2))), Some("Razer BlackWidow V3 TKL"));
+    assert_eq!(model(f(r"\\?\HID#VID_1532&PID_0A24&MI_00#7&1&0&0000#{4d1e55b2}", (1, 2))), None);
+    assert_eq!(model(f(r"\\?\hid#vid_1532&pid_0a24&mi_02&col01#7&1&0&0000#{4d1e55b2}", (12, 1))), None);
+    assert_eq!(f("hid#vid_1532&pid_0044#7", (1, 2)).interface(), 0);
+}
+
+#[test]
+fn corsair_reports() {
+    let (sim, mut l) = simulated("1b1c", &[60, 0]);
+    let sent = || std::mem::take(&mut sim.state.lock().unwrap().sent);
+    assert_eq!(l.info().strips, [("Channel 1".to_string(), 60)]);
+    assert_eq!(sent().iter().map(|r| r[1]).collect::<Vec<_>>(), [2], "opening only asks for the firmware");
+    l.show(&solid(0x102030), 0.0, None, false).unwrap();
+    let s = sent();
+    assert!(s.iter().all(|r| r.len() == 65 && r[0] == 0));
+    let heads: Vec<&[u8]> = s.iter().map(|r| &r[1..7]).collect();
+    assert_eq!(heads, [&[0x38, 0, 2, 0, 0, 0][..], &[0x32, 0, 0, 50, 0, 0x10], &[0x32, 0, 0, 50, 1, 0x20], &[0x32, 0, 0, 50, 2, 0x30], &[0x32, 0, 50, 10, 0, 0x10], &[0x32, 0, 50, 10, 1, 0x20], &[0x32, 0, 50, 10, 2, 0x30], &[0x33, 0xFF, 0, 0, 0, 0]]);
+    l.alive().unwrap();
+    assert_eq!(sent()[0][1..3], [0x33, 0xFF], "or it goes back to its own lighting");
+    // A painting has 24 colors at most, stretched over a longer strip.
+    l.show(&Light { mode: Mode::Paint, paint: (1..=24).collect(), ..Default::default() }, 1.0, None, false).unwrap();
+    let s = sent();
+    assert_eq!((s[3][6], s[3][8], s[3][9], s[6][15]), (1, 1, 2, 24));
+    let (_, none) = simulated("1b1c", &[]);
+    assert_eq!(none.info().leds, 0);
+}
+
+#[test]
+fn nzxt_reports() {
+    let (sim, mut l) = simulated("1e71", &[]);
+    let sent = || std::mem::take(&mut sim.state.lock().unwrap().sent);
+    assert_eq!(l.info().strips, [("Channel 1".to_string(), 36), ("Channel 2".to_string(), 10)], "two fans and a strip");
+    assert_eq!(sent().len(), 1);
+    l.show(&solid(0x102030), 0.0, None, false).unwrap();
+    let s = sent();
+    assert!(s.iter().all(|r| r.len() == 64 && r[0] == 0x22));
+    assert_eq!(s.iter().map(|r| r[1..7].to_vec()).collect::<Vec<_>>(), [[0x10, 1, 0, 0x20, 0x10, 0x30], [0x11, 1, 0, 0x20, 0x10, 0x30], [0xA0, 1, 0, 1, 0, 0], [0x10, 2, 0, 0x20, 0x10, 0x30], [0xA0, 2, 0, 1, 0, 0]]);
+    assert_eq!((s[1][4 + 47], s[1][4 + 48]), (0x30, 0), "sixteen in the second report");
+    assert_eq!(s[2][4..16], [1, 0, 0, 0x28, 0, 0, 0x80, 0, 0x32, 0, 0, 1]);
+    assert!(crate::rgb::nzxt::model(crate::usb::PRODUCT).is_none(), "the cooler has a driver of its own");
+    // Nothing connected to it.
+    let (d, _) = crate::rgb::simulated().remove(2);
+    assert!(crate::rgb::start(&d, Box::new(crate::rgb::SimLeds::default()), &[]).is_err());
+}
+
 #[test]
 fn glow_settings() {
     let mut s = Settings::default();
@@ -1245,7 +1340,17 @@ fn glow_settings() {
     s.card_light = Light { mode: Mode::External, ..Default::default() };
     s.key_light = Light { mode: Mode::Paint, paint: (0..81).collect(), ..Default::default() };
     s.profiles.push(crate::settings::Profile { name: "A".into(), look: s.look() });
+    let i = s.other("1b1c:0c0b").unwrap();
+    s.others[i] = crate::settings::Other { id: "1b1c:0c0b".into(), on: true, light: solid(5), leds: vec![60, 0] };
+    assert_eq!(s.other("1b1c:0c0b"), Some(i));
+    s.profiles[0].look = s.look();
     assert_eq!(Settings::parse(&s.text()).unwrap(), s);
+    let look = s.look();
+    s.others[i].light = solid(9);
+    s.set_look(&look);
+    assert!(s.others[i].light == solid(5) && s.others[i].on, "a profile keeps the light, not whether it is run from here");
+    for n in 0..20 { s.other(&format!("1532:{n:04x}")); }
+    assert_eq!(s.others.len(), crate::settings::MAX_OTHERS);
     assert_eq!(s.card_lighting(), &s.ring_light, "one look for everything includes the graphics card");
     s.lights_together = false;
     assert_eq!(s.card_lighting(), &s.card_light);
@@ -1260,7 +1365,7 @@ fn glow_runs_all() {
     let c = cpu.clone();
     let news: Arc<Mutex<Vec<(Lit, Option<Result<Info, String>>)>>> = Default::default();
     let n = news.clone();
-    let g = Glow::start([Box::new(move || Keyboard::new(Box::new(k.clone()), "K".into(), 0x0913).map(|b| Some(Box::new(b) as Box<dyn Lamp>))),
+    let mut g = Glow::start([Box::new(move || Keyboard::new(Box::new(k.clone()), "K".into(), 0x0913).map(|b| Some(Box::new(b) as Box<dyn Lamp>))),
         Box::new(move || Card::new(Box::new(v.clone()), "C".into()).map(|b| Some(Box::new(b) as Box<dyn Lamp>)))],
         move || Reading { temp: *c.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None), move |GlowEvent(w, s)| n.lock().unwrap().push((w, s)));
     sleep(300);
@@ -1297,4 +1402,15 @@ fn glow_runs_all() {
     let count = card.state.lock().unwrap().written.len();
     sleep(1500);
     assert_eq!(card.state.lock().unwrap().written.len(), count, "left alone once switched off");
+    // One more device, which comes later.
+    let (d, sim) = crate::rgb::simulated().remove(1);
+    let s = sim.clone();
+    g.add(Box::new(move || crate::rgb::start(&d, Box::new(s.clone()), &[8]).map(Some)));
+    sleep(300);
+    assert!(sim.state.lock().unwrap().sent.is_empty(), "not even opened before it is switched on");
+    g.set(Lit::Other(0), true, solid(0x00FF00));
+    sleep(6500);
+    let sent = sim.state.lock().unwrap().sent.clone();
+    assert!(sent.len() > 5 && sent.last().unwrap()[1..3] == [0x33, 0xFF], "lit, and told now and then that somebody is there");
+    assert!(matches!(news.lock().unwrap().last(), Some((Lit::Other(0), Some(Ok(i)))) if i.leds == 8));
 }

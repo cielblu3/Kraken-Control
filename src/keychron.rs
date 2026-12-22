@@ -220,7 +220,7 @@ impl Keyboard {
 }
 
 impl Lamp for Keyboard {
-    fn info(&self) -> Info { Info { name: self.name.clone(), leds: self.leds, paint: self.per_key } }
+    fn info(&self) -> Info { Info { name: self.name.clone(), leds: self.leds, paint: self.per_key, strips: vec![] } }
 
     fn show(&mut self, l: &Light, seconds: f64, temp: Option<f64>, testing: bool) -> Result<(), String> {
         if self.wireless && !testing && self.moves(l) {

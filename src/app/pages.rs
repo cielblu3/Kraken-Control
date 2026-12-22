@@ -64,6 +64,9 @@ const UNIT: u32 = 628;
 const USE_HUB: u32 = 640;
 const USE_KEYS: u32 = 642;
 const USE_CARD: u32 = 643;
+const USE_OTHER: u32 = 644; // one for each of the other devices
+const COUNT_LEDS: u32 = 660; // one for each channel of each of them
+const COUNTED: u32 = 8;
 
 /// The presets as the window names them. They set the pump and the fans together.
 pub const PRESETS: [&str; 4] = ["Silent", "Balanced", "Performance", "Custom"];
@@ -75,7 +78,7 @@ fn source_name(s: TempSource) -> &'static str { match s { TempSource::Cpu => "CP
 // ---- devices ------------------------------------------------------------------
 
 #[derive(PartialEq, Clone, Copy)]
-enum Kind { Kraken, Hub, Deep, Keys, Card }
+enum Kind { Kraken, Hub, Deep, Keys, Card, Other(usize) }
 
 pub struct Device {
     kind: Kind,
@@ -90,7 +93,7 @@ pub struct Device {
 
 /// The devices connected now, and only those: one that is not found gives no entry here, so it is
 /// on no page. Support for another device starts with a function like the ones below.
-pub fn devices(a: &App) -> Vec<Device> { [kraken(a), hub(a), deep(a), glow(a, Lit::Keys), glow(a, Lit::Card)].into_iter().flatten().collect() }
+pub fn devices(a: &App) -> Vec<Device> { [kraken(a), hub(a), deep(a), glow(a, Lit::Keys), glow(a, Lit::Card)].into_iter().flatten().chain((0..a.rgb.len()).filter_map(|i| other(a, i))).collect() }
 
 /// How a device is doing, or None while it is not there.
 fn link_state(a: &App, l: Link) -> Option<(bool, &'static str)> {
@@ -122,20 +125,35 @@ fn deep(a: &App) -> Option<Device> {
 
 /// The keyboard or the graphics card. Like a hub, each shows while it is plugged in, as this is where it is switched on.
 fn glow(a: &App, which: Lit) -> Option<Device> {
-    let name = a.glow_plugged[which as usize].clone()?;
-    let (kind, on) = match which { Lit::Keys => (Kind::Keys, a.settings.keyboard), Lit::Card => (Kind::Card, a.settings.card) };
-    let detail = match &a.glow_state[which as usize] { Some(Err(e)) if on => e.clone(), _ => String::new() };
+    let name = a.glow_plugged[which.index()].clone()?;
+    let (kind, on) = if which == Lit::Keys { (Kind::Keys, a.settings.keyboard) } else { (Kind::Card, a.settings.card) };
+    let detail = problem(a, which, on);
     let connected = detail.is_empty();
     let (_, state) = link_state(a, if connected { Link::Connected } else { Link::Failed })?;
-    let caps = match which { Lit::Keys => vec!["Key Lighting".into()], Lit::Card => vec!["Card Lighting".into()] };
-    let short = match which { Lit::Keys => name.trim_start_matches("Keychron ").to_string(), Lit::Card => "Graphics Card".into() };
+    let (caps, short) = if which == Lit::Keys { ("Key Lighting", name.trim_start_matches("Keychron ").to_string()) } else { ("Card Lighting", "Graphics Card".into()) };
+    let caps = vec![caps.into()];
     Some(Device { kind, name, short, connected, problem: !connected, state, detail, caps })
 }
 
+/// A device of another maker, by its place in `App::rgb`.
+fn other(a: &App, i: usize) -> Option<Device> {
+    let d = a.rgb.get(i)?;
+    let detail = known(a, &d.id).map_or(String::new(), |n| problem(a, Lit::Other(n), a.settings.others[n].on));
+    let connected = detail.is_empty();
+    let (_, state) = link_state(a, if connected { Link::Connected } else { Link::Failed })?;
+    Some(Device { kind: Kind::Other(i), name: d.name.clone(), short: d.name.clone(), connected, problem: !connected, state, detail, caps: vec!["LED Lighting".into(), "Not Tested Yet".into()] })
+}
+
+/// The number of a device in the settings, once its lights have been run from here.
+fn known(a: &App, id: &str) -> Option<usize> { a.settings.others.iter().position(|o| o.id == id) }
+
+/// What is wrong with a device whose lights are run from here.
+fn problem(a: &App, which: Lit, on: bool) -> String { match a.glow_state.get(which.index()) { Some(Some(Err(e))) if on => e.clone(), _ => String::new() } }
+
 /// What one of them has, while this app runs its lights.
 fn glowing(a: &App, which: Lit) -> Option<&kraken::glow::Info> {
-    if !match which { Lit::Keys => a.settings.keyboard, Lit::Card => a.settings.card } { return None; }
-    a.glow_state[which as usize].as_ref()?.as_ref().ok()
+    if !match which { Lit::Keys => a.settings.keyboard, Lit::Card => a.settings.card, Lit::Other(i) => a.settings.others.get(i)?.on } { return None; }
+    a.glow_state.get(which.index())?.as_ref()?.as_ref().ok()
 }
 
 /// What runs the fans, or None when that is a hub which is not plugged in.
@@ -818,32 +836,43 @@ fn led(l: &Light, i: usize, n: usize) -> u32 {
 }
 
 /// The rings on a fan as its zone lights them: fan by fan, how many LEDs inside and outside.
-/// On a graphics card, its lights as a strip.
-struct Zoned { name: &'static str, about: String, place: Place, hub: Option<u32>, rings: [Vec<usize>; 2], strips: Vec<String>, paint: bool }
+/// On a graphics card, its lights as a strip; on the other devices, their strips or the rows of their surface.
+struct Zoned { name: String, about: String, place: Place, hub: Option<u32>, rings: [Vec<usize>; 2], strips: Vec<String>, paint: bool }
 impl Zoned { fn fans(&self) -> bool { self.place == Place::Fans } }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Place { Ring, Fans, Keys, Card }
+pub enum Place { Ring, Fans, Keys, Card, Other(usize) }
+impl Place {
+    /// The device in glow that has these lights, unless it is the cooler or a hub.
+    fn lit(self) -> Option<Lit> { match self { Place::Keys => Some(Lit::Keys), Place::Card => Some(Lit::Card), Place::Other(i) => Some(Lit::Other(i)), _ => None } }
+}
 
 /// Every place with lights this app can set, of the devices connected now.
 fn zones(a: &App) -> Vec<Zoned> {
     let mut v = vec![];
     let cooler = a.has_cooler();
     let ring = if cooler { a.lights.as_ref().map_or(24, |l| l.0.iter().sum()) } else { 0 };
-    if ring > 0 { v.push(Zoned { name: "Pump Ring", about: format!("Kraken Elite V2 · {ring} LEDs"), place: Place::Ring, hub: None, rings: [vec![ring], vec![]], strips: vec![], paint: true }); }
+    if ring > 0 { v.push(Zoned { name: "Pump Ring".into(), about: format!("Kraken Elite V2 · {ring} LEDs"), place: Place::Ring, hub: None, rings: [vec![ring], vec![]], strips: vec![], paint: true }); }
     if a.settings.lian_li {
         if let (Some(d), Some(p)) = (hub(a), a.hub_plugged) {
             let (n, (inner, outer)) = (kraken::lianli::fans_per_group(p), kraken::lianli::rings(p));
-            v.push(Zoned { name: "Fans", about: format!("{}{}", d.name, if outer > 0 { " · Inner + Outer Rings" } else { "" }), place: Place::Fans, hub: Some(p), rings: [vec![inner; n], if outer > 0 { vec![outer; n] } else { vec![] }], strips: vec![], paint: true });
+            v.push(Zoned { name: "Fans".into(), about: format!("{}{}", d.name, if outer > 0 { " · Inner + Outer Rings" } else { "" }), place: Place::Fans, hub: Some(p), rings: [vec![inner; n], if outer > 0 { vec![outer; n] } else { vec![] }], strips: vec![], paint: true });
         }
     } else if let Some((_, f)) = a.lights.as_ref().filter(|l| cooler && !l.1.is_empty()) {
-        v.push(Zoned { name: "Fans", about: format!("Kraken Fan Header · {} LEDs", f.iter().sum::<usize>()), place: Place::Fans, hub: None, rings: [f.clone(), vec![]], strips: vec![], paint: true });
+        v.push(Zoned { name: "Fans".into(), about: format!("Kraken Fan Header · {} LEDs", f.iter().sum::<usize>()), place: Place::Fans, hub: None, rings: [f.clone(), vec![]], strips: vec![], paint: true });
     }
     if let Some(i) = glowing(a, Lit::Keys) {
-        v.push(Zoned { name: "Keyboard", about: i.name.clone(), place: Place::Keys, hub: None, rings: [vec![kraken::keychron::KEYS.len()], vec![]], strips: vec![], paint: i.paint });
+        v.push(Zoned { name: "Keyboard".into(), about: i.name.clone(), place: Place::Keys, hub: None, rings: [vec![kraken::keychron::KEYS.len()], vec![]], strips: vec![], paint: i.paint });
     }
     if let Some(i) = glowing(a, Lit::Card) {
-        v.push(Zoned { name: "Graphics Card", about: i.name.clone(), place: Place::Card, hub: None, rings: [vec![18], vec![]], strips: vec!["Light Bar".into()], paint: i.paint });
+        v.push(Zoned { name: "Graphics Card".into(), about: i.name.clone(), place: Place::Card, hub: None, rings: [vec![18], vec![]], strips: vec!["Light Bar".into()], paint: i.paint });
+    }
+    for d in &a.rgb {
+        let Some(n) = known(a, &d.id) else { continue };
+        let Some(i) = glowing(a, Lit::Other(n)).filter(|i| i.leds > 0) else { continue };
+        let maker = i.name.split(' ').next().unwrap_or("");
+        v.push(Zoned { name: i.name[maker.len()..].trim().into(), about: format!("{maker} · {} LEDs", i.leds), place: Place::Other(n), hub: None,
+            rings: [i.strips.iter().map(|s| s.1.min(kraken::rgb::DRAWN)).collect(), vec![]], strips: i.strips.iter().map(|s| s.0.clone()).collect(), paint: i.paint });
     }
     v
 }
@@ -874,6 +903,7 @@ pub fn edit_light(a: &mut App, t: Target, f: impl Fn(&mut Light)) {
     else if t.place == Place::Ring { change(&mut s.ring_light, &inner); }
     else if t.place == Place::Keys { change(&mut s.key_light, &inner); }
     else if t.place == Place::Card { change(&mut s.card_light, &inner); }
+    else if let Place::Other(i) = t.place { change(&mut s.others[i].light, &inner); }
     else if outer.is_empty() { change(&mut s.fan_light, &inner); }
     else {
         let mut o = s.outer_lighting().clone();
@@ -894,8 +924,14 @@ fn temp_now(a: &App, s: TempSource) -> Option<f64> {
 struct Dot { x: f32, y: f32, r: f32, wide: f32, outer: bool, k: usize, i: usize, n: usize }
 impl Dot { fn far(&self, x: f32, y: f32) -> f32 { ((self.x - x).abs() - self.wide).max(0.0).hypot(self.y - y) } }
 
-/// The height of a strip in the preview, with its name.
-const STRIP: f32 = 50.0;
+/// The top of the strips in the preview, how far apart they are, and how far down in each its lights are.
+/// Rows without names are close together, as they make one surface.
+fn strips_at(z: &Zoned, b: Rc) -> (f32, f32, f32) {
+    let n = z.strips.len() as f32;
+    let bare = z.strips.iter().all(|s| s.is_empty());
+    let step = if bare { (b.w / z.rings[0].iter().copied().max().unwrap_or(1).max(12) as f32).min(b.h / n) } else { (b.h / n).min(50.0) };
+    (b.y + (b.h - step * n) / 2.0, step, if bare { step / 2.0 } else { step * 0.64 })
+}
 
 /// Where the lights of a zone are in a square. LEDs run clockwise from the top.
 fn dots(z: &Zoned, b: Rc) -> Vec<Dot> {
@@ -910,11 +946,11 @@ fn dots(z: &Zoned, b: Rc) -> Vec<Dot> {
         return v;
     }
     if !z.strips.is_empty() {
-        let top = b.y + (b.h - STRIP * z.strips.len() as f32) / 2.0;
+        let (top, apart, down) = strips_at(z, b);
         for (s, &n) in z.rings[0].iter().enumerate() {
             let step = b.w / n.max(12) as f32;
             for i in 0..n {
-                v.push(Dot { x: b.x + (i as f32 + 0.5) * step, y: top + s as f32 * STRIP + 32.0, r: (step * 0.36).min(8.0), wide: 0.0, outer: false, k: z.rings[0][..s].iter().sum::<usize>() + i, i, n });
+                v.push(Dot { x: b.x + (i as f32 + 0.5) * step, y: top + s as f32 * apart + down, r: (step * 0.36).min(8.0), wide: 0.0, outer: false, k: z.rings[0][..s].iter().sum::<usize>() + i, i, n });
             }
         }
         return v;
@@ -955,16 +991,23 @@ fn fan_places(z: &Zoned, b: Rc) -> Vec<(f32, f32, f32)> {
 pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let mut y = at.y + heading(&mut w.ui, at, "Lighting", "Pick a zone, then an effect. Only effects that zone can do are listed.");
     // One of them is there but its lights are not run from here yet.
-    let unused: Vec<&str> = [(Lit::Keys, a.settings.keyboard, "keyboard"), (Lit::Card, a.settings.card, "graphics card")].into_iter()
-        .filter(|(l, on, _)| !on && a.glow_plugged[*l as usize].is_some()).map(|v| v.2).collect();
+    let mut unused: Vec<&str> = [(Lit::Keys, a.settings.keyboard, "keyboard"), (Lit::Card, a.settings.card, "graphics card")].into_iter()
+        .filter(|(l, on, _)| !on && a.glow_plugged[l.index()].is_some()).map(|v| v.2).collect();
+    unused.extend(a.rgb.iter().filter(|d| !known(a, &d.id).is_some_and(|n| a.settings.others[n].on)).map(|d| d.name.as_str()));
     if !unused.is_empty() {
-        let t = format!("Your {} can be lit from here too. Turn {} on in Settings, under Devices.", unused.join(" and your "), if unused.len() == 1 { "it" } else { "them" });
+        let (last, first) = unused.split_last().unwrap();
+        let names = if first.is_empty() { last.to_string() } else { format!("{} and {last}", first.join(", ")) };
+        let t = format!("Your {names} can be lit from here too. Turn {} on in Settings, under Devices.", if first.is_empty() { "it" } else { "them" });
+        y += w.ui.note(at.x + 2.0, y - 8.0, at.w - 4.0, &t, MUTED, Align::Left) + 6.0;
+    }
+    if let Some(d) = a.rgb.iter().find(|d| known(a, &d.id).and_then(|n| glowing(a, Lit::Other(n))).is_some_and(|i| i.leds == 0)) {
+        let t = format!("{} cannot tell how many LEDs it has. Set them in Settings, under Devices.", d.name);
         y += w.ui.note(at.x + 2.0, y - 8.0, at.w - 4.0, &t, MUTED, Align::Left) + 6.0;
     }
     let zones = zones(a);
     if zones.is_empty() && !a.has_cooler() { return nothing_to_run(a, &mut w.ui, rc(at.x, y, at.w, 0.0), "lighting"); }
     let problem = match &a.lights {
-        _ if !a.has_cooler() || zones.get(w.light).is_some_and(|z| matches!(z.place, Place::Keys | Place::Card)) => "",
+        _ if !a.has_cooler() || zones.get(w.light).is_some_and(|z| z.place.lit().is_some()) => "",
         Some((r, f)) if r.is_empty() && f.is_empty() && !a.settings.lian_li => "The cooler reports no RGB lights.",
         Some((r, _)) if r.is_empty() => "The cooler reports no lights on the pump.",
         Some((_, f)) if f.is_empty() && !a.settings.lian_li => "The cooler reports no RGB fans. Fans connected to the motherboard or another controller cannot be lit from here.",
@@ -990,9 +1033,12 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
             a.lights_changed();
         }
     }
-    let one = ((at.w - 10.0 * (zones.len() - 1) as f32) / zones.len() as f32).min(at.w / 2.0);
+    // Up to four in a line.
+    let lines = zones.len().div_ceil(4);
+    let across = zones.len().div_ceil(lines);
+    let one = ((at.w - 10.0 * (across - 1) as f32) / across as f32).min(at.w / 2.0);
     for (i, z) in zones.iter().enumerate() {
-        let (id, r) = (WHICH + i as u32, rc(at.x + i as f32 * (one + 10.0), y, one, 58.0));
+        let (id, r) = (WHICH + i as u32, rc(at.x + (i % across) as f32 * (one + 10.0), y + (i / across) as f32 * 68.0, one, 58.0));
         let u = &mut w.ui;
         if u.press(id, r) { w.light = i; w.slot = 0; w.test_note = ""; }
         if u.draws(r) {
@@ -1000,12 +1046,12 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
             let k = u.ease_in(EASE_OWN | id as u64, (w.light == i) as u8 as f32, 0.02, r);
             u.c.round(r, 12.0, mix(mix(BORDER, MUTED, lit * 0.4), ACCENT, k), 1.0);
             u.c.round(r.grow(-1.5), 10.5, mix(CARD, 0x16232A, k), 1.0);
-            u.c.text(rc(r.x + 16.0, r.y + 9.0, r.w - 28.0, 21.0), z.name, Font::Bold, TEXT, Align::Left, false);
+            u.c.text(rc(r.x + 16.0, r.y + 9.0, r.w - 28.0, 21.0), &z.name, Font::Bold, TEXT, Align::Left, false);
             u.c.text(rc(r.x + 16.0, r.y + 30.0, r.w - 28.0, 18.0), &z.about, Font::Fine, MUTED, Align::Left, false);
             u.ring(id, r, 12.0);
         }
     }
-    y += 72.0;
+    y += 4.0 + 68.0 * lines as f32;
 
     let z = &zones[w.light];
     let together = a.settings.lights_together && zones.len() > 1;
@@ -1014,7 +1060,8 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     if !two { w.rings = BOTH; }
     let t = Target { place: z.place, rings: w.rings };
     let of = |a: &App, outer: bool| if z.place == Place::Ring { a.settings.ring_light.clone() }
-        else if z.place == Place::Keys { a.settings.key_lighting().clone() } else if z.place == Place::Card { a.settings.card_lighting().clone() } else if outer { a.settings.outer_lighting().clone() } else { a.settings.fan_lighting().clone() };
+        else if z.place == Place::Keys { a.settings.key_lighting().clone() } else if z.place == Place::Card { a.settings.card_lighting().clone() }
+        else if let Place::Other(i) = z.place { a.settings.other_lighting(i).clone() } else if outer { a.settings.outer_lighting().clone() } else { a.settings.fan_lighting().clone() };
     let l = of(a, two && w.rings == OUTER);
 
     // ---- what the right side holds, to know its height before it is drawn ----
@@ -1062,6 +1109,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         else if z.place == Place::Keys { "A sketch of the effect. The keyboard runs most effects itself and forgets them when unplugged; the app then sets them again." }
         else if l.mode == Mode::External { "The card follows whatever is connected to its RGB input, such as a cable from the motherboard's RGB header. Without one it may stay dark." }
         else if z.place == Place::Card { "A sketch of the effect. The card has one color for all its lights. It runs Rainbow and Spectrum Cycle itself, at its own brightness; Breathing and Fade take a step a second." }
+        else if matches!(z.place, Place::Other(_)) { "This device is new in the app and not tested on a real one yet. The app draws its effects, so it has to be running." }
         else { "Moving effects on the Kraken are drawn by the app, so it has to be running." };
     let nh = w.ui.c.measure(note, Font::Fine, Some(left - 32.0)).1;
     let h = rh.max(50.0 + side + 18.0 + nh + 14.0 + 38.0 + 16.0);
@@ -1073,7 +1121,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         let u = &mut w.ui;
         u.card(card);
         u.label(rc(at.x + 16.0, y + 14.0, 100.0, 20.0), "Preview", Font::Normal, MUTED, Align::Left);
-        u.label(rc(at.x + 116.0, y + 14.0, left - 132.0, 20.0), z.name, Font::Normal, MUTED, Align::Right);
+        u.label(rc(at.x + 116.0, y + 14.0, left - 132.0, 20.0), &z.name, Font::Normal, MUTED, Align::Right);
         let all = dots(z, picture);
         let paint = l.mode == Mode::Paint;
         if paint { u.grab(LEDS, picture.grow(10.0), Cursor::Hand); }
@@ -1104,8 +1152,8 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
                 let h = side * b.1 / b.0;
                 u.c.round(rc(picture.x, cy - h / 2.0, side, h).grow(7.0), 9.0, 0x111418, 1.0);
             } else if !z.strips.is_empty() {
-                let top = picture.y + (side - STRIP * z.strips.len() as f32) / 2.0;
-                for (i, t) in z.strips.iter().enumerate() { u.c.text(rc(picture.x, top + i as f32 * STRIP + 2.0, side, 18.0), t, Font::Fine, MUTED, Align::Left, false); }
+                let (top, apart, _) = strips_at(z, picture);
+                for (i, t) in z.strips.iter().enumerate() { u.c.text(rc(picture.x, top + i as f32 * apart, side, 18.0), t, Font::Fine, MUTED, Align::Left, false); }
             } else if !z.fans() {
                 u.c.disc(cx, cy, side * 0.3, 0x1F242B);
                 u.c.disc(cx, cy, side * 0.3 - 8.0, 0x090B0D);
@@ -1139,11 +1187,12 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         if u.draws(rc(at.x + 16.0, ny, left - 32.0, nh)) { u.c.text(rc(at.x + 16.0, ny, left - 32.0, nh + 1.0), note, Font::Fine, MUTED, Align::Center, true); }
         if u.quiet_button(TEST, rc(at.x + 16.0, y + h - 54.0, left - 32.0, 38.0), "Test Lights") {
             let s = &a.settings;
-            let extra = match z.place { Place::Keys => Some(Lit::Keys), Place::Card => Some(Lit::Card), _ => None };
+            let extra = z.place.lit();
             let none = if extra.is_some() { l.mode == Mode::Unchanged } else { s.ring_light.mode == Mode::Unchanged && s.fan_lighting().mode == Mode::Unchanged };
             w.test_note = if none { "Choose an effect first. The app only changes lights you have set." }
                 else if z.place == Place::Keys { "For 30 seconds the whole keyboard is white." }
                 else if z.place == Place::Card { "For 30 seconds the graphics card is white." }
+                else if extra.is_some() { "For 30 seconds all its lights are white." }
                 else if s.lian_li { "For 30 seconds the pump ring shows four equal quarters: red, green, blue, white. The hub's fans are left alone." }
                 else { "For 30 seconds the pump ring shows four equal quarters: red, green, blue, white. Fans are red, green and blue, each with one white light." };
             if !none { match extra { Some(which) => a.test_glow(which), None => a.worker.test_lights() } }
@@ -1416,7 +1465,14 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
     }
     for d in found {
         let u = &mut w.ui;
-        let option = matches!(d.kind, Kind::Hub | Kind::Keys | Kind::Card);
+        let option = matches!(d.kind, Kind::Hub | Kind::Keys | Kind::Card | Kind::Other(_));
+        // Another maker's device: its number in the settings, whether its lights are run from here, and the channels somebody has to count.
+        let one = if let Kind::Other(i) = d.kind { a.rgb.get(i).cloned() } else { None };
+        let n = one.as_ref().and_then(|o| known(a, &o.id));
+        let on = n.is_some_and(|n| a.settings.others[n].on);
+        let channels = if on { one.as_ref().map_or(0, |o| o.counted()) } else { 0 };
+        let other = one.as_ref().map_or(String::new(), |o| format!("New, and not tested on a real device yet: please report how it goes. Close {} first.{} The app saves nothing in the device.", o.rival(),
+            if o.counted() > 0 { " It cannot tell how many LEDs are connected, so set them here; the arrow keys change a number by one." } else { "" }));
         let about = match d.kind {
             Kind::Hub if option && a.settings.lian_li => "The fans on this hub follow the fan curve and the fans' lighting while this app runs. Close L-Connect first.",
             Kind::Hub if option => "The hub can follow the fan curve and the fans' lighting in place of the Kraken's fan header. The pump stays on the Kraken.",
@@ -1424,6 +1480,7 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
             Kind::Keys => "Runs the keys' lighting by cable or 2.4 GHz receiver. Nothing is stored in the keyboard.",
             Kind::Card => "Goes through AMD's driver, so nothing else has to be installed. Close Sapphire TriXX first. Unchecked, the app no longer changes the card's lights.",
             Kind::Deep if d.connected => "Screen only. The motherboard runs its pump, fans and lights.",
+            Kind::Other(_) => &other,
             _ => "",
         };
         let tall = |u: &Ui, t: &str| if t.is_empty() { 0.0 } else { u.c.measure(t, Font::Normal, Some(iw)).1 + 10.0 };
@@ -1435,7 +1492,7 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
             tags.push((rc(tx, ty, tw, 22.0), c));
             tx += tw + 6.0;
         }
-        let h = 14.0 + 22.0 + 10.0 + ty + 22.0 + option as u8 as f32 * 34.0 + tall(u, about) + tall(u, &d.detail) + 16.0;
+        let h = 14.0 + 22.0 + 10.0 + ty + 22.0 + option as u8 as f32 * 34.0 + channels as f32 * 36.0 + tall(u, about) + tall(u, &d.detail) + 16.0;
         let card = rc(at.x, y, at.w, h);
         u.card(card);
         u.label(rc(x, y + 14.0, iw - 130.0, 22.0), &d.name, Font::Heading, TEXT, Align::Left);
@@ -1456,9 +1513,22 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
             match d.kind {
                 Kind::Keys => { let mut on = a.settings.keyboard; if u.checkbox(USE_KEYS, x, iy, "Run the Keyboard's Lights", &mut on).0 { a.use_glow(Lit::Keys, on); } }
                 Kind::Card => { let mut on = a.settings.card; if u.checkbox(USE_CARD, x, iy, "Run the Card's Lights", &mut on).0 { a.use_glow(Lit::Card, on); } }
+                Kind::Other(i) => {
+                    let mut on = on;
+                    if u.checkbox(USE_OTHER + i as u32, x, iy, "Run This Device's Lights", &mut on).0 { if let Some(n) = one.as_ref().and_then(|o| a.settings.other(&o.id)) { a.use_glow(Lit::Other(n), on); } }
+                }
                 _ => { let mut on = a.settings.lian_li; if u.checkbox(USE_HUB, x, iy, "Run the Fans From This Hub", &mut on).0 { a.settings.lian_li = on; a.fan_controller_changed(); } }
             }
             iy += 34.0;
+        }
+        if let Some(n) = n {
+            for c in 0..channels {
+                let mut v = a.settings.others[n].leds.get(c).copied().unwrap_or(0) as i32;
+                u.label(rc(x, iy, 80.0, 32.0), &format!("Channel {}", c + 1), Font::Normal, MUTED, Align::Left);
+                u.label(rc(x + iw - 70.0, iy, 70.0, 32.0), &format!("{v} LEDs"), Font::Normal, TEXT, Align::Right);
+                if u.slider(COUNT_LEDS + n as u32 * COUNTED + c as u32, rc(x + 88.0, iy, iw - 88.0 - 82.0, 32.0), 0, kraken::rgb::corsair::MOST as i32, 10, &mut v) { a.count_leds(n, c, v as usize); }
+                iy += 36.0;
+            }
         }
         if !about.is_empty() { iy += u.note(x, iy, iw, about, MUTED, Align::Left) + 10.0; }
         if !d.detail.is_empty() { u.note(x, iy, iw, &d.detail, WARN, Align::Left); }

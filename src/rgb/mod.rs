@@ -1,0 +1,211 @@
+//! Lights of other makers' devices, each LED drawn by this app. The drivers are ports of OpenRGB's
+//! (https://openrgb.org, GPL-2.0-or-later), by Adam Honse and the OpenRGB contributors; see each file.
+//! Another maker's driver needs a list of its devices, and a `Leds` that sends them their colors.
+//!
+//! Finding devices only reads the list Windows keeps. A device is opened once its lights are run from here.
+
+pub mod corsair;
+pub mod nzxt;
+pub mod razer;
+
+use crate::glow::{Info, Lamp};
+use crate::hid::{Found, Hid, Reports};
+use crate::light::{Light, Mode};
+use crate::util::*;
+use crate::win::*;
+use std::sync::Mutex;
+
+/// Most LEDs of one strip or row that the window draws and paints one by one. Longer ones are stretched.
+pub const DRAWN: usize = 24;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Maker { Razer(&'static razer::Model), Corsair(&'static corsair::Model), Nzxt(&'static nzxt::Model) }
+
+/// A device that is plugged in.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Device {
+    /// Its USB ids, such as 1532:0221. Two of the same kind count as one.
+    pub id: String,
+    pub name: String,
+    pub maker: Maker,
+}
+
+impl Device {
+    /// Channels whose LEDs somebody has to count, as the device cannot.
+    pub fn counted(&self) -> usize { if let Maker::Corsair(m) = self.maker { m.channels } else { 0 } }
+
+    /// The maker's program, which has to be closed.
+    pub fn rival(&self) -> &'static str { match self.maker { Maker::Razer(_) => "Razer Synapse", Maker::Corsair(_) => "Corsair iCUE", Maker::Nzxt(_) => "NZXT CAM" } }
+}
+
+/// What a found interface belongs to, if a driver knows it and it is the one that takes commands.
+fn known(vendor: u32, f: &Found) -> Option<Device> {
+    let (name, maker) = match vendor {
+        razer::VENDOR => { let m = razer::model(f)?; (m.name, Maker::Razer(m)) }
+        corsair::VENDOR => { let m = corsair::model(f.product)?; (m.name, Maker::Corsair(m)) }
+        nzxt::VENDOR => { let m = nzxt::model(f.product)?; (m.name, Maker::Nzxt(m)) }
+        _ => return None,
+    };
+    Some(Device { id: format!("{vendor:04x}:{:04x}", f.product), name: name.into(), maker })
+}
+
+fn interfaces() -> Vec<(Device, String)> {
+    [razer::VENDOR, corsair::VENDOR, nzxt::VENDOR].into_iter().flat_map(|v| crate::hid::find(v).into_iter().filter_map(move |f| Some((known(v, &f)?, f.path)))).collect()
+}
+
+/// The devices plugged in now that a driver here knows.
+pub fn plugged() -> Vec<Device> {
+    let mut v: Vec<Device> = vec![];
+    for (d, _) in interfaces() { if !v.contains(&d) { v.push(d); } }
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    v
+}
+
+/// Opens a device by its id. `leds` is how many LEDs each channel has, for those that cannot tell.
+pub fn open(id: &str, leds: &[usize]) -> Result<Option<Box<dyn Lamp>>, String> {
+    let mut problem = None;
+    for (d, path) in interfaces().into_iter().filter(|d| d.0.id == id) {
+        let pipe: Result<Box<dyn Reports>, String> = match d.maker {
+            Maker::Razer(_) => crate::hid::Feature::open(&path).map(|f| Box::new(f) as _),
+            _ => Hid::open(&path).map(|h| Box::new(h) as _),
+        };
+        match pipe.and_then(|p| start(&d, p, leds)) { Ok(l) => return Ok(Some(l)), Err(e) => problem = Some(e) }
+    }
+    problem.map_or(Ok(None), Err)
+}
+
+/// Gets a device ready to be lit.
+pub fn start(d: &Device, pipe: Box<dyn Reports>, leds: &[usize]) -> Result<Box<dyn Lamp>, String> {
+    let r = match d.maker {
+        Maker::Razer(m) => razer::Razer::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
+        Maker::Corsair(m) => corsair::Node::new(pipe, m, leds).map(|x| Drawn::boxed(d, Box::new(x))),
+        Maker::Nzxt(m) => nzxt::Hue::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
+    };
+    if let Err(e) = &r { note(&d.id, e); }
+    r
+}
+
+/// What the devices last said, for the diagnostic report.
+static LAST: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+fn note(id: &str, text: &str) {
+    let mut v = LAST.lock().unwrap();
+    if v.iter().any(|l| l.0 == id && l.1 == text) { return; }
+    log(&format!("{id}: {text}"));
+    v.retain(|l| l.0 != id);
+    v.push((id.into(), text.into()));
+}
+pub fn last() -> Vec<String> { LAST.lock().unwrap().iter().map(|(id, t)| format!("{id}: {t}")).collect() }
+
+/// LEDs that take a color each.
+pub trait Leds: Send {
+    /// The strips or rows, and how many LEDs each has. A name is empty when the rows make one surface.
+    fn strips(&self) -> Vec<(String, usize)>;
+    /// Shows a color on every LED, strip after strip.
+    fn send(&mut self, colors: &[u32]) -> Result<(), String>;
+    /// Called every few seconds. Fails when the device is gone.
+    fn alive(&mut self) -> Result<(), String>;
+    /// What the device said about itself, or about the last command.
+    fn about(&mut self) -> String;
+}
+
+/// A device whose lights this app draws.
+struct Drawn { id: String, info: Info, leds: Box<dyn Leds>, sent: Option<Vec<u32>> }
+
+impl Drawn {
+    fn boxed(d: &Device, leds: Box<dyn Leds>) -> Box<dyn Lamp> {
+        let strips = leds.strips();
+        Box::new(Drawn { id: d.id.clone(), info: Info { name: d.name.clone(), leds: strips.iter().map(|s| s.1).sum(), paint: true, strips }, leds, sent: None })
+    }
+}
+
+impl Lamp for Drawn {
+    fn info(&self) -> Info { self.info.clone() }
+
+    fn show(&mut self, l: &Light, seconds: f64, temp: Option<f64>, testing: bool) -> Result<(), String> {
+        let n: Vec<usize> = self.info.strips.iter().map(|s| s.1).collect();
+        let colors = if testing { vec![0xFFFFFF; self.info.leds] } else { colors(l, &n, seconds, temp) };
+        if self.sent.as_ref() == Some(&colors) { return Ok(()); }
+        self.leds.send(&colors)?;
+        if self.sent.replace(colors).is_none() { note(&self.id, &self.leds.about()); }
+        Ok(())
+    }
+
+    fn moves(&self, l: &Light) -> bool { l.animated() }
+
+    fn alive(&mut self) -> Result<(), String> { self.leds.alive() }
+}
+
+/// The color of every LED. A painting is made for the LEDs the window draws, and stretched over longer strips.
+pub fn colors(l: &Light, strips: &[usize], seconds: f64, temp: Option<f64>) -> Vec<u32> {
+    if l.mode != Mode::Paint { return l.picture(strips, seconds, temp); }
+    let drawn: Vec<usize> = strips.iter().map(|&n| n.min(DRAWN)).collect();
+    let p = l.picture(&drawn, seconds, temp);
+    let mut at = 0;
+    strips.iter().zip(&drawn).flat_map(|(&n, &d)| { let from = at; at += d; (0..n).map(move |i| from + i * d / n) }).map(|i| p[i]).collect()
+}
+
+/// Red, green and blue.
+fn parts(c: u32) -> [u8; 3] { [(c >> 16) as u8, (c >> 8) as u8, c as u8] }
+
+/// Programs that talk to the same maker's devices take turns by holding a mutex with an agreed name.
+struct Turns(H);
+unsafe impl Send for Turns {}
+impl Turns {
+    fn new(name: &str) -> Turns { Turns(unsafe { CreateMutexW(std::ptr::null(), 0, wide(name).as_ptr()) }) }
+    /// Runs `f` when it is this program's turn, or anyway once the other one took too long.
+    fn during<T>(&self, f: impl FnOnce() -> T) -> T {
+        const ABANDONED: u32 = 0x80;
+        let mine = self.0 != 0 && matches!(unsafe { WaitForSingleObject(self.0, 500) }, 0 | ABANDONED);
+        let r = f();
+        if mine { unsafe { ReleaseMutex(self.0) }; }
+        r
+    }
+}
+impl Drop for Turns { fn drop(&mut self) { if self.0 != 0 { unsafe { CloseHandle(self.0) }; } } }
+
+// ---- simulated devices, for tests and demo mode -------------------------------
+
+#[derive(Clone, Default)]
+pub struct SimLeds { pub state: std::sync::Arc<Mutex<SimLedsState>> }
+
+#[derive(Default)]
+pub struct SimLedsState {
+    pub sent: Vec<Vec<u8>>,
+    pub gone: bool,
+    /// The accessories an NZXT controller reports, six for each channel.
+    pub accessories: Vec<u8>,
+    answers: std::collections::VecDeque<Vec<u8>>,
+}
+
+/// Three devices of different makers, and what stands in for each.
+pub fn simulated() -> Vec<(Device, SimLeds)> {
+    [(razer::VENDOR, 0x0A24, vec![]), (corsair::VENDOR, 0x0C0B, vec![]), (nzxt::VENDOR, 0x2012, vec![0x13, 0x13, 0, 0, 0, 0, 0x04])].into_iter().filter_map(|(v, p, accessories)| {
+        let usage = if v == razer::VENDOR { razer::MODELS.iter().find(|m| m.product == p)?.at[0] } else { (0, 0, 0) };
+        let d = known(v, &Found { path: format!("mi_{:02x}", usage.0), product: p, usage: (usage.1, usage.2), name: String::new() })?;
+        Some((d, SimLeds { state: std::sync::Arc::new(Mutex::new(SimLedsState { accessories, ..Default::default() })) }))
+    }).collect()
+}
+
+impl Reports for SimLeds {
+    fn write(&mut self, r: &[u8]) -> Result<(), String> {
+        let mut s = self.state.lock().unwrap();
+        if s.gone { return Err("The device is not connected. (1167)".into()); }
+        s.answers.clear();
+        let answer = match r.len() {
+            razer::LENGTH => { let mut a = r.to_vec(); a[1] = 2; a }
+            64 if r[..2] == [0x20, 0x03] => { let mut a = vec![0; 64]; a[..2].copy_from_slice(&[0x21, 0x03]); a[15..15 + s.accessories.len()].copy_from_slice(&s.accessories); a }
+            _ => { let mut a = vec![0; 17]; if r[1] == 2 { a[2..5].copy_from_slice(&[0, 10, 4]); } a }
+        };
+        s.answers.push_back(answer);
+        s.sent.push(r.to_vec());
+        // The demo runs for hours.
+        if s.sent.len() > 20_000 { s.sent.drain(..10_000); }
+        Ok(())
+    }
+    fn read(&mut self, _: u32) -> Result<Option<Vec<u8>>, String> {
+        let mut s = self.state.lock().unwrap();
+        if s.gone { return Err("The device is not connected. (1167)".into()); }
+        Ok(s.answers.pop_front())
+    }
+    fn flush(&mut self) {}
+}

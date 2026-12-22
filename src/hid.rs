@@ -1,5 +1,5 @@
 //! HID devices that take plain reports, found by vendor and by the usage of the interface. Used for
-//! lights besides the cooler's: Keychron keyboards.
+//! lights besides the cooler's: Keychron keyboards and the devices in rgb.
 
 use crate::util::*;
 use crate::win::*;
@@ -32,6 +32,11 @@ pub fn ask(p: &mut dyn Reports, question: &[u8], ms: u64, answers: impl Fn(&[u8]
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found { pub path: String, pub product: u32, pub usage: (u16, u16), pub name: String }
+
+impl Found {
+    /// The number of the USB interface, 0 when the device has only one.
+    pub fn interface(&self) -> i32 { self.path.to_lowercase().split("mi_").nth(1).and_then(|n| i32::from_str_radix(n.get(..2)?, 16).ok()).unwrap_or(0) }
+}
 
 /// Every HID interface of a vendor: usage page and usage, and the name the device gives itself.
 /// Asks without opening the device for reading, so it also works while another program uses it.
@@ -115,4 +120,37 @@ impl Reports for Hid {
     }
 
     fn flush(&mut self) { unsafe { HidD_FlushQueue(self.file) }; }
+}
+
+/// A device that takes its commands as feature reports. Windows keeps mice and keyboards to itself, but lets
+/// everyone send them these, so it is opened for neither reading nor writing.
+pub struct Feature { file: H, length: usize }
+
+impl Drop for Feature { fn drop(&mut self) { unsafe { CloseHandle(self.file) }; } }
+
+impl Feature {
+    pub fn open(path: &str) -> Result<Feature, String> {
+        let file = unsafe { CreateFileW(wide(path).as_ptr(), 0, SHARE_RW, std::ptr::null(), OPEN_EXISTING, 0, 0) };
+        if file == INVALID { return Err(error_text(last_error())); }
+        let mut f = Feature { file, length: 0 };
+        f.length = caps(file).ok_or("The device did not describe its reports.")?[4] as usize;
+        if f.length == 0 { return Err("The device takes no commands here.".into()); }
+        Ok(f)
+    }
+}
+
+impl Reports for Feature {
+    fn write(&mut self, report: &[u8]) -> Result<(), String> {
+        let mut b = report.to_vec();
+        b.resize(self.length.max(b.len()), 0);
+        if unsafe { HidD_SetFeature(self.file, b.as_mut_ptr(), b.len() as u32) } == 0 { Err(error_text(last_error())) } else { Ok(()) }
+    }
+
+    /// What the device has to say now. It does not wait.
+    fn read(&mut self, _: u32) -> Result<Option<Vec<u8>>, String> {
+        let mut b = vec![0; self.length];
+        if unsafe { HidD_GetFeature(self.file, b.as_mut_ptr(), b.len() as u32) } == 0 { Err(error_text(last_error())) } else { Ok(Some(b)) }
+    }
+
+    fn flush(&mut self) {}
 }
