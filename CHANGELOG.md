@@ -2,10 +2,9 @@
 
 ## 3.3.0
 
-- **ASUS Aura motherboards:** strips and fans on the RGB headers can be lit from the **Lighting** page, with the same effects as the pump ring, Temperature Colour and Custom Paint. Tick **Run the RGB Headers** in **Settings**, under Devices, and set how many LEDs each header has. Turn off Aura Sync for the headers in Armoury Crate first. The lights on the board itself are left alone.
 - **Keychron keyboards with QMK:** solid, breathing, fade, Temperature Colour and 14 effects the keyboard runs itself, such as Pinwheel, Raindrops, Typing Heatmap and Splash. On a V1 Max (ANSI, with knob) every key can have its own colour, if its firmware can. Tick **Run the Keyboard's Lights**. It works by cable and, with firmware that takes commands through it, over the 2.4 GHz receiver, but not over Bluetooth. Nothing is stored in the keyboard.
+- **Sapphire NITRO+ RX 9070 XT:** solid, breathing, fade, rainbow, spectrum cycle and Temperature Colour for the card's lights, through AMD's driver. Tick **Run the Card's Lights** and close Sapphire TriXX first.
 - Both are off until you tick them, are part of profiles, follow **Same Lighting Everywhere**, and work without a cooler connected. The service runs them too while the app is closed.
-- **Test Lights** shows which RGB header is which.
 
 ## 3.2.0
 

@@ -2,7 +2,6 @@
 //! Uses nothing but Windows itself and the Rust standard library.
 
 pub mod area;
-pub mod aura;
 pub mod cpu;
 pub mod curve;
 pub mod deepcool;
@@ -19,6 +18,7 @@ pub mod lianli;
 pub mod light;
 pub mod media;
 pub mod paint;
+pub mod sapphire;
 pub mod sensor;
 pub mod service;
 pub mod settings;

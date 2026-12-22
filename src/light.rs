@@ -125,20 +125,6 @@ impl Light {
     /// The one colour of a light that is the same all over, as a keyboard shows the effects that every kind of light can do.
     pub fn whole(&self, seconds: f64, temp: Option<f64>) -> u32 { self.picture(&[1], seconds, temp)[0] }
 
-    /// Strips of lights in a row. A painting has at most PAINTED colours for each strip, spread over it.
-    pub fn strips(&self, strips: &[usize], seconds: f64, temp: Option<f64>) -> Vec<u32> {
-        if self.mode != Paint { return self.picture(strips, seconds, temp); }
-        let shown: Vec<usize> = strips.iter().map(|&n| n.min(PAINTED)).collect();
-        let small = self.picture(&shown, seconds, temp);
-        let mut from = 0;
-        let mut out = vec![];
-        for (&n, &s) in strips.iter().zip(&shown) {
-            out.extend((0..n).map(|i| small[from + i * s / n]));
-            from += s;
-        }
-        out
-    }
-
     /// A sketch of what a keyboard does with this light. `at` is the middle of each key, from 0 to 1 across the board
     /// and down it. The real effects run on the keyboard; this only has to look like them.
     pub fn keys(&self, at: &[(f32, f32)], seconds: f64, temp: Option<f64>) -> Vec<u32> {

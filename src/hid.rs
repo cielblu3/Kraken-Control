@@ -1,5 +1,5 @@
 //! HID devices that take plain reports, found by vendor and by the usage of the interface. Used for
-//! lights besides the cooler's: ASUS Aura and Keychron keyboards.
+//! lights besides the cooler's: Keychron keyboards.
 
 use crate::util::*;
 use crate::win::*;

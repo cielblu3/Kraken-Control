@@ -113,31 +113,51 @@ fn query(adapter: u32, kind: u32, out: &mut [u8]) -> bool {
 
 /// Name, LUID and maker of the card with the most memory of its own.
 fn biggest_card() -> Option<(String, (u32, i32), u32)> {
+    let mut best: Option<(u64, String, (u32, i32), u32)> = None;
+    each_card(|d, vendor| {
+        let word = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+        let memory = u64::from_le_bytes(d[272..280].try_into().unwrap());
+        if best.as_ref().is_some_and(|b| b.0 >= memory) { return; }
+        let text: Vec<u16> = d[..256].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+        best = Some((memory, String::from_utf16_lossy(&text).trim().into(), (word(296), word(300) as i32), vendor));
+    });
+    best.map(|b| (b.1, b.2, b.3))
+}
+
+/// The PCI ids of every card: maker of the chip, chip, and the card's own id with its maker in the lower half.
+pub fn cards() -> Vec<(u32, u32, u32)> {
+    let mut v = vec![];
+    each_card(|d, vendor| {
+        let word = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+        let c = (vendor, word(260), word(264));
+        if !v.contains(&c) { v.push(c); }
+    });
+    v
+}
+
+/// Calls `f` with Windows' description and the maker of each real card.
+fn each_card(mut f: impl FnMut(&[u8; 312], u32)) {
     const FACTORY1: GUID = GUID(0x770aae78, 0xf26f, 0x4dba, [0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87]);
     const SOFTWARE: u32 = 2;
     const MICROSOFT: u32 = 0x1414;
     unsafe {
-        let mut f: Ptr = null_mut();
-        if CreateDXGIFactory1(&FACTORY1, &mut f) < 0 || f.is_null() { return None; }
-        let mut best: Option<(u64, String, (u32, i32), u32)> = None;
+        let mut factory: Ptr = null_mut();
+        if CreateDXGIFactory1(&FACTORY1, &mut factory) < 0 || factory.is_null() { return; }
         for i in 0..8u32 {
             let mut a: Ptr = null_mut();
-            let enum1: unsafe extern "system" fn(Ptr, u32, *mut Ptr) -> i32 = std::mem::transmute(vtable(f, 12));
-            if enum1(f, i, &mut a) < 0 || a.is_null() { break; }
+            let enum1: unsafe extern "system" fn(Ptr, u32, *mut Ptr) -> i32 = std::mem::transmute(vtable(factory, 12));
+            if enum1(factory, i, &mut a) < 0 || a.is_null() { break; }
             let mut d = [0u8; 312];
             let desc1: unsafe extern "system" fn(Ptr, *mut u8) -> i32 = std::mem::transmute(vtable(a, 10));
             let ok = desc1(a, d.as_mut_ptr()) >= 0;
             release(a);
             if !ok { continue; }
             let word = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
-            let (vendor, memory, flags) = (word(256), u64::from_le_bytes(d[272..280].try_into().unwrap()), word(304));
+            let (vendor, flags) = (word(256), word(304));
             if flags & SOFTWARE != 0 || vendor == MICROSOFT { continue; }
-            if best.as_ref().is_some_and(|b| b.0 >= memory) { continue; }
-            let text: Vec<u16> = d[..256].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
-            best = Some((memory, String::from_utf16_lossy(&text).trim().into(), (word(296), word(300) as i32), vendor));
+            f(&d, vendor);
         }
-        release(f);
-        best.map(|b| (b.1, b.2, b.3))
+        release(factory);
     }
 }
 
@@ -257,13 +277,55 @@ fn driver_store_nvml() -> Option<std::path::PathBuf> {
     found.pop().map(|f| f.1)
 }
 
+/// One of the 256-byte texts in AMD's description of a card.
+fn text_at(c: &[u8], o: usize) -> String { String::from_utf8_lossy(&c[o..o + 256].iter().copied().take_while(|&b| b != 0).collect::<Vec<u8>>()).into_owned() }
+
+/// The index AMD's library has for a card with these PCI ids.
+pub fn adapter_of(list: &[Vec<u8>], (vendor, chip, card): (u32, u32, u32)) -> Option<i32> {
+    const PNP: usize = 1312;
+    let id = format!("VEN_{vendor:04X}&DEV_{chip:04X}&SUBSYS_{card:08X}");
+    list.iter().find(|c| text_at(c, PNP).to_uppercase().contains(&id)).map(|c| i32::from_le_bytes(c[4..8].try_into().unwrap()))
+}
+
+/// One device on an AMD card's own I2C bus, reached through the driver.
+pub struct Bus { adl: Adl, address: u8 }
+// The library's context is only used by the thread that holds this.
+unsafe impl Send for Bus {}
+
+impl Bus {
+    pub fn open(card: (u32, u32, u32), address: u8) -> Option<Bus> {
+        let (mut adl, list) = Adl::load()?;
+        adl.index = adapter_of(&list, card)?;
+        Some(Bus { adl, address })
+    }
+
+    fn transfer(&self, write: bool, offset: i32, data: &mut [u8]) -> Result<(), String> {
+        /// ADLI2C.
+        #[repr(C)]
+        struct Transfer { size: i32, line: i32, address: i32, offset: i32, action: i32, khz: i32, length: i32, data: *mut u8 }
+        const _: () = assert!(std::mem::size_of::<Transfer>() == 40);
+        const CARD_MAKERS_LINE: i32 = 1;
+        let mut t = Transfer { size: std::mem::size_of::<Transfer>() as i32, line: CARD_MAKERS_LINE, address: (self.address as i32) << 1, offset, action: if write { 2 } else { 1 }, khz: 100, length: data.len() as i32, data: data.as_mut_ptr() };
+        unsafe {
+            let f: unsafe extern "system" fn(Ptr, i32, *mut Transfer) -> i32 = self.adl.f("ADL2_Display_WriteAndReadI2C\0").ok_or("AMD's driver cannot do this")?;
+            match f(self.adl.context, self.adl.index, &mut t) { 0 => Ok(()), e => Err(format!("AMD's driver answered {e}")) }
+        }
+    }
+}
+
+impl crate::sapphire::Registers for Bus {
+    fn read(&mut self, register: u8) -> Result<u8, String> { let mut b = [0u8]; self.transfer(false, register as i32, &mut b)?; Ok(b[0]) }
+    fn write(&mut self, register: u8, value: u8) -> Result<(), String> { self.transfer(true, 0, &mut [register, value]) }
+}
+
 /// AMD's display library, installed with its driver.
 struct Adl { dll: H, context: Ptr, index: i32 }
 
 unsafe extern "system" fn adl_alloc(size: i32) -> Ptr { CoTaskMemAlloc(size.max(0) as usize) }
 
 impl Adl {
-    fn open(name: &str) -> Option<Adl> {
+    /// Loads the library, without a card yet, and gives its list of them. Several entries can share a card.
+    fn load() -> Option<(Adl, Vec<Vec<u8>>)> {
         const SYSTEM32_ONLY: u32 = 0x800;
         const INFO_SIZE: usize = 1572;
         unsafe {
@@ -278,20 +340,23 @@ impl Adl {
             if count(a.context, &mut n) != 0 || n <= 0 || n > 256 { return None; }
             let mut buf = vec![0u8; INFO_SIZE * n as usize];
             if infos(a.context, buf.as_mut_ptr(), buf.len() as i32) != 0 { return None; }
-            // Several entries can share a card; the first with the same name as the card found is used.
-            let mut first_amd = -1;
-            for c in buf.chunks(INFO_SIZE) {
-                let int = |o: usize| i32::from_le_bytes(c[o..o + 4].try_into().unwrap());
-                if int(276) != 1002 { continue; }
-                let text: Vec<u8> = c[280..536].iter().copied().take_while(|&b| b != 0).collect();
-                let adapter_name = String::from_utf8_lossy(&text);
-                if first_amd < 0 { first_amd = int(4); }
-                if adapter_name.trim() == name.trim() { a.index = int(4); break; }
-            }
-            if a.index < 0 { a.index = first_amd; }
-            if a.index < 0 || a.data().is_none() { return None; }
-            Some(a)
+            Some((a, buf.chunks(INFO_SIZE).map(<[u8]>::to_vec).collect()))
         }
+    }
+
+    fn open(name: &str) -> Option<Adl> {
+        let (mut a, list) = Adl::load()?;
+        // The first with the same name as the card found is used.
+        let mut first_amd = -1;
+        for c in &list {
+            let int = |o: usize| i32::from_le_bytes(c[o..o + 4].try_into().unwrap());
+            if int(276) != 1002 { continue; }
+            if first_amd < 0 { first_amd = int(4); }
+            if text_at(c, 280).trim() == name.trim() { a.index = int(4); break; }
+        }
+        if a.index < 0 { a.index = first_amd; }
+        if a.index < 0 || a.data().is_none() { return None; }
+        Some(a)
     }
 
     unsafe fn f<T>(&self, name: &str) -> Option<T> {
@@ -354,8 +419,8 @@ struct Watched { wanted: u8, running: bool, latest: Option<(std::time::Instant, 
 pub const FOR_CURVES: u8 = 1;
 pub const FOR_WINDOW: u8 = 2;
 pub const FOR_SCREEN: u8 = 4;
-pub const FOR_BOARD: u8 = 8;
-pub const FOR_KEYS: u8 = 16;
+pub const FOR_KEYS: u8 = 8;
+pub const FOR_CARD: u8 = 16;
 
 impl Monitor {
     pub fn new(open: impl Fn() -> Option<Source> + Send + Sync + 'static) -> Monitor { Monitor(std::sync::Arc::new((Box::new(open), Default::default()))) }
