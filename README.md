@@ -11,7 +11,7 @@ It also runs the screen of the **DeepCool LT360 Vision**, fans and lighting on a
 
 ## Features
 
-- **Six pages in a sidebar:** **Home** shows the screen live and all readings with a graph of the last minute; **Screen**, **Cooling** and **Lighting** set them up; **Audio** sends the sound to a headset; **Settings** has the app's options, the screen schedule and the devices. The profiles are one click away under them.
+- **Six pages in a sidebar:** **Home** shows the screen live and all readings with a graph of the last minute; **Screen**, **Cooling** and **Lighting** set them up; **Audio** sends the sound to a headset; **Settings** has the app's options, the screen schedule and the devices. At the lower end of the sidebar is the number of devices connected; rest the mouse on it to see their names. The profiles are one click away under them.
 - **Only connected devices are shown:** a device appears when it is plugged in and goes when it is unplugged.
 - **Gallery:** the GIFs, images, videos, web pages and LCD Designer layouts you used before stay on the **Screen** page with a small picture. Click one to put it on the screen.
 - **LCD screen:** show a GIF, an image, a video, the liquid temperature, or the CPU and GPU temperatures, with brightness and rotation.

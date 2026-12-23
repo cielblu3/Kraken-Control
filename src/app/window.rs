@@ -25,6 +25,7 @@ const SKIP_UPDATE: u32 = 9011;
 const NAV: u32 = 9020;
 const PROFILES: u32 = 9030;
 const PROFILE_MENU: u32 = 9045;
+const DEVICES: u32 = 9048;
 const FIXED: u32 = 9000; // from here on outside the scrolling part
 const BAR: u32 = 9000;
 
@@ -389,8 +390,14 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         if let Some(f) = &w.fade { let (k, dy) = f.level(w.ui.c.scale); w.ui.c.fade_in(f.at, &f.px, dy, BACK, k, w.ui.c.to_px(dirty)); }
     }
 
+    w.ui.set_view(rc(0.0, 0.0, width, height));
+    device_names(a, &mut w.ui, height);
+
     // The wheel only sets where to scroll to; the frames that follow draw it.
+    let named = w.ui.hot == DEVICES;
     let redraw = w.ui.end() && !matches!(ev, Ev::Wheel(_));
+    // The names come and go over other things, which have to be drawn too.
+    if named != (w.ui.hot == DEVICES) { w.ui.redraw_area = None; }
     if ev == Ev::Draw {
         // Keep drawing what glides, frame by frame; stop once a drawing of all of it finds it still.
         let covered = w.gliding.is_none_or(|g| dirty.holds(&g));
@@ -462,17 +469,21 @@ fn sidebar(a: &App, w: &mut Win, act: &mut Act, height: f32) {
         y += 48.0;
     }
 
-    // From the lower end up: the devices, then as many profiles as fit.
+    // From the lower end up: how many devices there are, then as many profiles as fit. Resting on the number names them.
     let found = pages::devices(a);
-    let rows = found.len().max(1) as f32;
-    let mut dy = height - 16.0 - rows * 22.0;
-    let devices_top = dy - 12.0;
-    if u.draws(rc(x, devices_top, iw, height - devices_top)) { u.c.fill(rc(x, devices_top, iw, 1.0), 0x1C2026); }
-    let lines: Vec<(String, u32)> = if found.is_empty() { vec![(connected_line(a).0, IDLE_DOT)] } else { found.iter().map(|d| (d.short.clone(), if d.problem { BAD } else { ACCENT })).collect() };
-    for (name, dot) in lines {
-        if u.draws(rc(x, dy, iw, 22.0)) { u.c.disc(x + 9.5, dy + 11.5, 3.5, dot); }
-        u.label(rc(x + 21.0, dy, iw - 21.0, 22.0), &name, Font::Fine, MUTED, Align::Left);
-        dy += 22.0;
+    let r = rc(x, height - 12.0 - 32.0, iw, 32.0);
+    let devices_top = r.y - 10.0;
+    if u.draws(rc(x, devices_top, iw, 1.0)) { u.c.fill(rc(x, devices_top, iw, 1.0), 0x1C2026); }
+    if !found.is_empty() && u.press(DEVICES, r) { go = Some(Page::Settings); }
+    if u.draws(r) {
+        let n = found.iter().filter(|d| d.connected).count();
+        let (t, dot) = if found.is_empty() { (connected_line(a).0, IDLE_DOT) }
+            else { (format!("{n} Device{} Connected", if n == 1 { "" } else { "s" }), if found.iter().any(|d| d.problem) { BAD } else { ACCENT }) };
+        let lit = if found.is_empty() { 0.0 } else { u.hover(DEVICES, r) };
+        if lit > 0.0 { u.c.round(r, 8.0, 0x171B20, lit); }
+        u.c.disc(x + 9.5, r.y + 16.5, 3.5, dot);
+        u.c.text(rc(x + 21.0, r.y, iw - 25.0, r.h), &t, Font::Fine, mix(MUTED, TEXT, lit), Align::Left, false);
+        u.ring(DEVICES, r, 8.0);
     }
 
     let names: Vec<&str> = a.settings.profiles.iter().map(|p| p.name.as_str()).collect();
@@ -515,6 +526,25 @@ fn sidebar(a: &App, w: &mut Win, act: &mut Act, height: f32) {
     }
     if let Some(r) = menu.filter(|_| !a.picking) { *act = Act::ProfileMenu(u.c.to_px(r)); }
     if let Some(p) = go { if p != w.page { w.go(p); } }
+}
+
+/// The names of the devices, over everything else, while the mouse or the keyboard is on their number.
+fn device_names(a: &App, u: &mut Ui, height: f32) {
+    if u.hot != DEVICES && !(u.keys && u.focus == DEVICES) { return; }
+    const ROW: f32 = 26.0;
+    let found = pages::devices(a);
+    let lines: Vec<(String, u32)> = found.into_iter().map(|d| if d.problem { (format!("{}: Connection Problem", d.name), BAD) } else { (d.name, ACCENT) }).collect();
+    let widest = lines.iter().map(|l| u.c.measure(&l.0, Font::Normal, None).0).fold(0.0, f32::max);
+    let h = lines.len() as f32 * ROW + 16.0;
+    let r = rc(12.0, height - 12.0 - 32.0 - 6.0 - h, (widest + 52.0).max(SIDEBAR - 25.0), h);
+    if lines.is_empty() || !u.draws(r) { return; }
+    u.c.round(r, 10.0, CHOSEN, 1.0);
+    u.c.round(r.grow(-1.0), 9.0, CARD, 1.0);
+    for (i, (name, dot)) in lines.iter().enumerate() {
+        let y = r.y + 8.0 + i as f32 * ROW;
+        u.c.disc(r.x + 17.5, y + ROW / 2.0 + 0.5, 3.5, *dot);
+        u.c.text(rc(r.x + 32.0, y, r.w - 40.0, ROW), name, Font::Normal, TEXT, Align::Left, false);
+    }
 }
 
 use crate::menu::{self, check, gray, item, Entry};

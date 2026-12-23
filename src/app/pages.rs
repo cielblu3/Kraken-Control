@@ -86,9 +86,28 @@ fn source_name(s: TempSource) -> &'static str { match s { TempSource::Cpu => "CP
 #[derive(PartialEq, Clone, Copy)]
 enum Kind { Kraken, Hub, Deep, Keys, Card, Other(usize) }
 
+/// What the devices are listed under.
+#[derive(PartialEq, PartialOrd, Clone, Copy)]
+enum Group { Cooling, Lighting, Peripherals, Memory }
+
+impl Group {
+    fn name(self) -> &'static str { match self { Group::Cooling => "Cooling", Group::Lighting => "Lighting", Group::Peripherals => "Peripherals", Group::Memory => "Memory" } }
+
+    fn of(a: &App, k: Kind) -> Group {
+        use kraken::rgb::Maker;
+        match k {
+            Kind::Kraken | Kind::Hub | Kind::Deep => Group::Cooling,
+            Kind::Keys => Group::Peripherals,
+            Kind::Card => Group::Lighting,
+            Kind::Other(i) => match a.rgb.get(i).map(|d| d.maker) { Some(Maker::Razer(_)) => Group::Peripherals, Some(Maker::Memory) => Group::Memory, _ => Group::Lighting },
+        }
+    }
+}
+
 pub struct Device {
     kind: Kind,
-    name: String,
+    group: Group,
+    pub name: String,
     pub short: String,
     pub connected: bool,
     pub problem: bool,
@@ -99,7 +118,12 @@ pub struct Device {
 
 /// The devices connected now, and only those: one that is not found gives no entry here, so it is
 /// on no page. Support for another device starts with a function like the ones below.
-pub fn devices(a: &App) -> Vec<Device> { [kraken(a), hub(a), deep(a), glow(a, Lit::Keys), glow(a, Lit::Card)].into_iter().flatten().chain((0..a.rgb.len()).filter_map(|i| other(a, i))).collect() }
+/// They come group by group.
+pub fn devices(a: &App) -> Vec<Device> {
+    let mut v: Vec<Device> = [kraken(a), hub(a), deep(a), glow(a, Lit::Keys), glow(a, Lit::Card)].into_iter().flatten().chain((0..a.rgb.len()).filter_map(|i| other(a, i))).collect();
+    v.sort_by_key(|d| d.group as u8);
+    v
+}
 
 /// How a device is doing, or None while it is not there.
 fn link_state(a: &App, l: Link) -> Option<(bool, &'static str)> {
@@ -112,7 +136,7 @@ fn kraken(a: &App) -> Option<Device> {
     if !a.settings.lian_li { caps.push("Fan Header".into()); }
     caps.push("Pump Ring Lighting".into());
     if a.lights.as_ref().is_some_and(|l| !l.1.is_empty()) && !a.settings.lian_li { caps.push("Fan Lighting".into()); }
-    Some(Device { kind: Kind::Kraken, name: "NZXT Kraken Elite V2".into(), short: "Kraken Elite V2".into(), connected, problem: !connected, state, detail: if connected { String::new() } else { a.link_detail.clone() }, caps })
+    Some(Device { kind: Kind::Kraken, group: Group::of(a, Kind::Kraken), name: "NZXT Kraken Elite V2".into(), short: "Kraken Elite V2".into(), connected, problem: !connected, state, detail: if connected { String::new() } else { a.link_detail.clone() }, caps })
 }
 
 /// A hub shows while it is plugged in, used or not, as this is where it is switched on.
@@ -121,12 +145,12 @@ fn hub(a: &App) -> Option<Device> {
     let detail = match &a.hub { Some(Err(e)) if a.settings.lian_li => e.clone(), _ => String::new() };
     let connected = detail.is_empty();
     let (_, state) = link_state(a, if connected { Link::Connected } else { Link::Failed })?;
-    Some(Device { kind: Kind::Hub, short: name.clone(), name, connected, problem: !connected, state, detail, caps: vec!["Fans".into(), "Fan Lighting".into()] })
+    Some(Device { kind: Kind::Hub, group: Group::of(a, Kind::Hub), short: name.clone(), name, connected, problem: !connected, state, detail, caps: vec!["Fans".into(), "Fan Lighting".into()] })
 }
 
 fn deep(a: &App) -> Option<Device> {
     let (connected, state) = link_state(a, a.deep_link)?;
-    Some(Device { kind: Kind::Deep, name: "DeepCool LT360 Vision".into(), short: "LT360 Vision".into(), connected, problem: !connected, state, detail: if connected { String::new() } else { a.deep_detail.clone() }, caps: vec!["Wide Screen 854 × 480".into()] })
+    Some(Device { kind: Kind::Deep, group: Group::of(a, Kind::Deep), name: "DeepCool LT360 Vision".into(), short: "LT360 Vision".into(), connected, problem: !connected, state, detail: if connected { String::new() } else { a.deep_detail.clone() }, caps: vec!["Wide Screen 854 × 480".into()] })
 }
 
 /// The keyboard or the graphics card. Like a hub, each shows while it is plugged in, as this is where it is switched on.
@@ -138,7 +162,7 @@ fn glow(a: &App, which: Lit) -> Option<Device> {
     let (_, state) = link_state(a, if connected { Link::Connected } else { Link::Failed })?;
     let (caps, short) = if which == Lit::Keys { ("Key Lighting", name.trim_start_matches("Keychron ").to_string()) } else { ("Card Lighting", "Graphics Card".into()) };
     let caps = vec![caps.into()];
-    Some(Device { kind, name, short, connected, problem: !connected, state, detail, caps })
+    Some(Device { kind, group: Group::of(a, kind), name, short, connected, problem: !connected, state, detail, caps })
 }
 
 /// A device of another maker, by its place in `App::rgb`.
@@ -147,7 +171,7 @@ fn other(a: &App, i: usize) -> Option<Device> {
     let detail = known(a, &d.id).map_or(String::new(), |n| problem(a, Lit::Other(n), a.settings.others[n].on));
     let connected = detail.is_empty();
     let (_, state) = link_state(a, if connected { Link::Connected } else { Link::Failed })?;
-    Some(Device { kind: Kind::Other(i), name: d.name.clone(), short: d.name.clone(), connected, problem: !connected, state, detail, caps: if d.maker == kraken::rgb::Maker::Memory { vec!["LED Lighting".into()] } else { vec!["LED Lighting".into(), "Not Tested Yet".into()] } })
+    Some(Device { kind: Kind::Other(i), group: Group::of(a, Kind::Other(i)), name: d.name.clone(), short: d.name.clone(), connected, problem: !connected, state, detail, caps: if d.maker == kraken::rgb::Maker::Memory { vec!["LED Lighting".into()] } else { vec!["LED Lighting".into(), "Not Tested Yet".into()] } })
 }
 
 /// The number of a device in the settings, once its lights have been run from here.
@@ -1525,8 +1549,15 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
         w.ui.note(x, y + 18.0, iw, t, MUTED, Align::Left);
         return y + h;
     }
+    let mut group = None;
     for d in found {
         let u = &mut w.ui;
+        if group != Some(d.group) {
+            if group.is_some() { y += 8.0; }
+            group = Some(d.group);
+            u.label(rc(at.x + 2.0, y, at.w, 20.0), d.group.name(), Font::Medium, SOFT, Align::Left);
+            y += 28.0;
+        }
         let option = matches!(d.kind, Kind::Hub | Kind::Keys | Kind::Card | Kind::Other(_));
         // Another maker's device: its number in the settings, whether its lights are run from here, and the channels somebody has to count.
         let one = if let Kind::Other(i) = d.kind { a.rgb.get(i).cloned() } else { None };
