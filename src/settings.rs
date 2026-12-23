@@ -321,7 +321,7 @@ impl Settings {
                 "OtherLights" => if let Some(i) = s.lamp(n.attribute("Id").unwrap_or("")) {
                     s.lamps[i].on = n.attribute("On") == Some("true");
                     s.lamps[i].dark = n.attribute("OffAsleep") == Some("true");
-                    s.lamps[i].leds = n.attribute("Leds").unwrap_or("").split_whitespace().filter_map(|v| v.parse().ok()).map(|v: usize| v.min(crate::rgb::corsair::MOST)).take(8).collect();
+                    s.lamps[i].leds = n.attribute("Leds").unwrap_or("").split_whitespace().filter_map(|v| v.parse().ok()).map(|v: usize| v.min(crate::rgb::openrgb::MOST)).take(40).collect();
                 },
                 "HeadsetSound" => {
                     let is = |k: &str| n.attribute(k) == Some("true");

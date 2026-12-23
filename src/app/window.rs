@@ -120,13 +120,14 @@ impl Win {
         unsafe {
             for (i, icon) in icons.iter().enumerate() { SendMessageW(hwnd, WM_SETICON, i, *icon); }
             if let Some(p) = place { SetWindowPos(hwnd, 0, p.l, p.t, p.r - p.l, p.b - p.t, 0x14); }
-            const TITLE_COLOR: u32 = 35; // on Windows 11; refused elsewhere
-            DwmSetWindowAttribute(hwnd, TITLE_COLOR, &0x0E0C0A, 4);
             DragAcceptFiles(hwnd, 1);
             SetTimer(hwnd, CAM_CHECK, 5000, 0);
         }
         let mut ui = Ui::new(s);
         ui.smooth = true;
+        ui.c.glass = mica(hwnd);
+        const TITLE_COLOR: u32 = 35; // on Windows 11; refused elsewhere
+        if !ui.c.glass { unsafe { DwmSetWindowAttribute(hwnd, TITLE_COLOR, &0x0E0C0A, 4) }; }
         let mut r = RECT::default();
         unsafe { GetClientRect(hwnd, &mut r) };
         ui.c.resize(r.r, r.b);

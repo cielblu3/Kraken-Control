@@ -2,12 +2,14 @@
 //! The drivers in this folder draw each LED themselves. They are ports of OpenRGB's
 //! (https://openrgb.org, GPL-2.0-or-later), by Adam Honse and the OpenRGB contributors; see each file.
 //! Another maker's driver needs a list of its devices, and a `Leds` that sends them their colors.
+//! `openrgb` runs OpenRGB's own drivers, for all the devices that none here knows.
 //! A device that runs effects itself, such as those of `keychron` and `sapphire`, is a `Lamp` of its own.
 //!
 //! Finding devices only reads the list Windows keeps. A device is opened once its lights are run from here.
 
 pub mod corsair;
 pub mod nzxt;
+pub mod openrgb;
 pub mod ram;
 pub mod razer;
 
@@ -23,7 +25,7 @@ use std::sync::Mutex;
 pub const DRAWN: usize = 24;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Maker { Keychron, Sapphire, Razer(&'static razer::Model), Corsair(&'static corsair::Model), Nzxt(&'static nzxt::Model), Memory }
+pub enum Maker { Keychron, Sapphire, Razer(&'static razer::Model), Corsair(&'static corsair::Model), Nzxt(&'static nzxt::Model), Memory, OpenRgb(&'static openrgb::Model) }
 
 /// A device that is plugged in.
 #[derive(Clone, PartialEq, Debug)]
@@ -57,7 +59,7 @@ impl Device {
     fn new(id: &str, name: String, maker: Maker) -> Device { Device { id: id.into(), name, maker } }
 
     pub fn group(&self) -> Group {
-        match self.maker { Maker::Keychron | Maker::Razer(_) => Group::Desk, _ => Group::Inside }
+        match self.maker { Maker::Keychron | Maker::Razer(_) => Group::Desk, Maker::OpenRgb(m) if !m.inside() => Group::Desk, _ => Group::Inside }
     }
     pub fn surface(&self) -> Surface { match self.maker { Maker::Keychron => Surface::Keys, Maker::Sapphire => Surface::Bar, _ => Surface::Strips } }
 
@@ -69,7 +71,7 @@ impl Device {
     pub fn called(&self) -> &str { match self.maker { Maker::Keychron => "keyboard", Maker::Sapphire => "graphics card", _ => &self.name } }
     /// What it can do, as tags.
     pub fn tags(&self) -> Vec<&'static str> {
-        match self.maker { Maker::Keychron => vec!["Key Lighting"], Maker::Sapphire => vec!["Card Lighting"], _ => vec!["LED Lighting"] }
+        match self.maker { Maker::Keychron => vec!["Key Lighting"], Maker::Sapphire => vec!["Card Lighting"], Maker::OpenRgb(_) => vec!["LED Lighting", "OpenRGB Driver"], _ => vec!["LED Lighting"] }
     }
     pub fn trust(&self) -> Trust {
         // Of the memory and the keyboards, one of each has been tried.
@@ -95,11 +97,11 @@ impl Device {
     /// It stays powered while the PC sleeps, and its lights can be put out then.
     pub fn sleeps(&self) -> bool { self.maker == Maker::Memory }
 
-    /// Channels whose LEDs somebody has to count, as the device cannot.
+    /// Channels whose LEDs somebody has to count, as the device cannot. OpenRGB's drivers only tell once they run, see glow::Info.
     pub fn counted(&self) -> usize { if let Maker::Corsair(m) = self.maker { m.channels } else { 0 } }
 
     /// The maker's program, which has to be closed.
-    pub fn rival(&self) -> &'static str { match self.maker { Maker::Keychron => "Keychron Launcher", Maker::Sapphire => "Sapphire TriXX", Maker::Razer(_) => "Razer Synapse", Maker::Corsair(_) | Maker::Memory => "Corsair iCUE", Maker::Nzxt(_) => "NZXT CAM" } }
+    pub fn rival(&self) -> &'static str { match self.maker { Maker::Keychron => "Keychron Launcher", Maker::Sapphire => "Sapphire TriXX", Maker::Razer(_) => "Razer Synapse", Maker::Corsair(_) | Maker::Memory => "Corsair iCUE", Maker::Nzxt(_) => "NZXT CAM", Maker::OpenRgb(m) => m.rival() } }
 
     /// What to know before running its lights from here, or while they are.
     pub fn advice(&self, on: bool) -> String {
@@ -114,6 +116,10 @@ impl Device {
             return "Close Corsair iCUE and other lighting programs first. The lights share a bus with the chips that hold the memory's settings. \
                 The app never uses those chips' addresses, but some PCs had trouble starting after other lighting programs used that bus. Goes through the Kraken Control Service, and saves nothing in the memory.".into();
         }
+        if let (Maker::OpenRgb(m), false) = (self.maker, on) {
+            let maybe = if m.product.is_none() { " Not every device of this kind has lights, and only turning it on tells." } else { "" };
+            return format!("Close {} first, and OpenRGB if you have it. OpenRGB's driver for this device then runs in the background while the app does.{maybe}", self.rival());
+        }
         let count = if self.counted() > 0 { " It cannot tell how many LEDs are connected, so set them here; the arrow keys change a number by one." } else { "" };
         if on { format!("Please report how it goes, with the diagnostic report.{count}") } else { format!("Close {} first. The app saves nothing in the device.", self.rival()) }
     }
@@ -127,8 +133,22 @@ fn known(vendor: u32, f: &Found) -> Option<Device> {
         nzxt::VENDOR => { let m = nzxt::model(f.product)?; (m.name, Maker::Nzxt(m)) }
         _ => return None,
     };
-    Some(Device { id: format!("{vendor:04x}:{:04x}", f.product), name: name.into(), maker })
+    Some(Device { id: usb_id(vendor, f.product), name: name.into(), maker })
 }
+
+fn usb_id(vendor: u32, product: u32) -> String { format!("{vendor:04x}:{product:04x}") }
+
+/// The devices OpenRGB has a driver for, of those that are plugged in as HID or as another kind of USB device.
+pub fn for_openrgb(hid: &[Found], usb: &[(u32, u32)]) -> Vec<Device> {
+    let hid = hid.iter().filter_map(|f| { let m = openrgb::model(f)?; Some(Device { id: usb_id(f.vendor, f.product), name: m.name_for(f), maker: Maker::OpenRgb(m) }) });
+    let usb = usb.iter().filter_map(|&(v, p)| { let m = openrgb::usb_model(v, p)?; Some(Device { id: usb_id(v, p), name: m.name.into(), maker: Maker::OpenRgb(m) }) });
+    let mut v: Vec<Device> = vec![];
+    for d in hid.chain(usb) { if !v.iter().any(|o| o.id == d.id) { v.push(d); } }
+    v
+}
+
+/// A device is still plugged in.
+fn there(vendor: u32, product: u32) -> bool { crate::usb::plugged().contains(&(vendor, product)) || crate::hid::plugged().contains(&(vendor, product)) }
 
 fn interfaces() -> Vec<(Device, String)> {
     [razer::VENDOR, corsair::VENDOR, nzxt::VENDOR].into_iter().flat_map(|v| crate::hid::find(v).into_iter().filter_map(move |f| Some((known(v, &f)?, f.path)))).collect()
@@ -138,9 +158,15 @@ fn interfaces() -> Vec<(Device, String)> {
 pub fn plugged() -> Vec<Device> {
     let mut v: Vec<Device> = vec![];
     for (d, _) in interfaces() { if !v.contains(&d) { v.push(d); } }
+    let keyboard = crate::keychron::plugged();
+    if openrgb::exe().is_some() {
+        let vendors: std::collections::HashSet<u32> = openrgb::models().iter().map(|m| m.vendor).collect();
+        let others = for_openrgb(&crate::hid::look(|v| vendors.contains(&v)), &crate::usb::plugged());
+        for d in others { if !v.iter().any(|o| o.id == d.id) && !(keyboard.is_some() && d.id.starts_with("3434:")) { v.push(d); } }
+    }
     v.extend(ram::plugged().map(|name| Device { id: ram::ID.into(), name, maker: Maker::Memory }));
     v.sort_by(|a, b| a.name.cmp(&b.name));
-    first(crate::keychron::plugged(), crate::sapphire::plugged()).chain(v).collect()
+    first(keyboard, crate::sapphire::plugged()).chain(v).collect()
 }
 
 fn first(keyboard: Option<String>, card: Option<String>) -> impl Iterator<Item = Device> {
@@ -155,6 +181,10 @@ pub fn open(id: &str, leds: &[usize]) -> Result<Option<Box<dyn Lamp>>, String> {
         let Some(name) = ram::plugged() else { return Ok(None) };
         let d = Device { id: id.into(), name, maker: Maker::Memory };
         return match ram::Ram::open() { Ok(r) => Ok(Some(Drawn::boxed(&d, Box::new(r)))), Err(e) => { note(id, &e); Err(e) } };
+    }
+    if let Some(d) = plugged().into_iter().find(|d| d.id == id && matches!(d.maker, Maker::OpenRgb(_))) {
+        let Some((v, p)) = id.split_once(':').and_then(|(v, p)| Some((u32::from_str_radix(v, 16).ok()?, u32::from_str_radix(p, 16).ok()?))) else { return Ok(None) };
+        return match openrgb::open(v, p, leds, Box::new(move || there(v, p))) { Ok(r) => Ok(Some(Drawn::boxed(&d, Box::new(r)))), Err(e) => { note(id, &e); Err(e) } };
     }
     let mut problem = None;
     for (d, path) in interfaces().into_iter().filter(|d| d.0.id == id) {
@@ -173,7 +203,7 @@ pub fn start(d: &Device, pipe: Box<dyn Reports>, leds: &[usize]) -> Result<Box<d
         Maker::Razer(m) => razer::Razer::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
         Maker::Corsair(m) => corsair::Node::new(pipe, m, leds).map(|x| Drawn::boxed(d, Box::new(x))),
         Maker::Nzxt(m) => nzxt::Hue::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
-        Maker::Memory | Maker::Keychron | Maker::Sapphire => return Err("These lights are not reached this way.".into()),
+        Maker::Memory | Maker::Keychron | Maker::Sapphire | Maker::OpenRgb(_) => return Err("These lights are not reached this way.".into()),
     };
     if let Err(e) = &r { note(&d.id, e); }
     r
@@ -200,15 +230,19 @@ pub trait Leds: Send {
     fn alive(&mut self) -> Result<(), String>;
     /// What the device said about itself, or about the last command.
     fn about(&mut self) -> String;
+    /// Strips whose LEDs somebody has to count.
+    fn counted(&self) -> Vec<openrgb::Counted> { vec![] }
+    /// The device keeps each change in memory that wears out, so its lights must not change on their own.
+    fn stores(&self) -> bool { false }
 }
 
 /// A device whose lights this app draws.
-struct Drawn { id: String, info: Info, leds: Box<dyn Leds>, sent: Option<Vec<u32>> }
+pub(crate) struct Drawn { id: String, info: Info, leds: Box<dyn Leds>, sent: Option<Vec<u32>>, last: Option<(Light, bool)> }
 
 impl Drawn {
-    fn boxed(d: &Device, leds: Box<dyn Leds>) -> Box<dyn Lamp> {
+    pub(crate) fn boxed(d: &Device, leds: Box<dyn Leds>) -> Box<dyn Lamp> {
         let strips = leds.strips();
-        Box::new(Drawn { id: d.id.clone(), info: Info { name: d.name.clone(), leds: strips.iter().map(|s| s.1).sum(), paint: true, strips }, leds, sent: None })
+        Box::new(Drawn { id: d.id.clone(), info: Info { name: d.name.clone(), leds: strips.iter().map(|s| s.1).sum(), paint: true, strips, counted: leds.counted(), still: leds.stores() }, leds, sent: None, last: None })
     }
 }
 
@@ -216,6 +250,11 @@ impl Lamp for Drawn {
     fn info(&self) -> Info { self.info.clone() }
 
     fn show(&mut self, l: &Light, seconds: f64, temp: Option<f64>, testing: bool) -> Result<(), String> {
+        if self.info.still {
+            let now = (l.clone(), testing);
+            if self.last.as_ref() == Some(&now) { return Ok(()); }
+            self.last = Some(now);
+        }
         let n: Vec<usize> = self.info.strips.iter().map(|s| s.1).collect();
         let colors = if testing { vec![0xFFFFFF; self.info.leds] } else { colors(l, &n, seconds, temp) };
         if self.sent.as_ref() == Some(&colors) { return Ok(()); }
@@ -224,7 +263,7 @@ impl Lamp for Drawn {
         Ok(())
     }
 
-    fn moves(&self, l: &Light) -> bool { l.animated() }
+    fn moves(&self, l: &Light) -> bool { l.animated() && !self.info.still }
 
     fn alive(&mut self) -> Result<(), String> { self.leds.alive() }
 }
@@ -283,7 +322,7 @@ pub struct SimLedsState {
 
 /// What stands in for a device in the demo.
 #[derive(Clone)]
-pub enum SimLamp { Leds(SimLeds), Keys(crate::keychron::SimKeys), Card(crate::sapphire::SimCard) }
+pub enum SimLamp { Leds(SimLeds), Keys(crate::keychron::SimKeys), Card(crate::sapphire::SimCard), Driver }
 
 impl SimLamp {
     pub fn open(&self, d: &Device, leds: &[usize]) -> Result<Box<dyn Lamp>, String> {
@@ -291,14 +330,16 @@ impl SimLamp {
             SimLamp::Leds(s) => start(d, Box::new(s.clone()), leds)?,
             SimLamp::Keys(k) => Box::new(crate::keychron::Keyboard::new(Box::new(k.clone()), d.name.clone(), 0x0913)?),
             SimLamp::Card(c) => Box::new(crate::sapphire::Card::new(Box::new(c.clone()), d.name.clone())?),
+            SimLamp::Driver => Drawn::boxed(d, Box::new(openrgb::open(0, 0, leds, Box::new(|| true))?)),
         })
     }
 }
 
-/// The demo's devices: a keyboard, a graphics card and the three of `simulated`.
+/// The demo's devices: a keyboard, a graphics card, the three of `simulated`, and one for OpenRGB's drivers where they are.
 pub fn demo() -> Vec<(Device, SimLamp)> {
     let sims = [SimLamp::Keys(Default::default()), SimLamp::Card(Default::default())];
-    first(Some("Keychron V1 Max".into()), Some("Sapphire NITRO+ RX 9070 XT".into())).zip(sims).chain(simulated().into_iter().map(|(d, s)| (d, SimLamp::Leds(s)))).collect()
+    first(Some("Keychron V1 Max".into()), Some("Sapphire NITRO+ RX 9070 XT".into())).zip(sims).chain(simulated().into_iter().map(|(d, s)| (d, SimLamp::Leds(s))))
+        .chain(openrgb::exe().map(|_| (Device::new("0000:0000", openrgb::SIMULATED.name.into(), Maker::OpenRgb(&openrgb::SIMULATED)), SimLamp::Driver))).collect()
 }
 
 /// Three devices of different makers, and what stands in for each.

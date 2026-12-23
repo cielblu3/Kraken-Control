@@ -296,6 +296,9 @@ impl WinUsb {
     }
 }
 
+/// The vendor and product of every USB device.
+pub fn plugged() -> Vec<(u32, u32)> { parse_guid(USB_DEVICE).map_or(vec![], |g| interface_paths(&g).iter().filter_map(|p| crate::hid::ids(p)).collect()) }
+
 pub fn parse_guid(s: &str) -> Option<GUID> {
     let hex: String = s.chars().filter(|c| !"{}-".contains(*c)).collect();
     if hex.len() != 32 { return None; }

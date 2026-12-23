@@ -54,8 +54,15 @@ pub fn find(vendor: u32) -> Vec<Found> { look(|v| v == vendor) }
 /// The same for every vendor.
 pub fn all() -> Vec<Found> { look(|_| true) }
 
+/// The vendor and product of every HID device, without asking any of them.
+pub fn plugged() -> Vec<(u32, u32)> {
+    let mut hid = GUID::default();
+    unsafe { HidD_GetHidGuid(&mut hid) };
+    crate::usb::interface_paths(&hid).iter().filter_map(|p| ids(p)).collect()
+}
+
 /// Asks without opening the device for reading, so it also works while another program uses it.
-fn look(wanted: impl Fn(u32) -> bool) -> Vec<Found> {
+pub fn look(wanted: impl Fn(u32) -> bool) -> Vec<Found> {
     let mut hid = GUID::default();
     unsafe { HidD_GetHidGuid(&mut hid) };
     crate::usb::interface_paths(&hid).into_iter().filter_map(|path| {

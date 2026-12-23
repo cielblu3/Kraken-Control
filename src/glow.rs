@@ -19,6 +19,10 @@ pub struct Info {
     pub paint: bool,
     /// Its strips, or the rows of its surface, with a name and a number of LEDs. Empty where the window knows its shape.
     pub strips: Vec<(String, usize)>,
+    /// The strips whose LEDs somebody has to count, where the driver only tells once it runs.
+    pub counted: Vec<crate::rgb::openrgb::Counted>,
+    /// It stores each change, so moving light stands still.
+    pub still: bool,
 }
 
 /// A connected device with lights.

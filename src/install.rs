@@ -49,14 +49,16 @@ impl Default for Installer {
 
 impl Installer {
     pub fn exe(&self) -> PathBuf { self.folder.join("KrakenControl.exe") }
+    fn drivers(&self) -> PathBuf { self.folder.join(crate::rgb::openrgb::EXE) }
     fn uninstaller(&self) -> PathBuf { self.folder.join("Uninstall.exe") }
     fn sensor_folder(&self) -> PathBuf { self.folder.join("Sensor") }
     fn links(&self) -> [PathBuf; 2] { [&self.start_menu, &self.desktop].map(|d| d.join(format!("{NAME}.lnk"))) }
     fn key(&self) -> String { format!("{}{UNINSTALL}", self.root) }
 
-    pub fn install(&self, app: &[u8], setup: &Path, desktop_icon: bool) -> Result<(), String> {
+    pub fn install(&self, app: &[u8], drivers: &[u8], setup: &Path, desktop_icon: bool) -> Result<(), String> {
         std::fs::create_dir_all(&self.folder).map_err(|e| e.to_string())?;
         put(&self.exe(), app)?;
+        put(&self.drivers(), drivers)?;
         put(&self.folder.join(LICENSE.0), LICENSE.1)?;
         let me = std::fs::read(setup).map_err(|e| e.to_string())?;
         if !same(setup, &self.uninstaller()) { put(&self.uninstaller(), &me)?; }
@@ -72,7 +74,7 @@ impl Installer {
         k.set_text("Publisher", NAME)?;
         k.set_text("InstallLocation", &self.folder.display().to_string())?;
         k.set_text("UninstallString", &format!("\"{}\" --uninstall", self.uninstaller().display()))?;
-        k.set_number("EstimatedSize", ((app.len() + me.len()) / 1024) as u32)?;
+        k.set_number("EstimatedSize", ((app.len() + drivers.len() + me.len()) / 1024) as u32)?;
         k.set_number("NoModify", 1)?;
         k.set_number("NoRepair", 1)
     }
@@ -80,6 +82,7 @@ impl Installer {
     /// Removes what `install` created. The uninstaller itself is in use, so its folder goes last, separately.
     pub fn uninstall(&self) -> Result<(), String> {
         remove(&self.exe())?;
+        remove(&self.drivers())?;
         remove(&self.folder.join(LICENSE.0))?;
         for l in self.links() { remove(&l)?; }
         delete_key(self.hive, &self.key());

@@ -652,8 +652,8 @@ fn installer() {
     let setup = at.join("setup.exe");
     std::fs::write(&setup, "setup").unwrap();
     let i = Installer { folder: at.join("Program Files").join("Kraken Control"), start_menu: menu.clone(), desktop: desktop.clone(), hive: HKCU, root: r"Software\KrakenControlTests2\".into() };
-    i.install(&[1, 2, 3], &setup, true).unwrap();
-    i.install(&[1, 2, 3, 4], &setup, true).unwrap(); // an update over the top
+    i.install(&[1, 2, 3], &[9], &setup, true).unwrap();
+    i.install(&[1, 2, 3, 4], &[9, 9], &setup, true).unwrap(); // an update over the top
     let key = r"Software\KrakenControlTests2\Software\Microsoft\Windows\CurrentVersion\Uninstall\KrakenControl";
     assert_eq!(Key::open(HKCU, key).unwrap().text("DisplayVersion").as_deref(), Some(crate::VERSION));
     assert!(std::fs::read(i.exe()).unwrap().len() == 4 && i.folder.join("Uninstall.exe").is_file() && i.folder.join("LICENSE.txt").is_file());
@@ -1098,7 +1098,7 @@ fn keychron_commands() {
     let sim = SimKeys::default();
     let s = || sim.state.lock().unwrap();
     let mut k = Keyboard::new(Box::new(sim.clone()), "V1 Max".into(), 0x0913).unwrap();
-    assert_eq!(k.info(), Info { name: "V1 Max".into(), leds: 81, paint: true, strips: vec![] });
+    assert_eq!(k.info(), Info { name: "V1 Max".into(), leds: 81, paint: true, strips: vec![], counted: vec![], still: false });
     assert!(s().sent.iter().all(|r| r[0] != 0x07), "opening it leaves the lights alone");
     k.show(&Light { brightness: 50, ..solid(0xFF0000) }, 0.0, None, false).unwrap();
     assert_eq!(s().rgb, [128, 1, 0, 0, 255]);
@@ -1129,7 +1129,7 @@ fn keychron_over_its_receiver() {
     let s = || sim.state.lock().unwrap();
     s().wireless = true;
     let mut k = Keyboard::new(Box::new(sim.clone()), "Keychron Link".into(), 0xD030).unwrap();
-    assert_eq!(k.info(), Info { name: "Keychron V1 Max (2.4 GHz)".into(), leds: 81, paint: true, strips: vec![] });
+    assert_eq!(k.info(), Info { name: "Keychron V1 Max (2.4 GHz)".into(), leds: 81, paint: true, strips: vec![], counted: vec![], still: false });
     let breathing = Light { mode: Mode::Breathing, colors: vec![0x0000FF], ..Default::default() };
     assert!(!k.moves(&breathing), "it breathes by itself");
     k.show(&breathing, 0.0, None, false).unwrap();
@@ -1714,4 +1714,95 @@ fn a_cooler_without_screen_and_lights() {
     assert!(!news.iter().any(|n| n.starts_with("Failed")), "a missing screen does not stop the pump: {news:?}");
     let sent = sent.lock().unwrap();
     assert!(sent.contains(&(0, 70)) && sent.contains(&(1, 40)), "{sent:?}");
+}
+
+// ---- OpenRGB's drivers ---------------------------------------------------------
+
+#[test]
+fn openrgb_knows_its_devices() {
+    use crate::rgb::{for_openrgb, openrgb, Group, Maker};
+    let lines = include_str!("rgb/openrgb.txt").lines().filter(|l| !l.starts_with('#')).count();
+    assert!(lines > 1200 && openrgb::models().len() == lines, "every line can be read");
+    let f = |vendor: u32, product: u32, mi: u32, usage, name: &str| crate::hid::Found { path: format!(r"\\?\hid#vid_{vendor:04x}&pid_{product:04x}&mi_{mi:02x}#7"), vendor, product, usage, name: name.into() };
+    let one = |f| for_openrgb(&[f], &[]).pop().map(|d| (d.id.clone(), d.name.clone(), d.group()));
+    // A driver for one product, one for all of a maker's, and one that wants another interface.
+    assert_eq!(one(f(0x046D, 0xC092, 1, (0xFF00, 2), "G102")).unwrap().0, "046d:c092");
+    assert_eq!(one(f(0x046D, 0xC123, 1, (0xFF00, 2), "Some New Mouse")).unwrap(), ("046d:c123".into(), "Some New Mouse".into(), Group::Desk));
+    assert_eq!(one(f(0x046D, 0xC123, 0, (1, 2), "Some New Mouse")), None);
+    // Never: ASUS motherboards, the Kraken Elite V2, and the hubs this app runs itself.
+    for m in openrgb::models().iter().filter(|m| m.vendor == 0x0B05) { assert!(!m.name.contains("Motherboard") && !m.name.contains("Addressable"), "{}", m.name); }
+    for (v, p) in [(0x1E71, 0x3012), (0x0CF2, 0xA102), (0x0CF2, 0x7750)] {
+        for mi in 0..3 { for usage in [(0xFF72, 0xA1), (0xFF00, 1), (1, 6)] { assert_eq!(one(f(v, p, mi, usage, "")), None); } }
+        assert!(for_openrgb(&[], &[(v, p)]).is_empty());
+    }
+    // Two interfaces of one device are one, and serial devices count too.
+    let hub = openrgb::models().iter().find(|m| m.name == "Corsair iCUE Link System Hub").unwrap();
+    assert!(hub.inside() && hub.rival() == "Corsair iCUE");
+    let v = for_openrgb(&[f(0x046D, 0xC123, 1, (0xFF00, 2), "A"), f(0x046D, 0xC123, 1, (0xFF00, 2), "A")], &[(0x1209, 0x2201), (0x1209, 0x2201), (1, 1)]);
+    assert_eq!(v.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["046d:c123", "1209:2201"]);
+    assert!(v.iter().all(|d| matches!(d.maker, Maker::OpenRgb(_)) && d.trust() == crate::devices::Trust::Untested));
+}
+
+#[test]
+fn openrgb_driver_runs() {
+    use crate::rgb::{openrgb::Driver, Leds};
+    dir();
+    let exe = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("openrgb").join(crate::rgb::openrgb::EXE);
+    let there = Arc::new(Mutex::new(true));
+    let t = there.clone();
+    let mut d = Driver::start(&exe, 0, 0, &[4], Box::new(move || *t.lock().unwrap())).unwrap();
+    assert_eq!(d.names(), ["Simulated Keyboard"]);
+    let row = |n| (String::new(), n);
+    assert_eq!(d.strips(), [row(6), row(5), row(4), ("Edge".into(), 4)], "the rows of its keys, and a strip with as many LEDs as were set");
+    assert_eq!(d.counted().iter().map(|c| (c.name.as_str(), c.strip, c.most)).collect::<Vec<_>>(), [("Edge", 3, 60)]);
+    assert!(!d.stores());
+    let colors: Vec<u32> = (0..19).map(|i| 0x010203 * i).collect();
+    d.send(&colors).unwrap();
+    let shown = colors.iter().map(|c| format!("{c:06x}")).collect::<Vec<_>>().join(" ");
+    let mut said = String::new();
+    for _ in 0..40 { sleep(50); said = d.about(); if said.contains(&shown) { break; } }
+    assert!(said.contains(&shown), "every color reaches its LED: {said}");
+    for _ in 0..8 { d.alive().unwrap(); sleep(100); }
+    *there.lock().unwrap() = false;
+    assert!(d.alive().unwrap_err().contains("not connected"));
+    let start = std::time::Instant::now();
+    drop(d);
+    assert!(start.elapsed().as_millis() < 2000, "it ends by itself");
+    // Vendor and product of nothing that is there.
+    let e = Driver::start(&exe, 0x1B1C, 0xFFFF, &[], Box::new(|| true)).err().unwrap();
+    assert!(e.contains("did not answer"), "{e}");
+}
+
+#[test]
+fn a_device_that_stores_each_change() {
+    use crate::rgb::{openrgb, Device, Drawn, Leds, Maker};
+    struct Wears(Arc<Mutex<usize>>);
+    impl Leds for Wears {
+        fn strips(&self) -> Vec<(String, usize)> { vec![("Logo".into(), 3)] }
+        fn send(&mut self, _: &[u32]) -> Result<(), String> { *self.0.lock().unwrap() += 1; Ok(()) }
+        fn alive(&mut self) -> Result<(), String> { Ok(()) }
+        fn about(&mut self) -> String { String::new() }
+        fn stores(&self) -> bool { true }
+    }
+    dir();
+    let n = Arc::new(Mutex::new(0));
+    let d = Device { id: "0000:0001".into(), name: "Wears".into(), maker: Maker::OpenRgb(&openrgb::SIMULATED) };
+    let mut l = Drawn::boxed(&d, Box::new(Wears(n.clone())));
+    let moving = Light { mode: Mode::Rainbow, ..Default::default() };
+    assert!(l.info().still && !l.moves(&moving));
+    for i in 0..50 { l.show(&moving, i as f64, None, false).unwrap(); }
+    let warm = Light { mode: Mode::Temperature, ..Default::default() };
+    for i in 0..50 { l.show(&warm, 0.0, Some(30.0 + i as f64), false).unwrap(); }
+    assert_eq!(*n.lock().unwrap(), 2, "once for each choice the user makes");
+}
+
+#[test]
+fn backdrop_shows_through() {
+    use crate::paint::through;
+    let a = |p: u32| through(p) >> 24;
+    assert_eq!(a(0xFF000000), 255, "a picture is solid, black too");
+    assert_eq!(through(0xFF123456), 0xFF123456);
+    assert!(a(crate::ui::BACK) < 110 && a(crate::ui::CARD) > a(crate::ui::BACK) && a(crate::ui::TEXT) > 225 && a(0xFFFFFF) == 255);
+    // Windows wants colors that are already multiplied by the opacity.
+    for p in (0..0x1000000u32).step_by(4099) { let q = through(p); for s in [0, 8, 16] { assert!(q >> s & 255 <= q >> 24, "{p:06x} {q:08x}"); } }
 }

@@ -21,6 +21,7 @@ const APP: usize = 101;
 const SENSOR: usize = 102;
 const DRIVER: usize = 103;
 const NOTICE: usize = 104;
+const DRIVERS: usize = 105;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -43,7 +44,7 @@ fn install(desktop: bool, cpu: bool) -> Result<i32, String> {
     let i = Installer::default();
     let app = resource(APP);
     if app.is_empty() { return Err("This setup file is incomplete.".into()); }
-    i.install(app, &std::env::current_exe().map_err(|e| e.to_string())?, desktop)?;
+    i.install(app, resource(DRIVERS), &std::env::current_exe().map_err(|e| e.to_string())?, desktop)?;
     if !cpu { i.remove_sensor()?; return Ok(OK); }
     // The app works without the CPU temperature, so a problem here does not undo the installation.
     Ok(match i.install_sensor(resource(SENSOR), resource(NOTICE), resource(DRIVER)) {

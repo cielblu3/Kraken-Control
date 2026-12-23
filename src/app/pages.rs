@@ -72,8 +72,8 @@ const USE_LAMP: u32 = 650; // one for each device with lights
 const OFF_ASLEEP: u32 = 690;
 const USE_HEADSET: u32 = 691;
 const GO_DEVICES: u32 = 692;
-const COUNT_LEDS: u32 = 700; // one for each channel of each of them
-const COUNTED: u32 = 8;
+const COUNT_LEDS: u32 = 5000; // one for each channel of each of them
+const COUNTED: u32 = 40;
 const LEAVE_OFF: u32 = 800; // one for each device
 
 /// The presets as the window names them.
@@ -1060,10 +1060,13 @@ impl Dot { fn far(&self, x: f32, y: f32) -> f32 { ((self.x - x).abs() - self.wid
 /// Rows without names are close together, as they make one surface.
 fn strips_at(z: &Zoned, b: Rc) -> (f32, f32, f32) {
     let n = z.strips.len() as f32;
-    let bare = z.strips.iter().all(|s| s.is_empty());
+    let bare = !named(z, b);
     let step = if bare { (b.w / z.rings[0].iter().copied().max().unwrap_or(1).max(12) as f32).min(b.h / n) } else { (b.h / n).min(50.0) };
     (b.y + (b.h - step * n) / 2.0, step, if bare { step / 2.0 } else { step * 0.64 })
 }
+
+/// Whether the preview has room for the names of the strips above them.
+fn named(z: &Zoned, b: Rc) -> bool { z.strips.iter().any(|s| !s.is_empty()) && b.h / z.strips.len() as f32 >= 44.0 }
 
 /// How wide a key is in the preview.
 fn key_size(b: Rc) -> f32 { (b.w / kraken::keychron::BOARD.0).min(b.h / kraken::keychron::BOARD.1) }
@@ -1085,7 +1088,7 @@ fn dots(z: &Zoned, b: Rc) -> Vec<Dot> {
         for (s, &n) in z.rings[0].iter().enumerate() {
             let step = b.w / n.max(12) as f32;
             for i in 0..n {
-                v.push(Dot { x: b.x + (i as f32 + 0.5) * step, y: top + s as f32 * apart + down, r: (step * 0.36).min(8.0), wide: 0.0, outer: false, k: z.rings[0][..s].iter().sum::<usize>() + i, i, n });
+                v.push(Dot { x: b.x + (i as f32 + 0.5) * step, y: top + s as f32 * apart + down, r: (step * 0.36).min(8.0).min(apart * 0.4), wide: 0.0, outer: false, k: z.rings[0][..s].iter().sum::<usize>() + i, i, n });
             }
         }
         return v;
@@ -1301,7 +1304,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
                 u.c.round(rc(cx - unit * b.0 / 2.0, cy - unit * b.1 / 2.0, unit * b.0, unit * b.1).grow(7.0), 9.0, 0x111418, 1.0);
             } else if !z.strips.is_empty() {
                 let (top, apart, _) = strips_at(z, picture);
-                for (i, t) in z.strips.iter().enumerate() { u.c.text(rc(picture.x, top + i as f32 * apart, side, 18.0), t, Font::Fine, MUTED, Align::Left, false); }
+                for (i, t) in z.strips.iter().enumerate().filter(|_| named(z, picture)) { u.c.text(rc(picture.x, top + i as f32 * apart, side, 18.0), t, Font::Fine, MUTED, Align::Left, false); }
             } else if !z.fans() {
                 u.c.disc(cx, cy, tall * 0.3, 0x1F242B);
                 u.c.disc(cx, cy, tall * 0.3 - 8.0, 0x090B0D);
@@ -1725,7 +1728,11 @@ fn device_card(a: &mut App, w: &mut Win, at: Rc, d: &Device, place: usize) -> f3
     let one = if let Kind::Lamp(i) = d.kind { a.rgb.get(i).cloned() } else { None };
     let n = one.as_ref().and_then(|o| known(a, &o.id));
     let on = n.is_some_and(|n| a.settings.lamps[n].on);
-    let channels = if on { one.as_ref().map_or(0, |o| o.counted()) } else { 0 };
+    let info = n.and_then(|n| glowing(a, n)).filter(|_| on);
+    let still = info.is_some_and(|i| i.still);
+    let mut counted: Vec<(String, usize)> = info.map_or(vec![], |i| i.counted.iter().take(COUNTED as usize).map(|c| (c.name.clone(), c.most)).collect());
+    if on { counted.extend((0..one.as_ref().map_or(0, |o| o.counted())).map(|c| (format!("Channel {}", c + 1), kraken::rgb::corsair::MOST))); }
+    let channels = counted.len();
     let sleeps = on && one.as_ref().is_some_and(|o| o.sleeps());
     let option = !matches!(d.kind, Kind::Cooler | Kind::Panel);
     let about = match d.kind {
@@ -1736,7 +1743,12 @@ fn device_card(a: &mut App, w: &mut Win, at: Rc, d: &Device, place: usize) -> f3
             else { format!("The hub can follow the fan curve and the fans' lighting. Close {} first.", h.rival) }
         }
         Kind::Panel if d.connected => "Screen only. The motherboard runs its pump, fans and lights.".into(),
-        Kind::Lamp(_) => one.as_ref().map_or(String::new(), |o| o.advice(on)),
+        Kind::Lamp(_) => one.as_ref().map_or(String::new(), |o| {
+            let mut t = o.advice(on);
+            if o.counted() == 0 && channels > 0 { t.push_str(" It cannot tell how many LEDs are connected, so set them here; the arrow keys change a number by one."); }
+            if still { t.push_str(" This device stores each change in memory that wears out, so moving effects stand still on it."); }
+            t
+        }),
         Kind::Headset => "Makes it Windows' sound device when it turns on. Its options are on the Audio page.".into(),
         _ => String::new(),
     };
@@ -1802,11 +1814,11 @@ fn device_card(a: &mut App, w: &mut Win, at: Rc, d: &Device, place: usize) -> f3
         iy += 34.0;
     }
     if let Some(n) = n {
-        for c in 0..channels {
+        for (c, (name, most)) in counted.iter().enumerate() {
             let mut v = a.settings.lamps[n].leds.get(c).copied().unwrap_or(0) as i32;
-            u.label(rc(x, iy, 80.0, 32.0), &format!("Channel {}", c + 1), Font::Normal, MUTED, Align::Left);
+            u.label(rc(x, iy, 80.0, 32.0), name, Font::Normal, MUTED, Align::Left);
             u.label(rc(x + iw - 70.0, iy, 70.0, 32.0), &format!("{v} LEDs"), Font::Normal, TEXT, Align::Right);
-            if u.slider(COUNT_LEDS + n as u32 * COUNTED + c as u32, rc(x + 88.0, iy, iw - 88.0 - 82.0, 32.0), 0, kraken::rgb::corsair::MOST as i32, 10, &mut v) { a.count_leds(n, c, v as usize); }
+            if u.slider(COUNT_LEDS + n as u32 * COUNTED + c as u32, rc(x + 88.0, iy, iw - 88.0 - 82.0, 32.0), 0, *most as i32, 10, &mut v) { a.count_leds(n, c, v as usize); }
             iy += 36.0;
         }
     }

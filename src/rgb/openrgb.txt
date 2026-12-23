@@ -1,0 +1,1233 @@
+# Every device the drivers in openrgb/ know, made with: LightDrivers.exe table
+# kind, vendor, product, interface, usage page, usage, bus, name; * is any
+hid	1c57	7ed0	*	*	*	*	Zalman Z Sync
+hid	2ea8	2125	1	ff00	*	*	ZET Blade Optical
+hid	125f	9418	2	ff01	1	*	XPG Summoner Gaming Keyboard
+hid	03eb	ff01	*	1337	*	*	Wooting One (Legacy)
+hid	03eb	ff02	*	1337	*	*	Wooting Two (Legacy)
+hid	31e3	1102	*	*	*	*	Wooting One
+hid	31e3	1100	*	*	*	*	Wooting One
+hid	31e3	1101	*	*	*	*	Wooting One
+hid	31e3	1202	*	*	*	*	Wooting Two
+hid	31e3	1200	*	*	*	*	Wooting Two
+hid	31e3	1201	*	*	*	*	Wooting Two
+hid	31e3	1212	*	*	*	*	Wooting Two Lekker Edition
+hid	31e3	1210	*	*	*	*	Wooting Two Lekker Edition
+hid	31e3	1211	*	*	*	*	Wooting Two Lekker Edition
+hid	31e3	1222	*	*	*	*	Wooting Two HE
+hid	31e3	1220	*	*	*	*	Wooting Two HE
+hid	31e3	1221	*	*	*	*	Wooting Two HE
+hid	31e3	1232	*	*	*	*	Wooting Two HE (ARM)
+hid	31e3	1230	*	*	*	*	Wooting Two HE (ARM)
+hid	31e3	1231	*	*	*	*	Wooting Two HE (ARM)
+hid	31e3	1302	*	*	*	*	Wooting 60HE
+hid	31e3	1300	*	*	*	*	Wooting 60HE
+hid	31e3	1301	*	*	*	*	Wooting 60HE
+hid	31e3	1312	*	*	*	*	Wooting 60HE (ARM)
+hid	31e3	1310	*	*	*	*	Wooting 60HE (ARM)
+hid	31e3	1311	*	*	*	*	Wooting 60HE (ARM)
+hid	31e3	1322	*	*	*	*	Wooting 60HE+
+hid	31e3	1320	*	*	*	*	Wooting 60HE+
+hid	31e3	1321	*	*	*	*	Wooting 60HE+
+hid	31e3	1342	*	*	*	*	Wooting 60HEv2
+hid	31e3	1340	*	*	*	*	Wooting 60HEv2
+hid	31e3	1341	*	*	*	*	Wooting 60HEv2
+hid	31e3	1402	*	*	*	*	Wooting 80HE
+hid	31e3	1400	*	*	*	*	Wooting 80HE
+hid	31e3	1401	*	*	*	*	Wooting 80HE
+hid	31e3	1512	*	*	*	*	Wooting UwU RGB
+hid	31e3	1510	*	*	*	*	Wooting UwU RGB
+hid	31e3	1511	*	*	*	*	Wooting UwU RGB
+hid	0416	c345	2	*	*	*	Witmod Keyboard
+hid	0416	b23c	*	ff1b	91	*	Winbond Gaming Keyboard
+hid	0416	5020	0	ff00	1	*	ViewSonic Monitor XG270QG
+hid	0543	a004	0	1	*	*	ViewSonic Monitor XG271QG
+hid	0543	a002	0	1	0	*	ViewSonic Monitor XG270QC
+hid	05ac	024f	3	ff13	1	*	Valkyrie VK99 Pro
+hid	05ac	024f	2	ff13	1	*	Valkyrie VK99
+hid	10f5	503a	4	*	*	*	Turtle Beach Command Series KP7
+hid	145f	026d	1	ff00	1	*	Trust GXT 114
+hid	145f	0248	1	ffa0	1	*	Trust GXT 180
+hid	27b8	01ed	*	ff00	1	*	ThingM blink(1) mk2
+hid	264a	1fa5	*	*	*	*	Thermaltake Riing (PID 0x1FA5)
+hid	264a	1fa6	*	*	*	*	Thermaltake Riing (PID 0x1FA6)
+hid	264a	1fa7	*	*	*	*	Thermaltake Riing (PID 0x1FA7)
+hid	264a	1fa8	*	*	*	*	Thermaltake Riing (PID 0x1FA8)
+hid	264a	1fa9	*	*	*	*	Thermaltake Riing (PID 0x1FA9)
+hid	264a	1faa	*	*	*	*	Thermaltake Riing (PID 0x1FAA)
+hid	264a	1fab	*	*	*	*	Thermaltake Riing (PID 0x1FAB)
+hid	264a	1fac	*	*	*	*	Thermaltake Riing (PID 0x1FAC)
+hid	264a	1fad	*	*	*	*	Thermaltake Riing (PID 0x1FAD)
+hid	264a	1fae	*	*	*	*	Thermaltake Riing (PID 0x1FAE)
+hid	264a	1faf	*	*	*	*	Thermaltake Riing (PID 0x1FAF)
+hid	264a	1fb0	*	*	*	*	Thermaltake Riing (PID 0x1FB0)
+hid	264a	1fb1	*	*	*	*	Thermaltake Riing (PID 0x1FB1)
+hid	264a	1fb2	*	*	*	*	Thermaltake Riing (PID 0x1FB2)
+hid	264a	1fb3	*	*	*	*	Thermaltake Riing (PID 0x1FB3)
+hid	264a	1fb4	*	*	*	*	Thermaltake Riing (PID 0x1FB4)
+hid	264a	1fb5	*	*	*	*	Thermaltake Riing (PID 0x1FB5)
+hid	264a	2260	*	*	*	*	Thermaltake Riing Quad (PID 0x2260)
+hid	264a	2261	*	*	*	*	Thermaltake Riing Quad (PID 0x2261)
+hid	264a	2262	*	*	*	*	Thermaltake Riing Quad (PID 0x2262)
+hid	264a	2263	*	*	*	*	Thermaltake Riing Quad (PID 0x2263)
+hid	264a	2264	*	*	*	*	Thermaltake Riing Quad (PID 0x2264)
+hid	264a	2265	*	*	*	*	Thermaltake Riing Quad (PID 0x2265)
+hid	264a	2266	*	*	*	*	Thermaltake Riing Quad (PID 0x2266)
+hid	264a	2267	*	*	*	*	Thermaltake Riing Quad (PID 0x2267)
+hid	264a	2268	*	*	*	*	Thermaltake Riing Quad (PID 0x2268)
+hid	264a	2269	*	*	*	*	Thermaltake Riing Quad (PID 0x2269)
+hid	264a	226a	*	*	*	*	Thermaltake Riing Quad (PID 0x226A)
+hid	264a	226b	*	*	*	*	Thermaltake Riing Quad (PID 0x226B)
+hid	264a	226c	*	*	*	*	Thermaltake Riing Quad (PID 0x226C)
+hid	264a	226d	*	*	*	*	Thermaltake Riing Quad (PID 0x226D)
+hid	264a	226e	*	*	*	*	Thermaltake Riing Quad (PID 0x226E)
+hid	264a	226f	*	*	*	*	Thermaltake Riing Quad (PID 0x226F)
+hid	264a	2270	*	*	*	*	Thermaltake Riing Quad (PID 0x2270)
+hid	264a	232b	*	*	*	*	Thermaltake Riing Quad (PID 0x232B)
+hid	264a	2135	*	*	*	*	Thermaltake Riing Trio (PID 0x2135)
+hid	264a	2136	*	*	*	*	Thermaltake Riing Trio (PID 0x2136)
+hid	264a	2137	*	*	*	*	Thermaltake Riing Trio (PID 0x2137)
+hid	264a	2138	*	*	*	*	Thermaltake Riing Trio (PID 0x2138)
+hid	264a	2139	*	*	*	*	Thermaltake Riing Trio (PID 0x2139)
+hid	264a	213a	*	*	*	*	Thermaltake Riing Trio (PID 0x213A)
+hid	264a	213b	*	*	*	*	Thermaltake Riing Trio (PID 0x213B)
+hid	264a	213c	*	*	*	*	Thermaltake Riing Trio (PID 0x213C)
+hid	264a	213d	*	*	*	*	Thermaltake Riing Trio (PID 0x213D)
+hid	264a	213e	*	*	*	*	Thermaltake Riing Trio (PID 0x213E)
+hid	264a	213f	*	*	*	*	Thermaltake Riing Trio (PID 0x213F)
+hid	264a	2141	*	*	*	*	Thermaltake Riing Trio (PID 0x2141)
+hid	264a	2142	*	*	*	*	Thermaltake Riing Trio (PID 0x2142)
+hid	264a	2143	*	*	*	*	Thermaltake Riing Trio (PID 0x2143)
+hid	264a	2144	*	*	*	*	Thermaltake Riing Trio (PID 0x2144)
+hid	264a	2145	*	*	*	*	Thermaltake Riing Trio (PID 0x2145)
+hid	264a	3006	1	ff01	*	*	Thermaltake Poseidon Z RGB
+hid	04d9	fc05	*	ffa0	1	*	Tecknet M008
+hid	0fd9	0080	*	*	*	*	Elgato Stream Deck MK.2
+hid	1038	1838	3	ffc0	1	*	SteelSeries Aerox 3 Wireless
+hid	1038	183a	3	ffc0	1	*	SteelSeries Aerox 3 Wireless Wired
+hid	1038	1878	3	ffc0	1	*	SteelSeries Aerox 3 CS2 Dragon Lore Edition Wireless
+hid	1038	187a	3	ffc0	1	*	SteelSeries Aerox 3 CS2 Dragon Lore Edition Wireless Wired
+hid	1038	1890	3	ffc0	1	*	SteelSeries Aerox 3 Wireless Gen 2
+hid	1038	1836	3	ffc0	1	*	SteelSeries Aerox 3 Wired
+hid	1038	1852	3	ffc0	1	*	SteelSeries Aerox 5 Wireless
+hid	1038	1854	3	ffc0	1	*	SteelSeries Aerox 5 Wireless Wired
+hid	1038	185c	3	ffc0	1	*	SteelSeries Aerox 5 Destiny 2 Edition Wireless
+hid	1038	185e	3	ffc0	1	*	SteelSeries Aerox 5 Destiny 2 Edition Wireless Wired
+hid	1038	1860	3	ffc0	1	*	SteelSeries Aerox 5 Diablo IV Edition Wireless
+hid	1038	1862	3	ffc0	1	*	SteelSeries Aerox 5 Diablo IV Edition Wireless Wired
+hid	1038	1850	3	ffc0	1	*	SteelSeries Aerox 5 Wired
+hid	1038	1858	3	ffc0	1	*	SteelSeries Aerox 9 Wireless
+hid	1038	185a	3	ffc0	1	*	SteelSeries Aerox 9 Wireless Wired
+hid	1038	1702	0	*	*	*	SteelSeries Rival 100
+hid	1038	170c	0	*	*	*	SteelSeries Rival 100 DotA 2 Edition
+hid	1038	1814	0	*	*	*	SteelSeries Rival 105
+hid	1038	1816	0	*	*	*	SteelSeries Rival 106
+hid	1038	1729	0	*	*	*	SteelSeries Rival 110
+hid	1038	1710	0	*	*	*	SteelSeries Rival 300
+hid	1038	1714	0	*	*	*	Acer Predator Gaming Mouse (Rival 300)
+hid	1038	1394	0	*	*	*	SteelSeries Rival 300 CS:GO Fade Edition
+hid	1038	1716	0	*	*	*	SteelSeries Rival 300 CS:GO Fade Edition (stm32)
+hid	1038	171a	0	*	*	*	SteelSeries Rival 300 CS:GO Hyperbeast Edition
+hid	1038	1392	0	*	*	*	SteelSeries Rival 300 Dota 2 Edition
+hid	1038	1718	0	*	*	*	SteelSeries Rival 300 HP Omen Edition
+hid	1038	1710	0	*	*	*	SteelSeries Rival 300 Black Ops Edition
+hid	1038	1720	0	*	*	*	SteelSeries Rival 310
+hid	1038	171e	0	*	*	*	SteelSeries Rival 310 CS:GO Howl Edition
+hid	1038	1736	0	*	*	*	SteelSeries Rival 310 PUBG Edition
+hid	1038	1724	0	*	*	*	SteelSeries Rival 600
+hid	1038	172e	0	*	*	*	SteelSeries Rival 600 Dota 2 Edition
+hid	1038	172b	0	*	*	*	SteelSeries Rival 650
+hid	1038	1726	0	*	*	*	SteelSeries Rival 650 Wireless
+hid	1038	1700	0	*	*	*	SteelSeries Rival 700
+hid	1038	1730	0	*	*	*	SteelSeries Rival 710
+hid	1038	1824	3	*	*	*	SteelSeries Rival 3 (Old Firmware)
+hid	1038	184c	3	*	*	*	SteelSeries Rival 3
+hid	1038	1830	3	ffc0	1	*	SteelSeries Rival 3 Wireless
+hid	1038	183c	0	ffc0	1	*	SteelSeries Rival 5
+hid	1038	1832	0	*	*	*	SteelSeries Sensei TEN
+hid	1038	1834	0	*	*	*	SteelSeries Sensei TEN CS:GO Neon Rider Edition
+hid	1038	1722	0	*	*	*	SteelSeries Sensei 310
+hid	1038	1229	3	*	*	*	SteelSeries Siberia 350
+hid	1038	12ec	4	ffc0	1	*	SteelSeries Arctis Nova 3
+hid	1038	1250	5	*	*	*	SteelSeries Arctis 5
+hid	1038	12aa	5	*	*	*	SteelSeries Arctis 5
+hid	1038	150a	0	*	*	*	SteelSeries QCK Prism Cloth Medium
+hid	1038	150d	0	*	*	*	SteelSeries QCK Prism Cloth XL
+hid	1038	151e	0	*	*	*	SteelSeries QCK Prism Cloth XL Destiny Ed.
+hid	1038	1520	0	*	*	*	SteelSeries QCK Prism Cloth XL Destiny 2 Lightfall Ed.
+hid	1038	1514	0	*	*	*	SteelSeries QCK Prism Cloth XL CS:GO Neon Rider Ed.
+hid	1038	151c	0	*	*	*	SteelSeries QCK Prism Cloth XL CS:GO Neo Noir Ed.
+hid	1038	1516	0	*	*	*	SteelSeries QCK Prism Cloth 3XL
+hid	1038	1518	0	*	*	*	SteelSeries QCK Prism Cloth 4XL
+hid	1038	151a	0	*	*	*	SteelSeries QCK Prism Cloth 5XL
+hid	1038	161a	3	*	*	*	SteelSeries Apex 3
+hid	1038	1622	1	ffc0	1	*	SteelSeries Apex 3 TKL
+hid	1038	161c	1	*	*	*	SteelSeries Apex 5
+hid	1038	1612	1	*	*	*	SteelSeries Apex 7
+hid	1038	1618	1	*	*	*	SteelSeries Apex 7 TKL
+hid	1038	1634	1	*	*	*	SteelSeries Apex 9 TKL
+hid	1038	1620	1	*	*	*	SteelSeries Apex 9 Mini
+hid	1038	1610	1	*	*	*	SteelSeries Apex Pro
+hid	1038	1614	1	*	*	*	SteelSeries Apex Pro TKL
+hid	1038	1628	1	*	*	*	SteelSeries Apex Pro TKL 2023 Wired
+hid	1038	1630	3	ffc0	1	*	SteelSeries Apex Pro TKL 2023 Wireless
+hid	1038	1632	3	ffc0	1	*	SteelSeries Apex Pro TKL 2023 Wireless
+hid	1038	1642	1	*	*	*	SteelSeries Apex Pro TKL Gen 3 Wired
+hid	1038	1644	3	ffc0	1	*	SteelSeries Apex Pro TKL Gen 3 Wireless
+hid	1038	1646	3	ffc0	1	*	SteelSeries Apex Pro TKL Gen 3 Wireless
+hid	1038	0616	2	*	*	*	SteelSeries Apex M750
+hid	1038	1202	0	*	*	*	SteelSeries Apex (OG)/Apex Fnatic
+hid	1038	1206	0	*	*	*	SteelSeries Apex 350
+hid	1038	1640	1	*	*	*	SteelSeries Apex Pro 3
+hid	054c	05c4	*	*	*	*	Sony DualShock 4
+hid	054c	09cc	*	*	*	*	Sony DualShock 4
+hid	054c	0ba0	*	*	*	*	Sony DualShock 4
+hid	054c	0ce6	*	*	*	*	Sony DualSense
+hid	054c	0df2	*	*	*	*	Sony DualSense Edge
+hid	1ea7	0907	1	*	*	*	Skyloong GK104 Pro
+hid	1a86	e316	0	ff00	1	*	Skydimo SK0902
+hid	258a	0036	*	ff00	*	*	Glorious Model O / O-
+hid	258a	0033	*	ff00	*	*	Glorious Model D / D-
+hid	258a	0029	*	ff00	*	*	Everest GT-100 RGB
+hid	258a	1007	1	ff00	1	*	ZET Fury Pro
+hid	258a	2022	*	ffff	1	*	Glorious Model O / O- Wireless
+hid	258a	2011	*	ffff	0	*	Glorious Model O / O- Wireless
+hid	258a	2023	*	ffff	0	*	Glorious Model D / D- Wireless
+hid	258a	2012	*	ffff	0	*	Glorious Model D / D- Wireless
+hid	258a	1007	*	ff00	1	*	Genesis Xenon 200
+hid	258a	0090	1	ff00	1	*	Genesis Thor 300
+hid	258a	010c	1	ff00	1	*	Sinowealth Keyboard
+hid	8089	0007	*	ff11	2	*	SayoDevice E1
+hid	16d0	1123	*	*	*	*	SRGBmods Pico LED Controller
+hid	16d0	1205	*	*	*	*	SRGBMods LED Controller v1
+hid	3151	4003	0	*	*	*	Akko 3068B Plus / PC75B Plus
+hid	3151	4003	1	ffff	*	*	Akko 3068B Plus / Dukharo VN66 (Vendor)
+hid	3151	5029	2	*	*	*	Skyloong GK68HE Pro
+hid	3151	4010	2	*	*	*	Epomaker TH80 Pro (USB Cable)
+hid	3151	4011	2	*	*	*	Epomaker TH80 Pro (USB Dongle)
+hid	3151	4015	2	*	*	*	Attack Shark K86 (USB Cable)
+hid	3151	4015	2	*	*	*	Akko 5075B Plus (USB Cable)
+hid	1e7d	303e	1	b	0	*	Roccat Horde Aimo
+hid	1e7d	3124	1	ff01	*	*	Roccat Magma
+hid	1e7d	69a0	1	ff01	*	*	Roccat Magma Mini
+hid	1e7d	314c	1	ff01	*	*	Roccat Pyro
+hid	1e7d	307a	1	b	*	*	Roccat Vulcan 100 Aimo
+hid	1e7d	3098	1	b	*	*	Roccat Vulcan 120-Series Aimo
+hid	1e7d	2fee	1	b	*	*	Roccat Vulcan TKL
+hid	1e7d	30f7	1	ff01	*	*	Roccat Vulcan Pro
+hid	1e7d	311a	1	ff01	*	*	Roccat Vulcan TKL Pro
+hid	1e7d	2f4e	1	ff01	*	*	Roccat Vulcan II
+hid	1e7d	2ee2	1	ff01	*	*	Roccat Vulcan II Max
+hid	1e7d	2f09	1	ff01	*	*	Roccat Vulcan II Mini
+hid	10f5	501b	1	ff01	*	*	Turtle Beach Vulcan II
+hid	10f5	5023	1	b	*	*	Turtle Beach Vulcan II TKL
+hid	10f5	5001	1	1	*	*	Turtle Beach Vulcan II TKL Pro
+hid	1e7d	2de6	3	ff01	1	*	Roccat Burst Core
+hid	1e7d	2de1	3	ff01	1	*	Roccat Burst Pro
+hid	1e7d	2ca6	0	1	2	*	Roccat Burst Pro Air
+hid	1e7d	2e27	0	b	0	*	Roccat Kone Aimo
+hid	1e7d	2e2c	0	b	0	*	Roccat Kone Aimo 16K
+hid	1e7d	2c88	3	ff01	1	*	Roccat Kone Pro
+hid	1e7d	2c8e	2	ff00	1	*	Roccat Kone Pro Air
+hid	1e7d	2c92	1	ff13	1	*	Roccat Kone Pro Air (Wired)
+hid	1e7d	2c8b	3	ff01	1	*	Roccat Kone XP
+hid	1e7d	2e22	0	b	0	*	Roccat Kone XTD
+hid	1e7d	2cee	0	b	0	*	Roccat Kova
+hid	1e7d	2cef	0	b	0	*	Roccat Kova White
+hid	1e7d	343a	0	ff01	1	*	Roccat Sense Aimo Mid
+hid	1e7d	343b	0	ff01	1	*	Roccat Sense Aimo XXL
+hid	1e7d	3a34	3	c	1	*	Roccat Elo 7.1
+hid	1a86	fe07	*	ff00	1	*	Robobloq Monitor Light Strip
+hid	04d9	fc30	2	ffa0	*	*	Redragon M711 Cobra
+hid	04d9	fc39	2	ffa0	*	*	Redragon M715 Dagger
+hid	04d9	fc3a	2	ffa0	*	*	Redragon M716 Inquisitor
+hid	04d9	fc4d	2	ffa0	*	*	Redragon M908 Impact
+hid	04d9	fc38	2	ffa0	*	*	Redragon M602 Griffin
+hid	04d9	fc5f	2	ffa0	*	*	Redragon M808 Storm
+hid	04d9	fc58	2	ffa0	*	*	Redragon M801 Sniper
+hid	04d9	fa7e	2	ffa0	*	*	Redragon M810 Taipan
+hid	04d9	fc69	2	ffa0	*	*	Redragon M987 Reaping
+hid	04d9	fc40	2	ffa0	*	*	Redragon M921 Azzinoth
+hid	04d9	fc62	2	ffa0	*	*	Redragon M711-FPS-1 Cobra FPS
+hid	04d9	fc5e	2	ffa0	*	*	Redragon M901-K-2 Perdition
+hid	1a2c	1511	3	ff00	2	*	Red Square Keyrox TKL
+hid	1a2c	2511	3	ff00	2	*	Red Square Keyrox TKL V2
+hid	0bda	9220	*	ff00	1	*	RTL9220
+hid	0bda	9201	*	ff00	1	*	RTL9201
+hid	0bda	9210	*	ff00	1	*	RTL9210
+hid	0bda	9209	*	ff00	1	*	RTL9209
+hid	1532	0241	2	1	2	*	Razer Blackwidow 2019
+hid	1532	0203	2	1	2	*	Razer Blackwidow Chroma
+hid	1532	0209	2	1	2	*	Razer Blackwidow Chroma Tournament Edition
+hid	1532	0221	2	1	2	*	Razer Blackwidow Chroma V2
+hid	1532	0228	2	1	2	*	Razer Blackwidow Elite
+hid	1532	0211	2	1	2	*	Razer Blackwidow Overwatch
+hid	1532	024e	3	c	1	*	Razer Blackwidow V3
+hid	1532	025a	2	1	2	*	Razer Blackwidow V3 Pro (Wired)
+hid	1532	025c	3	c	1	*	Razer Blackwidow V3 Pro (Wireless)
+hid	1532	0a24	2	1	2	*	Razer Blackwidow V3 TKL
+hid	1532	0258	3	c	1	*	Razer Blackwidow V3 Mini (Wired)
+hid	1532	0271	3	c	1	*	Razer Blackwidow V3 Mini (Wireless)
+hid	1532	0287	3	1	0	*	Razer Blackwidow V4
+hid	1532	0287	3	c	1	*	Razer Blackwidow V4
+hid	1532	028d	3	1	0	*	Razer Blackwidow V4 Pro
+hid	1532	028d	3	c	1	*	Razer Blackwidow V4 Pro
+hid	1532	02b3	3	c	1	*	Razer Blackwidow V4 Pro 75% (Wired)
+hid	1532	02b4	2	1	2	*	Razer Blackwidow V4 Pro 75% (Wireless)
+hid	1532	02a5	3	1	0	*	Razer Blackwidow V4 75% (Wired)
+hid	1532	0293	2	1	2	*	Razer Blackwidow V4 X
+hid	1532	02d7	3	c	1	*	Razer Blackwidow V4 TKL (Wired)
+hid	1532	02d5	2	1	2	*	Razer Blackwidow V4 TKL (Wireless)
+hid	1532	02d4	3	c	1	*	Razer Blackwidow V4 Low Profile TKL (Wired)
+hid	1532	02d2	2	1	2	*	Razer Blackwidow V4 Low Profile TKL (Wireless)
+hid	1532	0216	2	1	2	*	Razer Blackwidow X Chroma
+hid	1532	021a	2	1	2	*	Razer Blackwidow X Chroma Tournament Edition
+hid	1532	022a	2	1	2	*	Razer Cynosa Chroma
+hid	1532	025e	2	1	2	*	Razer Cynosa Chroma V2
+hid	1532	023f	2	1	2	*	Razer Cynosa Lite
+hid	1532	0204	2	1	2	*	Razer Deathstalker Chroma
+hid	1532	0295	3	c	1	*	Razer Deathstalker V2
+hid	1532	0298	3	c	1	*	Razer Deathstalker V2 Pro TKL (Wired)
+hid	1532	0296	2	1	2	*	Razer Deathstalker V2 Pro TKL (Wireless)
+hid	1532	0292	3	c	1	*	Razer Deathstalker V2 Pro (Wired)
+hid	1532	0290	2	1	2	*	Razer Deathstalker V2 Pro (Wireless)
+hid	1532	0227	2	1	2	*	Razer Huntsman
+hid	1532	0226	2	1	2	*	Razer Huntsman Elite
+hid	1532	0257	2	1	2	*	Razer Huntsman Mini
+hid	1532	0282	3	c	1	*	Razer Huntsman Mini Analog
+hid	1532	0243	2	1	2	*	Razer Huntsman Tournament Edition
+hid	1532	0266	3	c	1	*	Razer Huntsman V2 Analog
+hid	1532	026b	3	c	1	*	Razer Huntsman V2 TKL
+hid	1532	026c	3	c	1	*	Razer Huntsman V2
+hid	1532	02a6	3	c	1	*	Razer Huntsman V3 Pro
+hid	1532	02a7	3	c	1	*	Razer Huntsman V3 Pro TKL White
+hid	1532	02e4	3	c	1	*	Razer Huntsman V3 HE Magnetic Mini
+hid	1532	021e	2	1	2	*	Razer Ornata Chroma
+hid	1532	025d	2	1	2	*	Razer Ornata Chroma V2
+hid	1532	028f	2	1	2	*	Razer Ornata V3
+hid	1532	02a1	2	1	2	*	Razer Ornata V3 Rev2
+hid	1532	02a3	2	1	2	*	Razer Ornata V3 TKL
+hid	1532	0294	2	1	2	*	Razer Ornata V3 X
+hid	1532	02a2	2	1	2	*	Razer Ornata V3 X Rev2
+hid	1532	020f	2	1	2	*	Razer Blade (2016)
+hid	1532	0224	2	1	2	*	Razer Blade (Late 2016)
+hid	1532	0270	2	1	2	*	Razer Blade 14 (2021)
+hid	1532	028c	2	1	2	*	Razer Blade 14 (2022)
+hid	1532	029d	2	1	2	*	Razer Blade 14 (2023)
+hid	1532	028a	2	1	2	*	Razer Blade 15 (2022)
+hid	1532	0233	2	1	2	*	Razer Blade 15 (2018 Advanced)
+hid	1532	023b	2	1	2	*	Razer Blade 15 (2018 Base)
+hid	1532	0240	2	1	2	*	Razer Blade 15 (2018 Mercury)
+hid	1532	023a	2	1	2	*	Razer Blade 15 (2019 Advanced)
+hid	1532	0246	2	1	2	*	Razer Blade 15 (2019 Base)
+hid	1532	0245	2	1	2	*	Razer Blade 15 (2019 Mercury)
+hid	1532	024d	2	1	2	*	Razer Blade 15 (2019 Studio)
+hid	1532	0253	2	1	2	*	Razer Blade 15 (2020 Advanced)
+hid	1532	0255	2	1	2	*	Razer Blade 15 (2020 Base)
+hid	1532	0268	2	1	2	*	Razer Blade 15 (Late 2020)
+hid	1532	026d	2	1	2	*	Razer Blade 15 (2021 Advanced)
+hid	1532	0276	2	1	2	*	Razer Blade 15 (Late 2021 Advanced)
+hid	1532	026f	2	1	2	*	Razer Blade 15 (2021 Base)
+hid	1532	027a	2	1	2	*	Razer Blade 15 (2021 Base)
+hid	1532	0210	2	1	2	*	Razer Blade Pro (2016)
+hid	1532	0225	2	1	2	*	Razer Blade Pro (2017)
+hid	1532	022f	2	1	2	*	Razer Blade Pro (2017 FullHD)
+hid	1532	0234	2	1	2	*	Razer Blade Pro (2019)
+hid	1532	024c	2	1	2	*	Razer Blade Pro (Late 2019)
+hid	1532	0256	2	1	2	*	Razer Blade Pro 17 (2020)
+hid	1532	0279	2	1	2	*	Razer Blade Pro 17 (2021)
+hid	1532	0205	2	1	2	*	Razer Blade Stealth (2016)
+hid	1532	0220	2	1	2	*	Razer Blade Stealth (Late 2016)
+hid	1532	022d	2	1	2	*	Razer Blade Stealth (2017)
+hid	1532	0232	2	1	2	*	Razer Blade Stealth (Late 2017)
+hid	1532	0239	2	1	2	*	Razer Blade Stealth (2019)
+hid	1532	024a	2	1	2	*	Razer Blade Stealth (Late 2019)
+hid	1532	0252	2	1	2	*	Razer Blade Stealth (2020)
+hid	1532	0259	2	1	2	*	Razer Blade Stealth (Late 2020)
+hid	1532	026a	2	1	2	*	Razer Book 13 (2020)
+hid	1532	006a	0	1	2	*	Razer Abyssus Elite D.Va Edition
+hid	1532	006b	0	1	2	*	Razer Abyssus Essential
+hid	1532	0064	0	1	2	*	Razer Basilisk
+hid	1532	0065	0	1	2	*	Razer Basilisk Essential
+hid	1532	0086	0	1	2	*	Razer Basilisk Ultimate (Wired)
+hid	1532	0088	0	1	2	*	Razer Basilisk Ultimate (Wireless)
+hid	1532	0085	0	1	2	*	Razer Basilisk V2
+hid	1532	0099	3	c	1	*	Razer Basilisk V3
+hid	1532	00cb	3	c	1	*	Razer Basilisk V3 35K
+hid	1532	00aa	0	1	2	*	Razer Basilisk V3 Pro (Wired)
+hid	1532	00ab	0	1	2	*	Razer Basilisk V3 Pro (Wireless)
+hid	1532	00cc	0	1	2	*	Razer Basilisk V3 Pro 35K (Wired)
+hid	1532	00cd	0	1	2	*	Razer Basilisk V3 Pro 35K (Wireless)
+hid	1532	00d6	0	1	2	*	Razer Basilisk V3 Pro 35K Phantom Green (Wired)
+hid	1532	00d7	0	1	2	*	Razer Basilisk V3 Pro 35K Phantom Green (Wireless)
+hid	1532	00b9	0	1	2	*	Razer Basilisk V3 X HyperSpeed
+hid	1532	00e2	3	c	1	*	Razer Basilisk V4 Pro (Wired)
+hid	1532	00e3	3	c	1	*	Razer Basilisk V4 Pro (Wireless)
+hid	1532	00a3	0	1	2	*	Razer Cobra
+hid	1532	00af	0	1	2	*	Razer Cobra Pro (Wired)
+hid	1532	00b0	0	1	2	*	Razer Cobra Pro (Wireless)
+hid	1532	0043	0	1	2	*	Razer Deathadder Chroma
+hid	1532	005c	0	1	2	*	Razer Deathadder Elite
+hid	1532	006e	0	1	2	*	Razer Deathadder Essential
+hid	1532	0098	0	1	2	*	Razer Deathadder Essential V2
+hid	1532	0071	0	1	2	*	Razer Deathadder Essential White Edition
+hid	1532	0084	0	1	2	*	Razer Deathadder V2
+hid	1532	008c	0	1	2	*	Razer Deathadder V2 Mini
+hid	1532	007c	0	1	2	*	Razer Deathadder V2 Pro (Wired)
+hid	1532	007d	0	1	2	*	Razer Deathadder V2 Pro (Wireless)
+hid	1532	004c	0	1	2	*	Razer Diamondback
+hid	1532	0059	0	1	2	*	Razer Lancehead 2017 (Wired)
+hid	1532	005a	0	1	2	*	Razer Lancehead 2017 (Wireless)
+hid	1532	0070	0	1	2	*	Razer Lancehead 2019 (Wired)
+hid	1532	006f	0	1	2	*	Razer Lancehead 2019 (Wireless)
+hid	1532	0060	0	1	2	*	Razer Lancehead Tournament Edition
+hid	1532	0024	0	1	2	*	Razer Mamba 2012 (Wired)
+hid	1532	0025	0	1	2	*	Razer Mamba 2012 (Wireless)
+hid	1532	0044	0	1	2	*	Razer Mamba 2015 (Wired)
+hid	1532	0045	0	1	2	*	Razer Mamba 2015 (Wireless)
+hid	1532	0073	0	1	2	*	Razer Mamba 2018 (Wired)
+hid	1532	0072	0	1	2	*	Razer Mamba 2018 (Wireless)
+hid	1532	006c	0	1	2	*	Razer Mamba Elite
+hid	1532	0069	0	1	2	*	Razer Mamba Hyperflux (Wired)
+hid	1532	0046	0	1	2	*	Razer Mamba Tournament Edition
+hid	1532	0053	0	1	2	*	Razer Naga Chroma
+hid	1532	0093	0	1	2	*	Razer Naga Classic
+hid	1532	003e	0	1	2	*	Razer Naga Epic Chroma
+hid	1532	008d	0	1	2	*	Razer Naga Left Handed
+hid	1532	0050	0	1	2	*	Razer Naga Hex V2
+hid	1532	0067	0	1	2	*	Razer Naga Trinity
+hid	1532	008f	0	1	2	*	Razer Naga Pro (Wired)
+hid	1532	0090	0	1	2	*	Razer Naga Pro (Wireless)
+hid	1532	00a7	0	1	2	*	Razer Naga Pro V2 (Wired)
+hid	1532	00a8	0	1	2	*	Razer Naga Pro V2 (Wireless)
+hid	1532	00e7	*	1	3	*	Razer Naga Pro V3 (Wired)
+hid	1532	00e8	*	1	3	*	Razer Naga Pro V3 (Wireless)
+hid	1532	0078	0	1	2	*	Razer Viper
+hid	1532	0091	0	1	2	*	Razer Viper 8kHz
+hid	1532	008a	0	1	2	*	Razer Viper Mini
+hid	1532	007a	0	1	2	*	Razer Viper Ultimate (Wired)
+hid	1532	007b	0	1	2	*	Razer Viper Ultimate (Wireless)
+hid	1532	0207	2	1	2	*	Razer Orbweaver Chroma
+hid	1532	0208	2	1	2	*	Razer Tartarus Chroma
+hid	1532	0244	2	1	2	*	Razer Tartarus Pro
+hid	1532	022b	2	1	2	*	Razer Tartarus V2
+hid	1532	0501	3	c	1	*	Razer Kraken 7.1
+hid	1532	0506	3	c	1	*	Razer Kraken 7.1
+hid	1532	0504	3	c	1	*	Razer Kraken 7.1 Chroma
+hid	1532	0510	3	c	1	*	Razer Kraken 7.1 V2
+hid	1532	0f19	1	1	3	*	Razer Kraken Kitty Edition
+hid	1532	0f21	1	1	3	*	Razer Kraken Kitty Black Edition
+hid	1532	0560	3	c	1	*	Razer Kraken Kitty Black Edition V2
+hid	1532	0527	3	c	1	*	Razer Kraken Ultimate
+hid	1532	0533	3	c	1	*	Razer Kraken V3 HyperSense
+hid	1532	0537	3	c	1	*	Razer Kraken V3 X
+hid	1532	0549	3	c	1	*	Razer Kraken V3
+hid	1532	0554	3	c	1	*	Razer Kraken Kitty V2 Pro
+hid	1532	056b	5	ff14	1	*	Razer Kraken V4 (Wired)
+hid	1532	056c	5	ff14	1	*	Razer Kraken V4 (Wireless)
+hid	1532	0587	5	ff14	1	*	Razer Kraken Kitty V3 Pro (Wired)
+hid	1532	0588	5	ff14	1	*	Razer Kraken Kitty V3 Pro (Wireless)
+hid	1532	0f03	0	*	*	*	Razer Tiamat 7.1 V2
+hid	1532	0c00	0	1	2	*	Razer Firefly
+hid	1532	0c04	0	1	2	*	Razer Firefly V2
+hid	1532	0c08	0	1	2	*	Razer Firefly V2 Pro
+hid	1532	0068	0	1	2	*	Razer Firefly Hyperflux
+hid	1532	0c01	0	1	2	*	Razer Goliathus
+hid	1532	0c06	0	1	2	*	Razer Goliathus Chroma 3XL
+hid	1532	0c02	0	1	2	*	Razer Goliathus Extended
+hid	1532	0c05	0	1	2	*	Razer Strider Chroma
+hid	1532	0f08	0	1	2	*	Razer Base Station Chroma
+hid	1532	0f20	0	1	2	*	Razer Base Station V2 Chroma
+hid	1532	0f26	0	c	1	*	Razer Charging Pad Chroma
+hid	1532	0f1f	0	*	*	*	Razer Chroma Addressable RGB Controller
+hid	1532	0f09	2	1	2	*	Razer Chroma HDK
+hid	1532	0f07	0	1	2	*	Razer Chroma Mug Holder
+hid	1532	0f0e	2	1	2	*	Razer Chroma PC Case Lighting Kit
+hid	1532	0215	0	ff00	1	*	Razer Core
+hid	1532	0f1a	2	1	2	*	Razer Core X
+hid	1532	0f0d	0	1	2	*	Razer Laptop Stand Chroma
+hid	1532	0f2b	0	1	2	*	Razer Laptop Stand Chroma V2
+hid	1532	0532	2	c	1	*	Razer Leviathan V2
+hid	1532	054a	0	c	1	*	Razer Leviathan V2 X
+hid	1532	0f1d	0	1	2	*	Razer Mouse Bungee V3 Chroma
+hid	1532	007e	0	1	2	*	Razer Mouse Dock Chroma
+hid	1532	00a4	0	1	2	*	Razer Mouse Dock Pro
+hid	1532	00f1	3	c	1	*	Razer Mouse Dock V2 Pro
+hid	1532	0f13	2	1	2	*	Lian Li O11 Dynamic - Razer Edition
+hid	1532	0f28	0	c	1	*	Razer Raptor 27 (165 Hz)
+hid	1532	0f1b	*	c	1	*	Razer Seiren Emote
+hid	1532	0f21	*	c	1	*	Razer Thunderbolt 4 Dock Chroma
+hid	1532	0f52	*	c	1	*	Razer Thunderbolt 5 Dock Chroma
+hid	1532	0f35	0	ff00	1	*	Razer Hanbo Chroma
+hid	1532	0517	1	1	3	*	Razer Nommo Chroma
+hid	1532	0518	1	1	3	*	Razer Nommo Pro
+hid	3434	*	*	ff60	61	*	Keychron RGB QMK/ZMK Keyboard
+hid	2e8a	0011	*	ff60	61	*	Raspberry Pi 500+
+hid	20a0	422d	*	ff60	61	*	YMDK 84
+hid	0c45	7e18	2	ff18	1	*	Patriot Viper V550
+hid	1c4f	ee88	1	*	*	*	OKS Optical Axis RGB
+hid	0955	000a	*	ffde	2	*	Nvidia ESA - Dell XPS 730x
+hid	3061	4714	*	*	*	*	Nollie 32CH
+hid	3061	4716	*	*	*	*	Nollie 16CH
+hid	16d2	1f01	*	*	*	*	Nollie 8CH
+hid	16d2	1f11	*	*	*	*	Nollie 1CH
+hid	16d2	1616	*	*	*	*	Nollie 28 12
+hid	16d2	1617	*	*	*	*	Nollie 28 L1
+hid	16d2	1618	*	*	*	*	Nollie 28 L2
+hid	16d5	4714	*	*	*	*	Nollie 32_OS2
+hid	16d5	4716	*	*	*	*	Nollie 16_OS2
+hid	16d5	1f01	*	*	*	*	Nollie 8_OS2
+hid	16d5	1f11	*	*	*	*	Nollie 1_OS2
+hid	16d5	2a32	0	*	*	*	Nollie 32_OS2_1
+hid	16d5	2a16	0	*	*	*	Nollie 16_OS2_1
+hid	16d5	2a08	2	*	*	*	Nollie 8_OS2_1
+hid	16d5	2c08	2	*	*	*	Prism8 8_OS2_1
+hid	16d5	2a01	2	*	*	*	Nollie 1_OS2_1
+hid	1e71	2100	0	ffca	1	*	NZXT Lift
+hid	1e71	170e	*	*	*	*	NZXT Kraken X2
+hid	1e71	1715	*	*	*	*	NZXT Kraken M2
+hid	1e71	2009	*	*	*	*	NZXT RGB & Fan Controller
+hid	1e71	2010	*	*	*	*	NZXT RGB & Fan Controller
+hid	1e71	200e	*	*	*	*	NZXT RGB & Fan Controller
+hid	1e71	2011	*	*	*	*	NZXT RGB & Fan Controller
+hid	1e71	2019	*	*	*	*	NZXT RGB & Fan Controller
+hid	1e71	2020	*	*	*	*	NZXT RGB & Fan Controller
+hid	1e71	201f	*	*	*	*	NZXT RGB & Fan Controller
+hid	1e71	2022	*	*	*	*	NZXT RGB & Fan Controller 2024
+hid	1e71	201b	*	*	*	*	NZXT B650E Motherboard
+hid	1e71	2001	*	*	*	*	NZXT Hue 2
+hid	1e71	2002	*	*	*	*	NZXT Hue 2 Ambient
+hid	1e71	2005	*	*	*	*	NZXT Hue 2 Motherboard
+hid	1e71	200b	*	*	*	*	NZXT Hue 2 Motherboard
+hid	1e71	2007	*	*	*	*	NZXT Kraken X3 Series
+hid	1e71	2014	*	*	*	*	NZXT Kraken X3 Series RGB
+hid	1e71	3014	*	*	*	*	NZXT Kraken 2024 Plus
+hid	1e71	2012	*	*	*	*	NZXT RGB Controller
+hid	1e71	2021	*	*	*	*	NZXT RGB Controller
+hid	1e71	2006	*	*	*	*	NZXT Smart Device V2
+hid	1e71	200d	*	*	*	*	NZXT Smart Device V2
+hid	1e71	200f	*	*	*	*	NZXT Smart Device V2
+hid	1e71	1714	*	*	*	*	NZXT Smart Device V1
+hid	4e53	5406	1	ff01	1	*	N5312A USB Optical Mouse
+hid	3282	0001	3	ff00	1	*	Mountain Everest
+hid	05ac	0256	0	1	6	*	VSG Mintaka
+hid	31d6	006e	2	*	*	*	Marsback M1
+hid	06a3	0dc5	*	*	*	*	MadCatz Cyborg Gaming Light
+hid	0db0	0b30	1	ff01	1	*	MSI Vigor GK30 controller
+hid	1462	3fa4	0	ff00	1	*	MSI Optix controller
+hid	1462	1720	*	1	0	*	MSI Mystic Light MS_1720
+hid	1462	7b12	*	1	0	*	MSI Mystic Light MS_7B12
+hid	1462	7b16	*	1	0	*	MSI Mystic Light MS_7B16
+hid	1462	7b17	*	1	0	*	MSI Mystic Light MS_7B17
+hid	1462	7b18	*	1	0	*	MSI Mystic Light MS_7B18
+hid	1462	7b50	*	1	0	*	MSI Mystic Light MS_7B50
+hid	1462	7b85	*	1	0	*	MSI Mystic Light MS_7B85
+hid	1462	7b92	*	1	0	*	MSI Mystic Light MS_7B92
+hid	1462	7b93	*	1	0	*	MSI Mystic Light MS_7B93
+hid	1462	7c02	*	1	0	*	MSI Mystic Light MS_7C02
+hid	1462	7c34	*	1	0	*	MSI Mystic Light MS_7C34
+hid	1462	7c35	*	1	0	*	MSI Mystic Light MS_7C35
+hid	1462	7c36	*	1	0	*	MSI Mystic Light MS_7C36
+hid	1462	7c37	*	1	0	*	MSI Mystic Light MS_7C37
+hid	1462	7c56	*	1	0	*	MSI Mystic Light MS_7C56
+hid	1462	7c59	*	1	0	*	MSI Mystic Light MS_7C59
+hid	1462	7c60	*	1	0	*	MSI Mystic Light MS_7C60
+hid	1462	7c67	*	1	0	*	MSI Mystic Light MS_7C67
+hid	1462	7c71	*	1	0	*	MSI Mystic Light MS_7C71
+hid	1462	7c73	*	1	0	*	MSI Mystic Light MS_7C73
+hid	1462	7c75	*	1	0	*	MSI Mystic Light MS_7C75
+hid	1462	7c76	*	1	0	*	MSI Mystic Light MS_7C76
+hid	1462	7c77	*	1	0	*	MSI Mystic Light MS_7C77
+hid	1462	7c79	*	1	0	*	MSI Mystic Light MS_7C79
+hid	1462	7c80	*	1	0	*	MSI Mystic Light MS_7C80
+hid	1462	7c81	*	1	0	*	MSI Mystic Light MS_7C81
+hid	1462	7c82	*	1	0	*	MSI Mystic Light MS_7C82
+hid	1462	7c83	*	1	0	*	MSI Mystic Light MS_7C83
+hid	1462	7c84	*	1	0	*	MSI Mystic Light MS_7C84
+hid	1462	7c86	*	1	0	*	MSI Mystic Light MS_7C86
+hid	1462	7c87	*	1	0	*	MSI Mystic Light MS_7C87
+hid	1462	7c90	*	1	0	*	MSI Mystic Light MS_7C90
+hid	1462	7c91	*	1	0	*	MSI Mystic Light MS_7C91
+hid	1462	7c92	*	1	0	*	MSI Mystic Light MS_7C92
+hid	1462	7c94	*	1	0	*	MSI Mystic Light MS_7C94
+hid	1462	7c95	*	1	0	*	MSI Mystic Light MS_7C95
+hid	1462	7c98	*	1	0	*	MSI Mystic Light MS_7C98
+hid	1462	7d03	*	1	0	*	MSI Mystic Light MS_7D03
+hid	1462	7d04	*	1	0	*	MSI Mystic Light MS_7D04
+hid	1462	7d06	*	1	0	*	MSI Mystic Light MS_7D06
+hid	1462	7d07	*	1	0	*	MSI Mystic Light MS_7D07
+hid	1462	7d08	*	1	0	*	MSI Mystic Light MS_7D08
+hid	1462	7d09	*	1	0	*	MSI Mystic Light MS_7D09
+hid	1462	7d13	*	1	0	*	MSI Mystic Light MS_7D13
+hid	1462	7d14	*	1	0	*	MSI Mystic Light MS_7D14
+hid	1462	7d15	*	1	0	*	MSI Mystic Light MS_7D15
+hid	1462	7d17	*	1	0	*	MSI Mystic Light MS_7D17
+hid	1462	7d18	*	1	0	*	MSI Mystic Light MS_7D18
+hid	1462	7d19	*	1	0	*	MSI Mystic Light MS_7D19
+hid	1462	7d20	*	1	0	*	MSI Mystic Light MS_7D20
+hid	1462	7d25	*	1	0	*	MSI Mystic Light MS_7D25
+hid	1462	7d27	*	1	0	*	MSI Mystic Light MS_7D27
+hid	1462	7d28	*	1	0	*	MSI Mystic Light MS_7D28
+hid	1462	7d29	*	1	0	*	MSI Mystic Light MS_7D29
+hid	1462	7d30	*	1	0	*	MSI Mystic Light MS_7D30
+hid	1462	7d31	*	1	0	*	MSI Mystic Light MS_7D31
+hid	1462	7d32	*	1	0	*	MSI Mystic Light MS_7D32
+hid	1462	7d33	*	1	0	*	MSI Mystic Light MS_7D33
+hid	1462	7d36	*	1	0	*	MSI Mystic Light MS_7D36
+hid	1462	7d37	*	1	0	*	MSI Mystic Light MS_7D37
+hid	1462	7d38	*	1	0	*	MSI Mystic Light MS_7D38
+hid	1462	7d40	*	1	0	*	MSI Mystic Light MS_7D40
+hid	1462	7d41	*	1	0	*	MSI Mystic Light MS_7D41
+hid	1462	7d42	*	1	0	*	MSI Mystic Light MS_7D42
+hid	1462	7d43	*	1	0	*	MSI Mystic Light MS_7D43
+hid	1462	7d46	*	1	0	*	MSI Mystic Light MS_7D46
+hid	1462	7d50	*	1	0	*	MSI Mystic Light MS_7D50
+hid	1462	7d51	*	1	0	*	MSI Mystic Light MS_7D51
+hid	1462	7d52	*	1	0	*	MSI Mystic Light MS_7D52
+hid	1462	7d53	*	1	0	*	MSI Mystic Light MS_7D53
+hid	1462	7d54	*	1	0	*	MSI Mystic Light MS_7D54
+hid	1462	7d59	*	1	0	*	MSI Mystic Light MS_7D59
+hid	1462	7d67	*	1	0	*	MSI Mystic Light MS_7D67
+hid	1462	7d69	*	1	0	*	MSI Mystic Light MS_7D69
+hid	1462	7d70	*	1	0	*	MSI Mystic Light MS_7D70
+hid	1462	7d73	*	1	0	*	MSI Mystic Light MS_7D73
+hid	1462	7d74	*	1	0	*	MSI Mystic Light MS_7D74
+hid	1462	7d75	*	1	0	*	MSI Mystic Light MS_7D75
+hid	1462	7d76	*	1	0	*	MSI Mystic Light MS_7D76
+hid	1462	7d77	*	1	0	*	MSI Mystic Light MS_7D77
+hid	1462	7d78	*	1	0	*	MSI Mystic Light MS_7D78
+hid	1462	7d86	*	1	0	*	MSI Mystic Light MS_7D86
+hid	1462	7d88	*	1	0	*	MSI Mystic Light MS_7D88
+hid	1462	7d89	*	1	0	*	MSI Mystic Light MS_7D89
+hid	1462	7d90	*	1	0	*	MSI Mystic Light MS_7D90
+hid	1462	7d91	*	1	0	*	MSI Mystic Light MS_7D91
+hid	1462	7d93	*	1	0	*	MSI Mystic Light MS_7D93
+hid	1462	7d96	*	1	0	*	MSI Mystic Light MS_7D96
+hid	1462	7d97	*	1	0	*	MSI Mystic Light MS_7D97
+hid	1462	7d98	*	1	0	*	MSI Mystic Light MS_7D98
+hid	1462	7d99	*	1	0	*	MSI Mystic Light MS_7D99
+hid	1462	7e01	*	1	0	*	MSI Mystic Light MS_7E01
+hid	1462	7e03	*	1	0	*	MSI Mystic Light MS_7E03
+hid	1462	7e06	*	1	0	*	MSI Mystic Light MS_7E06
+hid	1462	7e07	*	1	0	*	MSI Mystic Light MS_7E07
+hid	1462	7e09	*	1	0	*	MSI Mystic Light MS_7E09
+hid	1462	7e10	*	1	0	*	MSI Mystic Light MS_7E10
+hid	1462	7e20	*	1	0	*	MSI Mystic Light MS_7E20
+hid	1462	7e30	*	1	0	*	MSI Mystic Light MS_7E30
+hid	1462	7e32	*	1	0	*	MSI Mystic Light MS_7E32
+hid	1462	7e34	*	1	0	*	MSI Mystic Light MS_7E34
+hid	1462	7e59	*	1	0	*	MSI Mystic Light MS_7E59
+hid	1462	7e66	*	1	0	*	MSI Mystic Light MS_7E66
+hid	1462	7e70	*	1	0	*	MSI Mystic Light MS_7E70
+hid	1462	7e76	*	1	0	*	MSI Mystic Light MS_7E76
+hid	1462	7e80	*	1	0	*	MSI Mystic Light MS_7E80
+hid	1462	7e81	*	1	0	*	MSI Mystic Light MS_7E81
+hid	1462	7e86	*	1	0	*	MSI Mystic Light MS_7E86
+hid	1462	b926	*	1	0	*	MSI Mystic Light MS_B926
+hid	0db0	0076	*	1	0	*	MSI Mystic Light Common
+hid	0db0	0076	*	ff00	1	*	MSI Mystic Light X870
+hid	1462	3fa4	0	1	0	*	MSI Monitor (Gaming Controller)
+hid	1038	1122	0	*	*	*	MSI Laptop Keyboard
+hid	1038	1161	0	*	*	*	MSI Laptop Lightbar
+hid	1038	113a	0	*	*	*	MSI GE68HX Keyboard
+hid	1038	114b	0	*	*	*	MSI GE68HX Lightbar
+hid	1462	1601	*	ff	1	*	MSI Keyboard MS_1565
+hid	1462	1562	*	ff	1	*	MSI Mystic Light MS_1562
+hid	1462	1563	*	ff	1	*	MSI Mystic Light MS_1563
+hid	1462	1564	*	ff	1	*	MSI Mystic Light MS_1564
+hid	0db0	0d11	2	ff00	ff00	*	MSI Clutch GM11 controller
+hid	1770	ff00	*	*	*	*	MSI 3-Zone Laptop
+hid	1209	6d02	0	1	6	*	MNT Reform Keyboard
+hid	1209	6d06	0	1	6	*	MNT Pocket Reform Keyboard
+hid	04d8	f372	*	*	*	*	Luxafor Flag
+hid	046d	c336	1	ff43	602	*	Logitech G213
+hid	046d	c232	1	ff43	*	*	Logitech G813 RGB Mechanical Gaming Keyboard
+hid	046d	c33f	1	ff43	*	*	Logitech G815 RGB Mechanical Gaming Keyboard
+hid	046d	c541	2	ff00	2	*	Logitech G915 Wireless RGB Mechanical Gaming Keyboard
+hid	046d	c547	2	ff00	2	*	Logitech G915 Wireless RGB Mechanical Gaming Keyboard (Receiver 2)
+hid	046d	c33e	2	ff00	2	*	Logitech G915 Wireless RGB Mechanical Gaming Keyboard (Wired)
+hid	046d	c545	2	ff00	2	*	Logitech G915TKL Wireless RGB Mechanical Gaming Keyboard
+hid	046d	c343	2	ff00	2	*	Logitech G915TKL Wireless RGB Mechanical Gaming Keyboard (Wired)
+hid	046d	c084	1	ff00	*	*	Logitech G203 Prodigy
+hid	046d	c092	1	ff00	2	*	Logitech G203 Lightsync
+hid	046d	c09d	1	ff00	2	*	Logitech G203 Lightsync
+hid	046d	c080	1	ff00	*	*	Logitech G303 Daedalus Apex
+hid	046d	c08f	1	ff00	*	*	Logitech G403 HERO
+hid	046d	c24a	1	ff80	*	*	Logitech G600 Gaming Mouse
+hid	046d	c085	1	ff00	*	*	Logitech G Pro Gaming Mouse
+hid	046d	c08c	1	ff00	*	*	Logitech G Pro HERO Gaming Mouse
+hid	046d	0a5b	3	ff43	202	*	Logitech G933 Lightsync Headset
+hid	0738	2221	2	ff00	1	*	Logitech X56 Rhino Hotas Joystick
+hid	0738	a221	2	ff00	1	*	Logitech X56 Rhino Hotas Throttle
+hid	0738	2221	2	ff00	3	*	Logitech X56 Rhino Hotas Joystick
+hid	0738	a221	2	ff00	3	*	Logitech X56 Rhino Hotas Throttle
+hid	046d	c539	2	ff00	1	*	Logitech Lightspeed Receiver
+hid	046d	c53a	2	ff00	1	*	Logitech G Powerplay Mousepad
+hid	046d	c08d	*	ff00	2	*	Logitech G502 Wireless Gaming Mouse (wired)
+hid	046d	c332	1	ff00	2	*	Logitech G502 Proteus Spectrum Gaming Mouse
+hid	046d	c08b	1	ff00	2	*	Logitech G502 HERO Gaming Mouse
+hid	046d	c083	1	ff00	2	*	Logitech G403 Prodigy Gaming Mouse
+hid	046d	c082	1	ff00	2	*	Logitech G403 Wireless Gaming Mouse (wired)
+hid	046d	c087	1	ff00	2	*	Logitech G703 Wireless Gaming Mouse (wired)
+hid	046d	c090	*	ff00	2	*	Logitech G703 HERO Wireless Gaming Mouse (wired)
+hid	046d	c081	1	ff00	2	*	Logitech G900 Wireless Gaming Mouse (wired)
+hid	046d	c086	1	ff00	2	*	Logitech G903 Wireless Gaming Mouse (wired)
+hid	046d	c091	2	ff00	2	*	Logitech G903 HERO Wireless Gaming Mouse (wired)
+hid	046d	c088	2	ff00	2	*	Logitech G Pro Wireless Gaming Mouse (wired)
+hid	046d	0a5c	3	ff43	202	*	Logitech G633 Gaming Headset
+hid	046d	0a89	3	ff43	202	*	Logitech G635 Gaming Headset
+hid	046d	0ab5	3	ff43	202	*	Logitech G733 Gaming Headset
+hid	046d	0afe	3	ff43	202	*	Logitech G733 Gaming Headset
+hid	046d	0b1f	3	ff43	202	*	Logitech G733 Gaming Headset
+hid	046d	0a87	3	ff43	202	*	Logitech G935 Gaming Headset
+hid	046d	*	*	ff00	2	1	Logitech HID++ 2.0
+hid	046d	*	*	ff43	*	1	Logitech HID++ 2.0
+hid	046d	*	1	ff00	*	*	Logitech HID++ 2.0
+hid	046d	*	*	ffa0	1	1	Logitech HID++ 2.0
+hid	046d	*	*	ff43	*	2	Logitech HID++ 2.0
+hid	046d	*	*	ff00	2	2	Logitech HID++ 2.0
+hid	0483	5750	1	1	0	*	LightSalt Peripherals
+hid	0cf2	a101	1	ff72	a1	*	Lian Li Uni Hub - AL
+hid	0cf2	a103	1	ff72	a1	*	Lian Li Uni Hub - SL V2
+hid	0cf2	a104	1	ff72	a1	*	Lian Li Uni Hub - AL V2
+hid	0cf2	a105	1	ff72	a1	*	Lian Li Uni Hub - SL V2 v0.5
+hid	0cf2	a102	1	ff72	a1	*	Lian Li Uni Hub - SL Infinity
+hid	0cf2	a200	1	ff72	a1	*	Lian Li Strimer L Connect
+hid	0416	7373	2	*	*	*	Lian Li GA II Trinity
+hid	0416	7371	2	*	*	*	Lian Li GA II Trinity Performance
+hid	04d8	fd0a	0	1	2	*	Np93 ALPHA - Gaming Mouse
+hid	17ef	c955	*	ff89	cc	*	Lenovo
+hid	17ef	60d5	3	*	*	*	Lenovo Legion K500
+hid	048d	c963	*	ff89	cc	*	Lenovo Ideapad 3-15ach6
+hid	048d	c985	*	ff89	cc	*	Lenovo 5 2023
+hid	048d	c984	*	ff89	cc	*	Lenovo 5 2023 Ideapad
+hid	048d	c975	*	ff89	cc	*	Lenovo 5 2022
+hid	048d	c973	*	ff89	cc	*	Lenovo 5 2022 Ideapad
+hid	048d	c965	*	ff89	cc	*	Lenovo 5 2021
+hid	048d	c963	*	ff89	cc	*	Lenovo 5 2021 Ideapad
+hid	048d	c955	*	ff89	cc	*	Lenovo 5 2020
+hid	048d	c935	*	ff89	7	*	Lenovo Legion Y740
+hid	048d	c956	*	ff89	7	*	Lenovo Legion 7 Gen 5
+hid	048d	c957	*	ff89	7	*	Lenovo Legion 7S Gen 5
+hid	048d	c968	*	ff89	7	*	Lenovo Legion 7 Gen 6
+hid	048d	c967	*	ff89	7	*	Lenovo Legion 7S Gen 6
+hid	048d	c977	*	ff89	7	*	Lenovo Legion 7S Gen 7
+hid	048d	c978	*	ff89	7	*	Lenovo Legion 7 Gen 7
+hid	048d	c988	*	ff89	7	*	Lenovo Legion 7 Gen 8
+hid	048d	c987	*	ff89	7	*	Lenovo Legion 7S Gen 8
+hid	048d	c997	*	ff89	7	*	Lenovo Legion 7 Gen 9
+hid	048d	c998	*	ff89	7	*	Lenovo Legion 7 Gen 9
+hid	048d	c197	*	ff89	7	*	Lenovo Legion 7 Gen 10
+hid	048d	c195	*	ff89	7	*	Lenovo Legion 5 Gen 10
+hid	17ef	619a	1	ff1c	92	*	Lenovo Legion K510 Mini Pro
+hid	17ef	60e4	*	ff01	1	*	Lenovo Legion M300
+hid	0e6f	0241	*	*	*	*	Lego Dimensions Toypad Base
+hid	22d4	1503	1	ff01	2	*	Glorious Model I
+hid	043e	9a8a	1	ff01	1	*	LG 27GN950-B Monitor
+hid	18b5	0070	*	*	*	*	Klipsch ProMedia Lumina
+hid	05ac	024f	0	1	6	*	Keychron Gaming Keyboard 1
+hid	1a86	e30b	*	*	*	*	JGINYUE Internal USB ControllerV2
+hid	0416	a125	*	*	*	*	JGINYUE Internal USB Controller
+hid	048d	6005	*	ff03	1	*	Ionico Light Bar
+hid	048d	ce00	*	ff12	1	*	Ionico Keyboard
+hid	2516	01b5	1	ff00	*	*	Intel Arc A770 Limited Edition
+hid	30fa	1030	1	ff01	1	*	Advanced GTA 250 USB Gaming Mouse
+hid	30fa	1440	1	ff01	1	*	Anko KM43243952 USB Gaming Mouse
+hid	30fa	1540	1	ff01	1	*	Anko KM43277483 USB Gaming Mouse
+hid	30fa	1040	1	ff01	1	*	AntEsports GM600 USB Gaming Mouse
+hid	0951	16d3	1	ff01	*	*	HyperX Pulsefire Surge
+hid	03f0	0490	1	ff01	*	*	HyperX Pulsefire Surge (HP)
+hid	0951	16d7	1	ff01	*	*	HyperX Pulsefire FPS Pro
+hid	0951	16de	1	ff01	*	*	HyperX Pulsefire Core
+hid	03f0	0d8f	1	ff01	*	*	HyperX Pulsefire Core (HP)
+hid	0951	16e1	2	ff00	*	*	HyperX Pulsefire Dart (Wireless)
+hid	03f0	068e	2	ff00	*	*	HyperX Pulsefire Dart (Wireless)
+hid	0951	16e2	1	ff13	*	*	HyperX Pulsefire Dart (Wired)
+hid	03f0	088e	1	ff13	*	*	HyperX Pulsefire Dart (Wired)
+hid	0951	16e4	1	ff01	1	*	HyperX Pulsefire Raid
+hid	03f0	0f8f	3	ff90	*	*	HyperX Pulsefire Haste
+hid	0951	1727	3	ff90	*	*	HyperX Pulsefire Haste
+hid	03f0	02b5	1	ff13	ff00	*	HyperX QuadCast 2 S
+hid	03f0	08c2	2	*	*	*	HyperX Eve 1800 (HP)
+hid	0951	16dc	2	ff01	*	*	HyperX Alloy FPS RGB
+hid	0951	16e6	2	*	*	*	HyperX Alloy Origins Core
+hid	03f0	098f	2	*	*	*	HyperX Alloy Origins Core (HP)
+hid	03f0	0cc2	3	*	*	*	HyperX Origins 2 65 (HP)
+hid	0951	1734	3	*	*	*	HyperX Alloy Origins 60
+hid	03f0	0c8e	3	*	*	*	HyperX Alloy Origins 60 (HP)
+hid	03f0	038f	3	*	*	*	HyperX Alloy Origins 65 (HP)
+hid	0951	16be	2	ff01	*	*	HyperX Alloy Elite RGB
+hid	0951	1711	3	ff90	*	*	HyperX Alloy Elite 2
+hid	03f0	058f	3	ff90	*	*	HyperX Alloy Elite 2 (HP)
+hid	0951	16e5	3	*	*	*	HyperX Alloy Origins
+hid	03f0	0591	3	ff90	*	*	HyperX Alloy Origins (HP)
+hid	04d9	a070	1	ff00	2	*	Holtek USB Gaming Mouse
+hid	04d9	a1e8	2	ff00	ff00	*	Motospeed V70
+hid	3402	0300	*	ff11	f0	*	HYTE Keeb TKL
+hid	103c	84fd	*	*	*	*	HP Omen 30L
+hid	0414	7a5e	0	0	2	*	Gigabyte Aorus Waterforce X II 360
+hid	1044	7a30	0	ff01	1	*	Gigabyte AORUS C300 GLASS
+hid	1044	7a40	3	ff01	1	*	Gigabyte Aorus M2
+hid	0414	7a3f	3	ff01	1	*	Gigabyte Aorus 17X Keyboard
+hid	0414	7a42	3	ff01	1	*	Gigabyte Aorus 17X Backlight
+hid	0414	7a43	3	ff01	1	*	Gigabyte Aorus 15BKF Keyboard
+hid	0414	7a44	3	ff01	1	*	Gigabyte Aorus 15BKF Backlight
+hid	0414	8005	3	ff01	1	*	Gigabyte Aorus 16X Keyboard
+hid	0414	8012	3	ff01	1	*	Gigabyte Aorus 16X Backlight
+hid	1044	7a42	0	ff01	1	*	Gigabyte AORUS ATC800
+hid	3537	100f	2	ff7a	1	*	GameSir Nova 2 Lite
+hid	3537	1098	2	ff7a	1	*	GameSir Nova 2 Lite (Wireless)
+hid	3061	4700	3	*	*	*	GaiZhongGai 68+4 PRO
+hid	3061	4701	3	*	*	*	GaiZhongGai 42 PRO
+hid	3061	4720	3	*	*	*	GaiZhongGai Dial
+hid	3061	4710	3	*	*	*	GaiZhongGai LightBoard
+hid	3061	4711	3	*	*	*	GaiZhongGai RGB HUB Green
+hid	3061	4712	3	*	*	*	GaiZhongGai RGB HUB Blue
+hid	3061	4770	3	*	*	*	GaiZhongGai 17+4+Touch PRO
+hid	3061	4771	3	*	*	*	GaiZhongGai 17 PRO
+hid	3061	4772	3	*	*	*	GaiZhongGai 20 PRO
+hid	36bc	0001	*	ff00	1	*	Fractal Design Scape
+hid	36bc	2001	*	ff00	1	*	Fractal Design Scape (Wired)
+hid	2f0e	0101	1	*	*	*	Fnatic Streak
+hid	2f0e	0102	1	*	*	*	Fnatic miniStreak
+hid	2f0e	0105	1	*	*	*	Fnatic Streak65
+hid	2d99	a106	4	ff14	1	*	Edifier Halo Pixelbar
+hid	320f	5041	1	ff1c	*	*	EVision Keyboard 320F:5041
+hid	3299	0012	1	ff1c	*	*	Endorfy Omnis
+hid	320f	5055	1	ff1c	*	*	EVision Keyboard 320F:5055
+hid	320f	50f6	1	ff1c	*	*	KeebMonkey WK870
+hid	0c45	5004	1	ff1c	*	*	EVision Keyboard 0C45:5004
+hid	0c45	5104	1	ff1c	*	*	EVision Keyboard 0C45:5104
+hid	0c45	5204	1	ff1c	*	*	EVision Keyboard 0C45:5204
+hid	0c45	652f	1	ff1c	*	*	EVision Keyboard 0C45:652F
+hid	0c45	7672	1	ff1c	*	*	EVision Keyboard 0C45:7672
+hid	0c45	7698	1	ff1c	*	*	EVision Keyboard 0C45:7698
+hid	0c45	8513	1	ff1c	*	*	EVision Keyboard 0C45:8513
+hid	0c45	8520	1	ff1c	*	*	EVision Keyboard 0C45:8520
+hid	320f	5000	1	ff1c	*	*	EVision Keyboard 320F:5000
+hid	320f	502a	1	ff1c	*	*	EVision Keyboard 320F:502A
+hid	320f	505b	1	ff1c	*	*	EVision Keyboard 320F:505B
+hid	320f	5078	1	ff1c	*	*	EVision Keyboard 320F:5078
+hid	320f	5064	1	ff1c	*	*	EVision Keyboard 320F:5064
+hid	320f	5084	1	ff1c	*	*	EVision Keyboard 320F:5084
+hid	3842	2420	2	ffff	0	*	EVGA X20 Gaming Mouse
+hid	3842	2402	2	ffff	0	*	EVGA X20 USB Receiver
+hid	3842	260e	1	8	4b	*	EVGA Z15 Keyboard
+hid	3842	2608	1	8	4b	*	EVGA Z15 Keyboard
+hid	3842	260a	1	8	4b	*	EVGA Z20 Keyboard
+hid	3842	2610	1	8	4b	*	EVGA Z20 Keyboard
+hid	3842	2422	1	8	4b	*	EVGA X12 Gaming Mouse
+hid	0483	5750	0	ffa0	1	*	EK Loop Connect
+hid	04d9	0245	1	ff00	*	*	Ducky One Series RGB
+hid	04d9	0348	1	*	*	*	Ducky Shine 7/Ducky One 2 RGB
+hid	04d9	0356	1	*	*	*	Ducky One 2 RGB TKL
+hid	1d34	0004	*	*	*	*	Dream Cheeky Webmail Notifier
+hid	24f0	2037	1	1	80	*	Das Keyboard 4Q RGB
+hid	24f0	2020	1	*	*	*	Das Keyboard 5Q RGB
+hid	24f0	209a	1	*	*	*	Das Keyboard 5QS RGB
+hid	195d	2061	2	ffc2	4	*	Dark Project KD3B V2
+hid	2486	3608	*	*	*	*	DeepRGB LED V4
+hid	2486	3616	*	*	*	*	DeepRGB ULTRA V4F
+hid	2486	3628	*	*	*	*	DeepRGB CORE V4F
+hid	2486	3636	*	*	*	*	DeepRGB SIG V4F
+hid	2486	3204	*	*	*	*	Airgoo AG-DRGB04
+hid	2486	3216	*	*	*	*	Airgoo AG-DRGB16
+hid	2486	3f08	*	*	*	*	Airgoo AG-DRGB08
+hid	2486	3f16	*	*	*	*	Airgoo AG-F8-DRGB08
+hid	2486	3f28	*	*	*	*	Airgoo AG-F12-DRGB16
+hid	2486	3208	*	*	*	*	DeepRGB L8 V5
+hid	2486	3215	*	*	*	*	DeepRGB U16 V5
+hid	2486	3217	*	*	*	*	DeepRGB U16 V5F
+hid	2486	3228	*	*	*	*	DeepRGB C16 V5
+hid	2486	3229	*	*	*	*	DeepRGB C16 V5F
+hid	2486	3232	*	*	*	*	DeepRGB S16 V5F
+hid	2023	1209	*	*	*	*	DeepRGB LED
+hid	2023	1221	*	*	*	*	DeepRGB Ultra V3
+hid	2023	1226	*	*	*	*	DeepRGB CORE V3
+hid	2023	1408	*	*	*	*	DeepRGB E8 F
+hid	2023	1407	*	*	*	*	DeepRGB E8
+hid	2023	1416	*	*	*	*	DeepRGB E16
+hid	2023	1410	*	*	*	*	NEEDMAX 10 ELITE
+hid	2023	1412	*	*	*	*	JPU ELITE
+hid	2023	1208	*	*	*	*	DeepRGB LED Controller
+hid	2023	1220	*	*	*	*	DeepRGB ULTRA
+hid	2023	1210	*	*	*	*	DeepRGB SIG AB
+hid	2023	1211	*	*	*	*	DeepRGB SIG CD
+hid	2023	1215	*	*	*	*	DeepRGB Strimer Controller
+hid	1368	6077	*	*	*	*	YICO 8 ELITE
+hid	1368	6078	*	*	*	*	YICO 08 ELITE
+hid	1368	6079	*	*	*	*	YICO 08 ELITE
+hid	2023	1614	*	*	*	*	YICO 14 LCD
+hid	2486	1616	*	*	*	*	YICO 16 ELITE
+hid	1e71	1712	*	*	*	*	CRYORIG H7 Quad Lumi
+hid	041e	3256	4	*	*	*	Creative SoundBlasterX G6
+hid	060b	7010	3	ff00	1	*	Cougar 700K EVO Gaming Keyboard
+hid	12cf	0412	0	1	2	*	Cougar Revenger ST
+hid	1b1c	0a14	*	ffc5	1	*	Corsair Void Pro Wireless
+hid	1b1c	0a1a	*	ffc5	1	*	Corsair Void Pro Wireless
+hid	1b1c	0a17	*	ffc5	1	*	Corsair Void Pro USB
+hid	1b1c	0a1d	*	ffc5	1	*	Corsair Void Pro USB
+hid	1b1c	1ba4	1	ff42	*	*	Corsair K55 RGB PRO
+hid	1b1c	1b6e	1	ff42	*	*	Corsair K57 RGB (Wired)
+hid	1b1c	1ba0	1	ff42	*	*	Corsair K60 RGB PRO
+hid	1b1c	1b8d	1	ff42	*	*	Corsair K60 RGB PRO SE
+hid	1b1c	1bad	1	ff42	*	*	Corsair K60 RGB PRO Low Profile
+hid	1b1c	1bc7	1	ff42	*	*	Corsair K60 RGB PRO TKL Black
+hid	1b1c	1bed	1	ff42	*	*	Corsair K60 RGB PRO TKL White
+hid	1b1c	1baf	1	ff42	*	*	Corsair K65 Mini
+hid	1b1c	1bfd	1	ff42	*	*	Corsair K70 Core RGB
+hid	1b1c	2b01	1	ff42	*	*	Corsair K70 Core RGB TKL
+hid	1b1c	1bb6	1	ff42	*	*	Corsair K70 PRO MINI WIRELESS Black
+hid	1b1c	1bd3	1	ff42	*	*	Corsair K70 PRO MINI WIRELESS White
+hid	1b1c	1bc4	1	ff42	*	*	Corsair K70 RGB PRO
+hid	1b1c	1bb3	1	ff42	*	*	Corsair K70 RGB PRO V2
+hid	1b1c	1bd4	1	ff42	*	*	Corsair K70 PRO OPX White
+hid	1b1c	1b73	1	ff42	*	*	Corsair K70 RGB TKL
+hid	1b1c	1bb9	1	ff42	*	*	Corsair K70 RGB TKL Champion Series
+hid	1b1c	1b89	1	ff42	*	*	Corsair K95 RGB PLATINUM XT
+hid	1b1c	1b7c	1	ff42	*	*	Corsair K100 RGB Optical
+hid	1b1c	1bc5	1	ff42	*	*	Corsair K100 RGB Optical
+hid	1b1c	1b7d	1	ff42	*	*	Corsair K100 MX Red
+hid	1b1c	1b4b	1	ff42	*	*	Corsair Dark Core RGB SE (Wired)
+hid	1b1c	1b7e	1	ff42	*	*	Corsair Dark Core RGB Pro SE (Wired)
+hid	1b1c	1b5e	1	ff42	*	*	Corsair Harpoon Wireless (Wired)
+hid	1b1c	1b4c	1	ff42	*	*	Corsair Ironclaw Wireless (Wired)
+hid	1b1c	2b32	1	ff42	*	*	Corsair Ironclaw Wireless SE (Wired)
+hid	1b1c	2b00	1	ff42	*	*	Corsair Ironclaw Wireless SE
+hid	1b1c	1b93	1	ff42	*	*	Corsair Katar Pro
+hid	1b1c	1bba	1	ff42	*	*	Corsair Katar Pro V2
+hid	1b1c	1bac	1	ff42	*	*	Corsair Katar Pro XT
+hid	1b1c	1b70	1	ff42	*	*	Corsair M55 RGB PRO
+hid	1b1c	1b9e	1	ff42	*	*	Corsair M65 RGB Ultra Wired
+hid	1b1c	1bb5	1	ff42	*	*	Corsair M65 RGB Ultra Wireless (Wired)
+hid	1b1c	1bf0	1	ff42	*	*	Corsair M75 Gaming Mouse
+hid	1b1c	1bdc	1	ff42	*	*	Corsair M75 Wireless
+hid	1b1c	1bf1	1	ff42	*	*	Corsair M75 Wireless (Wired)
+hid	1b1c	1be3	1	ff42	*	*	Corsair Scimitar Elite RGB
+hid	1b1c	1ba6	1	ff42	*	*	Corsair Slipstream Wireless Receiver HW
+hid	1b1c	1b65	1	ff42	*	*	Corsair Slipstream Wireless Receiver SW
+hid	1b1c	1b66	1	ff42	*	*	Corsair Slipstream Wireless Receiver HW
+hid	1b1c	1b9b	1	ff42	*	*	Corsair MM700
+hid	1b1c	1bc9	1	ff42	*	*	Corsair MM700 3XL
+hid	1b1c	1b3d	1	ffc2	*	*	Corsair K55 RGB
+hid	1b1c	1b17	1	ffc2	*	*	Corsair K65 RGB
+hid	1b1c	1b37	1	ffc2	*	*	Corsair K65 LUX RGB
+hid	1b1c	1b39	1	ffc2	*	*	Corsair K65 RGB RAPIDFIRE
+hid	1b1c	1b4f	1	ffc2	*	*	Corsair K68 RGB
+hid	1b1c	1b3f	1	ffc2	*	*	Corsair K68 RED
+hid	1b1c	1ba5	1	ffc2	*	*	Corsair K68 RED SHADOW
+hid	1b1c	1b13	1	ffc2	*	*	Corsair K70 RGB
+hid	1b1c	1b36	1	ffc2	*	*	Corsair K70 LUX
+hid	1b1c	1b33	1	ffc2	*	*	Corsair K70 LUX RGB
+hid	1b1c	1b38	1	ffc2	*	*	Corsair K70 RGB RAPIDFIRE
+hid	1b1c	1b49	1	ffc2	*	*	Corsair K70 RGB MK.2
+hid	1b1c	1b6b	1	ffc2	*	*	Corsair K70 RGB MK.2 SE
+hid	1b1c	1b55	1	ffc2	*	*	Corsair K70 RGB MK.2 Low Profile
+hid	1b1c	1bc6	1	ffc2	*	*	Corsair K70 RGB PRO Optomechanical
+hid	1b1c	1b11	1	ffc2	*	*	Corsair K95 RGB
+hid	1b1c	1b2d	1	ffc2	*	*	Corsair K95 RGB PLATINUM
+hid	1b1c	1b82	1	ffc2	*	*	Corsair K95 RGB PLATINUM SE
+hid	1b1c	1b20	1	ffc2	*	*	Corsair Strafe
+hid	1b1c	1b44	1	ffc2	*	*	Corsair Strafe Red
+hid	1b1c	1b48	1	ffc2	*	*	Corsair Strafe MK.2
+hid	1b1c	1b34	1	ffc2	*	*	Corsair Glaive RGB
+hid	1b1c	1b74	1	ffc2	*	*	Corsair Glaive RGB PRO
+hid	1b1c	1b3c	1	ffc2	*	*	Corsair Harpoon RGB
+hid	1b1c	1b75	1	ffc2	*	*	Corsair Harpoon RGB PRO
+hid	1b1c	1b5d	1	ffc2	*	*	Corsair Ironclaw RGB
+hid	1b1c	1b12	1	ffc2	*	*	Corsair M65
+hid	1b1c	1b2e	1	ffc2	*	*	Corsair M65 PRO
+hid	1b1c	1b5a	1	ffc2	*	*	Corsair M65 RGB Elite
+hid	1b1c	1b5c	1	ffc2	*	*	Corsair Nightsword
+hid	1b1c	1b1e	1	ffc2	*	*	Corsair Scimitar RGB
+hid	1b1c	1b3e	1	ffc2	*	*	Corsair Scimitar PRO RGB
+hid	1b1c	1b8b	1	ffc2	*	*	Corsair Scimitar Elite RGB
+hid	1b1c	1b2f	1	ffc2	*	*	Corsair Sabre RGB
+hid	1b1c	1b32	1	ffc2	*	*	Corsair Sabre RGB Optical
+hid	1b1c	1b3b	*	ffc2	*	*	Corsair MM800 RGB Polaris
+hid	1b1c	0a34	*	ffc2	*	*	Corsair ST100 RGB
+hid	1b1c	1ba1	1	ff42	*	*	Corsair K55 RGB PRO XT
+hid	1b1c	0c1a	*	*	*	*	Corsair Lighting Node Core
+hid	1b1c	0c0b	*	*	*	*	Corsair Lighting Node Pro
+hid	1b1c	0c10	*	*	*	*	Corsair Commander Pro
+hid	1b1c	0c1e	*	*	*	*	Corsair LS100 Lighting Kit
+hid	1b1c	1d00	*	*	*	*	Corsair 1000D Obsidian
+hid	1b1c	1d04	*	*	*	*	Corsair SPEC OMEGA RGB
+hid	1b1c	0c23	*	*	*	*	Corsair LT100
+hid	1b1c	0c3f	0	ff42	1	*	Corsair iCUE Link System Hub
+hid	1b1c	0c18	*	*	*	*	Corsair Hydro H100i Platinum
+hid	1b1c	0c19	*	*	*	*	Corsair Hydro H100i Platinum SE
+hid	1b1c	0c17	*	*	*	*	Corsair Hydro H115i Platinum
+hid	1b1c	0c29	*	*	*	*	Corsair Hydro H60i Pro XT
+hid	1b1c	0c20	*	*	*	*	Corsair Hydro H100i Pro XT
+hid	1b1c	0c2d	*	*	*	*	Corsair Hydro H100i Pro XT v2
+hid	1b1c	0c21	*	*	*	*	Corsair Hydro H115i Pro XT
+hid	1b1c	0c22	*	*	*	*	Corsair Hydro H150i Pro XT
+hid	1b1c	0c35	*	*	*	*	Corsair Hydro H100i Elite
+hid	1b1c	0c36	*	*	*	*	Corsair Hydro H115i Elite
+hid	1b1c	0c37	*	*	*	*	Corsair Hydro H150i Elite
+hid	1b1c	0c40	*	*	*	*	Corsair Hydro H100i Elite White
+hid	1b1c	0c41	*	*	*	*	Corsair Hydro H150i Elite White
+hid	1b1c	0c1c	0	ff42	1	*	Corsair Commander Core
+hid	1b1c	0c32	0	ff42	1	*	Corsair Commander Core
+hid	1b1c	0c1d	0	ff42	1	*	Corsair Commander Core
+hid	1b1c	0c3c	0	ff42	1	*	Corsair Commander Core
+hid	1b1c	0c3d	0	ff42	1	*	Corsair Commander Core
+hid	1b1c	0c3e	0	ff42	1	*	Corsair Commander Core
+hid	1b1c	0c2a	0	ff42	1	*	Corsair Commander Core XT
+hid	2516	003c	1	ff00	1	*	Cooler Master MasterKeys Pro S
+hid	2516	003b	1	ff00	1	*	Cooler Master MasterKeys Pro L
+hid	2516	0047	1	ff00	1	*	Cooler Master MasterKeys Pro L White
+hid	2516	0069	1	ff00	1	*	Cooler Master MK850
+hid	2516	0159	1	ff00	1	*	Cooler Master SK620 White
+hid	2516	0157	1	ff00	1	*	Cooler Master SK620 Black
+hid	2516	014b	1	ff00	1	*	Cooler Master SK622 White
+hid	2516	0149	1	ff00	1	*	Cooler Master SK622 Black
+hid	2516	0089	1	ff00	1	*	Cooler Master SK630
+hid	2516	008d	1	ff00	1	*	Cooler Master SK650
+hid	2516	015d	1	ff00	1	*	Cooler Master SK652
+hid	2516	01ab	1	ff00	1	*	Cooler Master SK653
+hid	2516	016f	3	ff00	2	*	Cooler Master MK721
+hid	2516	01c3	3	ff0a	1	*	Cooler Master MK721
+hid	2516	008f	1	ff00	1	*	Cooler Master MK730
+hid	2516	0067	1	ff00	1	*	Cooler Master MK750
+hid	2516	014f	3	ff00	2	*	Cooler Master CK351
+hid	2516	009f	1	ff00	1	*	Cooler Master CK530
+hid	2516	0147	1	ff00	1	*	Cooler Master CK530 V2
+hid	2516	0145	1	ff00	1	*	Cooler Master CK550 V2
+hid	2516	007f	1	ff00	1	*	Cooler Master CK550 V1 / CK552
+hid	2516	016d	3	ff00	2	*	Cooler Master CK721
+hid	2516	0183	3	ff0a	1	*	Cooler Master CK721
+hid	2516	01ee	3	ff00	2	*	Cooler Master CK721 LINE
+hid	2516	01f2	3	ff0a	1	*	Cooler Master CK721 LINE
+hid	2516	1011	0	ff00	1	*	Cooler Master ARGB
+hid	2516	0173	1	ff01	1	*	Cooler Master ARGB Gen 2 A1
+hid	2516	01c9	1	ff01	1	*	Cooler Master ARGB Gen 2 A1 V2
+hid	2516	01cb	1	ff01	1	*	Cooler Master ARGB Gen 2 A1 Mini
+hid	2516	004f	1	ff00	1	*	Cooler Master RGB
+hid	2516	1000	0	ff00	1	*	Cooler Master Small ARGB
+hid	2516	0065	1	ff00	1	*	Cooler Master MM530
+hid	2516	0101	1	ff00	1	*	Cooler Master MM711
+hid	2516	0169	3	ff0a	2	*	Cooler Master MM712
+hid	2516	0141	1	ff00	1	*	Cooler Master MM720
+hid	2516	0165	1	ff00	1	*	Cooler Master MM730
+hid	2516	0109	*	ff00	1	*	Cooler Master MP750 XL
+hid	2516	0107	*	ff00	1	*	Cooler Master MP750 Large
+hid	2516	0105	*	ff00	1	*	Cooler Master MP750 Medium
+hid	2516	014d	1	*	*	*	Cooler Master Radeon RX 6000 GPU
+hid	2516	015b	1	*	*	*	Cooler Master Radeon RX 6900 GPU
+hid	2516	01bb	0	ff00	1	*	Cooler Master GM27-FQS ARGB Monitor
+hid	2516	01bf	0	ff00	1	*	Cooler Master GM34-CWQ ARGB Monitor
+hid	2516	01a9	0	ff00	1	*	Cooler Master GD160 ARGB Gaming Desk
+hid	048d	7001	*	ff03	2	*	CLEVO Lightbar
+hid	048d	600b	*	ff03	1	*	Clevo Keyboard (ITE 8291)
+hid	048d	8910	*	ff89	cc	*	Clevo Keyboard (ITE 829x)
+hid	046a	0077	1	ff1c	*	*	Cherry Keyboard MX BOARD 3.0S FL NBL
+hid	046a	0079	1	ff1c	*	*	Cherry Keyboard MX BOARD 3.0S FL RGB
+hid	046a	0083	1	ff1c	*	*	Cherry Keyboard MX BOARD 3.0S FL RGB KOREAN
+hid	046a	00ab	1	ff1c	*	*	Cherry Keyboard MX 1.0 FL BL
+hid	046a	00ac	1	ff1c	*	*	Cherry Keyboard MX BOARD 1.0 TKL RGB
+hid	046a	00b7	1	ff1c	*	*	Cherry Keyboard MX BOARD 8.0 TKL RGB
+hid	046a	00bb	1	ff1c	*	*	Cherry Keyboard MX BOARD 10.0 FL RGB
+hid	046a	00c3	1	ff1c	*	*	Cherry Keyboard G80-3000 TKL NBL
+hid	046a	01a6	1	ff1c	*	*	Cherry Keyboard MX BOARD 2.0S FL RGB (EU)
+hid	046a	00c4	1	ff1c	*	*	Cherry Keyboard MX BOARD 2.0S FL RGB (US)
+hid	046a	00ce	1	ff1c	*	*	Cherry Keyboard MX BOARD 2.0S FL NBL
+hid	046a	00c5	1	ff1c	*	*	Cherry Keyboard G80-3000 TKL RGB
+hid	046a	00c7	1	ff1c	*	*	Cherry Keyboard MV BOARD 3.0 FL RGB
+hid	046a	00c9	1	ff1c	*	*	Cherry Keyboard CCF MX 8.0 TKL BL
+hid	046a	00ca	1	ff1c	*	*	Cherry Keyboard CCF MX 1.0 TKL BL
+hid	046a	00cb	1	ff1c	*	*	Cherry Keyboard CCF MX 1.0 TKL NBL
+hid	046a	00cd	1	ff1c	*	*	Cherry Keyboard G80-3000 TKL NBL KOREAN
+hid	046a	00d2	1	ff1c	*	*	Cherry Keyboard MX 1.0 FL NBL
+hid	046a	00d3	1	ff1c	*	*	Cherry Keyboard MX 1.0 FL RGB
+hid	046a	00dd	1	ff1c	*	*	Cherry Keyboard G80-3000N TKL RGB (EU)
+hid	046a	00e0	1	ff1c	*	*	Cherry Keyboard G80-3000N TKL RGB (US)
+hid	046a	00de	1	ff1c	*	*	Cherry Keyboard G80-3000N FL RGB (EU)
+hid	046a	00e1	1	ff1c	*	*	Cherry Keyboard G80-3000N FL RGB (US)
+hid	046a	00df	1	ff1c	*	*	Cherry Keyboard MX BOARD 10.0N FL RGB (EU)
+hid	046a	00e2	1	ff1c	*	*	Cherry Keyboard MX BOARD 10.0N FL RGB (US)
+hid	0b05	1ba3	1	ff72	a1	*	Asus ROG STRIX XG27AQDMG
+hid	0b05	1bc9	1	ff72	a1	*	Asus ROG STRIX XG27ACDNG
+hid	0b05	1bb4	1	ff72	a1	*	Asus ROG STRIX XG27UCG
+hid	0b05	1b2b	1	ff72	a1	*	Asus ROG SWIFT PG32UCDM
+hid	0b05	1c9b	1	ff72	a1	*	Asus ROG SWIFT PG32UCDMR
+hid	0b05	1bca	1	ff72	a1	*	Asus ROG SWIFT PG32UCDP
+hid	0b05	1ac8	2	ff72	a1	*	Asus ROG Aura Monitor Light Bar
+hid	195d	1016	0	ff01	1	*	ASUS ROG Strix Claw
+hid	195d	2047	1	ff01	1	*	ASUS Cerberus Mech
+hid	0b05	1835	1	ff02	2	*	ASUS Sagaris GK1100
+hid	0b05	1887	*	ff72	a1	*	ASUS ROG Ryuo AIO
+hid	0b05	18ae	*	ff72	a1	*	ASUS ROG Ryujin AIO
+hid	0b05	1b29	*	*	*	*	ASUS ROG Strix LC III
+hid	0b05	1889	*	*	*	*	ASUS ROG AURA Terminal
+hid	0b05	198c	*	ffa0	1	*	ASUS ROG Strix XG27AQ
+hid	0b05	19bb	*	ffa0	1	*	ASUS ROG Strix XG27AQM
+hid	0b05	1919	*	ffa0	1	*	ASUS ROG Strix XG279Q
+hid	0b05	1933	*	ffa0	1	*	ASUS ROG Strix XG27W
+hid	0b05	1968	*	ffa0	1	*	ASUS ROG Strix XG32VC
+hid	0b05	19b9	*	ffa0	1	*	ASUS ROG PG32UQ
+hid	0b05	186e	*	ffa0	1	*	ASUS ROG Strix XG32VQ
+hid	0b05	879e	*	ff	1	*	ASUS ROG Strix LC
+hid	0b05	18d9	0	*	*	*	ASUS ROG Throne
+hid	0b05	18c5	0	*	*	*	ASUS ROG Throne QI
+hid	0b05	1994	0	*	*	*	ASUS ROG Throne QI GUNDAM
+hid	0b05	1abe	2	ff31	76	*	ASUS ROG Ally
+hid	0b05	1b4c	2	ff31	76	*	ASUS ROG Ally X
+hid	0b05	18dd	0	ff01	*	*	ASUS ROG Gladius II Core
+hid	0b05	1845	2	ff01	*	*	ASUS ROG Gladius II
+hid	0b05	1877	2	ff01	*	*	ASUS ROG Gladius II Origin
+hid	0b05	18cd	2	ff01	*	*	ASUS ROG Gladius II Origin PNK LTD
+hid	0b05	18b1	2	ff01	*	*	ASUS ROG Gladius II Origin COD
+hid	0b05	189e	1	ff13	*	*	ASUS ROG Gladius II Wireless
+hid	0b05	18a0	2	ff01	*	*	ASUS ROG Gladius II Wireless
+hid	0b05	197b	0	ff01	*	*	ASUS ROG Gladius III
+hid	0b05	1c8d	0	ff01	*	*	ASUS ROG Gladius III Core
+hid	0b05	197d	0	ff01	*	*	ASUS ROG Gladius III Wireless USB
+hid	0b05	197f	0	ff01	*	*	ASUS ROG Gladius III Wireless 2.4Ghz
+hid	0b05	1981	0	ff01	*	*	ASUS ROG Gladius III Wireless Bluetooth
+hid	0b05	1a70	0	ff01	*	*	ASUS ROG Gladius III Wireless AimPoint USB
+hid	0b05	1a72	0	ff01	*	*	ASUS ROG Gladius III Wireless AimPoint 2.4Ghz
+hid	0b05	18e5	0	ff01	*	*	ASUS ROG Chakram (Wireless)
+hid	0b05	18e3	0	ff01	*	*	ASUS ROG Chakram (Wired)
+hid	0b05	1958	0	ff01	*	*	ASUS ROG Chakram Core
+hid	0b05	1a18	0	ff01	*	*	ASUS ROG Chakram X USB
+hid	0b05	1a1a	0	ff01	*	*	ASUS ROG Chakram X 2.4GHz
+hid	0b05	1977	0	ff01	*	*	Asus ROG Spatha X USB
+hid	0b05	1979	0	ff01	*	*	Asus ROG Spatha X 2.4GHz
+hid	0b05	1979	0	ff01	*	*	Asus ROG Spatha X Dock
+hid	0b05	1846	2	ff01	*	*	ASUS ROG Pugio
+hid	0b05	1906	0	ff01	*	*	ASUS ROG Pugio II (Wired)
+hid	0b05	1908	0	ff01	*	*	ASUS ROG Pugio II (Wireless)
+hid	0b05	1847	2	ff01	*	*	ASUS ROG Strix Impact
+hid	0b05	18e1	0	ff01	*	*	ASUS ROG Strix Impact II
+hid	0b05	189e	0	ff01	*	*	ASUS ROG Strix Impact II Gundam
+hid	0b05	1956	0	ff01	*	*	ASUS ROG Strix Impact II Electro Punk
+hid	0b05	19d2	0	ff01	*	*	ASUS ROG Strix Impact II Moonlight White
+hid	0b05	1947	0	ff01	*	*	ASUS ROG Strix Impact II Wireless USB
+hid	0b05	1949	0	ff01	*	*	ASUS ROG Strix Impact II Wireless 2.4 Ghz
+hid	0b05	1a88	0	ff01	*	*	ASUS ROG Strix Impact III
+hid	0b05	195c	0	ff01	*	*	ASUS ROG Keris
+hid	0b05	195e	0	ff01	*	*	ASUS ROG Keris Wireless USB
+hid	0b05	1960	0	ff01	*	*	ASUS ROG Keris Wireless 2.4Ghz
+hid	0b05	1962	0	ff01	*	*	ASUS ROG Keris Wireless Bluetooth
+hid	0b05	1a66	0	ff01	*	*	ASUS ROG Keris Wireless AimPoint USB
+hid	0b05	1a68	0	ff01	*	*	ASUS ROG Keris Wireless AimPoint 2.4Ghz
+hid	0b05	1910	1	ff01	*	*	ASUS TUF Gaming M3
+hid	0b05	1a9b	2	ff01	*	*	ASUS TUF Gaming M3 Gen II
+hid	0b05	1898	2	ff01	*	*	ASUS TUF Gaming M5
+hid	0b05	1891	*	ff06	1	*	ASUS ROG Balteus
+hid	0b05	1890	*	ff06	1	*	ASUS ROG Balteus Qi
+hid	0b05	190c	1	ff00	*	*	ASUS ROG Strix Scope TKL
+hid	0b05	1954	1	ff00	*	*	ASUS ROG Strix Scope TKL PNK LTD
+hid	0b05	1a05	1	ff00	*	*	ASUS ROG Strix Scope RX TKL Wireless Deluxe
+hid	0b05	19d0	1	ff00	*	*	ASUS ROG Strix Scope NX TKL Moonlight White
+hid	0b05	1a83	1	ff00	*	*	ASUS ROG Azoth USB
+hid	0b05	1a85	1	ff00	*	*	ASUS ROG Azoth 2.4GHz
+hid	0b05	184d	1	ff00	*	*	ASUS ROG Claymore
+hid	0b05	193c	1	ff00	*	*	ASUS ROG Falchion (Wired)
+hid	0b05	193e	1	ff00	*	*	ASUS ROG Falchion (Wireless)
+hid	0b05	1875	1	ff00	*	*	ASUS ROG Strix Flare
+hid	0b05	18cf	1	ff00	*	*	ASUS ROG Strix Flare PNK LTD
+hid	0b05	18af	1	ff00	*	*	ASUS ROG Strix Flare CoD Black Ops 4 Edition
+hid	0b05	19fc	1	ff00	*	*	ASUS ROG Strix Flare II Animate
+hid	0b05	19fe	1	ff00	*	*	ASUS ROG Strix Flare II
+hid	0b05	18f8	1	ff00	*	*	ASUS ROG Strix Scope
+hid	0b05	1951	1	ff00	*	*	ASUS ROG Strix Scope RX
+hid	0b05	1b12	1	ff00	*	*	ASUS ROG Strix Scope RX EVA-02 Edition
+hid	0b05	19f6	1	ff00	*	*	ASUS ROG Strix Scope NX Wireless Deluxe USB
+hid	0b05	19f8	1	ff00	*	*	ASUS ROG Strix Scope NX Wireless Deluxe 2.4GHz
+hid	0b05	1ab3	1	ff00	*	*	ASUS ROG Strix Scope II
+hid	0b05	1ab5	1	ff00	*	*	ASUS ROG Strix Scope II RX
+hid	0b05	1aae	1	ff00	*	*	ASUS ROG Strix Scope II 96 Wireless USB
+hid	0b05	1b78	1	ff00	*	*	ASUS ROG Strix Scope II 96 RX Wireless USB
+hid	0b05	1945	2	ff00	*	*	ASUS TUF Gaming K1
+hid	0b05	194b	1	ff00	*	*	ASUS TUF Gaming K3
+hid	0b05	1b30	1	ff00	*	*	ASUS TUF Gaming K3 GEN II
+hid	0b05	1899	2	ff00	*	*	ASUS TUF Gaming K5
+hid	0b05	18aa	1	ff00	*	*	ASUS TUF Gaming K7
+hid	0b05	1c5e	1	ff00	*	*	ASUS TUF Gaming K3 GEN II MIKU EDITION
+hid	0b05	185b	1	8	*	*	ASUS ROG Strix Evolve
+hid	0b05	181c	1	8	*	*	ASUS ROG Spatha Wired
+hid	0b05	1824	1	8	*	*	ASUS ROG Spatha Wireless
+hid	0b05	19b6	*	ff31	79	*	ASUS ROG Strix SCAR 15
+hid	0b05	1866	*	ff31	79	*	ASUS ROG Strix SCAR 17
+hid	0b05	1854	*	*	*	*	ASUS Aura Core
+hid	0b05	1866	*	*	*	*	ASUS Aura Core
+hid	0b05	1869	*	*	*	*	ASUS Aura Core
+hid	25a7	fa3f	1	ff02	2	*	ZET GAMING Edge Air Pro (Wireless)
+hid	25a7	fa40	1	ff02	2	*	ZET GAMING Edge Air Pro
+hid	25a7	fa48	1	ff02	2	*	ZET GAMING Edge Air Elit (Wireless)
+hid	25a7	fa49	1	ff02	2	*	ZET GAMING Edge Air Elit
+hid	25a7	fa7c	1	ff02	2	*	Redragon M914 NIX (Wireless)
+hid	25a7	fa7b	1	ff02	2	*	Redragon M914 NIX
+hid	25a7	fa08	1	ff02	2	*	Redragon M901P-KS
+hid	25a7	fa07	1	ff02	2	*	Redragon M901P-KS (Wireless)
+hid	04d9	8008	1	*	*	*	Anne Pro 2
+hid	04d9	8009	1	*	*	*	Anne Pro 2
+hid	04d9	a292	1	*	*	*	Anne Pro 2
+hid	04d9	a293	1	*	*	*	Anne Pro 2
+hid	3311	a297	1	*	*	*	Anne Pro 2
+hid	187c	100e	*	*	*	*	Alienware AW3423DWF
+hid	187c	1013	*	*	*	*	Alienware AW3225QF
+hid	187c	1020	*	ffda	da	*	Alienware AW3226Q
+hid	04f2	1968	2	ff00	1	*	Alienware AW410K
+hid	04f2	1830	2	ff00	1	*	Alienware AW510K
+hid	187c	0550	*	*	*	*	Dell G Series LED Controller
+hid	187c	0551	*	*	*	*	Dell G Series LED Controller
+hid	0cf2	5130	*	ff5a	1	*	AcerNitroHidKeyboardController
+hid	26ce	01a2	*	*	*	*	ASRock Polychrome USB
+hid	26ce	01a6	*	*	*	*	ASRock Deskmini Addressable LED Strip
+hid	3938	1162	1	ff19	ff19	*	AOC AGON AMM700
+hid	3938	1179	1	ff19	ff19	*	AOC GM500
+hid	3938	1178	*	ff19	ff19	*	AOC GK500
+hid	3938	1229	*	ff19	ff19	*	AOC GK500
+hid	2516	0051	1	ff00	*	*	AMD Wraith Prism
+hid	09da	37ea	2	ff33	529	*	Bloody W60 Pro
+hid	09da	79ef	2	ff33	518	*	Bloody W70 Max
+hid	09da	3666	2	ff33	53d	*	Bloody W90 Max
+hid	09da	39b6	2	ff33	54d	*	Bloody W90 Pro
+hid	09da	fa60	2	fff2	6009	*	Bloody MP 50RS
+hid	09da	fa10	2	ff52	210	*	Bloody B820R
+hid	306f	1234	*	*	*	*	JSAUX RGB Docking Station
+hid	18b5	0070	4	*	*	*	Klipsch ProMedia Lumina
+hid	0951	1705	0	*	*	*	HyperX Fury Ultra
+hid	03f0	0f8d	1	ff90	ff00	*	HyperX Pulsefire Mat
+hid	0951	1741	1	ff90	ff00	*	HyperX Pulsefire Mat RGB Mouse Pad XL
+hid	0951	171f	0	*	*	*	HyperX Quadcast S
+hid	03f0	0f8b	0	*	*	*	HyperX Quadcast S
+hid	03f0	068c	0	*	*	*	HyperX Quadcast S
+hid	03f0	0294	0	*	*	*	HyperX Quadcast S
+hid	03f0	028c	0	*	*	*	HyperX Quadcast S
+hid	03f0	048c	0	*	*	*	HyperX Quadcast S
+hid	03f0	0d8b	0	*	*	*	HyperX Quadcast S
+hid	03f0	098c	0	*	*	*	HyperX DuoCast
+hid	04d9	a1fa	2	ff00	ff00	*	Holtek Mousemat
+usb	1a86	7523	*	*	*	*	Skydimo Serial
+usb	3a59	2a32	*	*	*	*	Nollie 32CH OS3
+usb	3a59	2a16	*	*	*	*	Nollie 16CH OS3
+usb	3a59	3335	*	*	*	*	Nollie 16 Plus
+usb	3a59	2a08	*	*	*	*	Nollie 8CH OS3
+usb	3a59	92a8	*	*	*	*	Nollie 8 Plus
+usb	3a59	2a01	*	*	*	*	Nollie 1CH OS3
+usb	04d8	00df	*	*	*	*	NZXT Hue+
+usb	3402	0400	*	*	*	*	HYTE THICC Q60
+usb	3402	0901	*	*	*	*	HYTE Nexus Portal NP50
+usb	3402	0b00	*	*	*	*	HYTE CNVS
+usb	3402	0b01	*	*	*	*	HYTE CNVS
+usb	1d50	605e	*	*	*	*	BlinkyTape
+usb	1a86	7523	*	*	*	*	Arctic RGB Controller
+usb	1b1c	0c09	*	*	*	*	Corsair H100i v2
+usb	1b1c	0c12	*	*	*	*	Corsair H150i PRO RGB
+usb	1b1c	0c13	*	*	*	*	Corsair H115i PRO RGB
+usb	1b1c	0c15	*	*	*	*	Corsair H100i PRO RGB
+usb	1209	2201	*	*	*	*	Dygma Raise
+usb	0cf2	7750	*	*	*	*	Lian Li Uni Hub
+usb	0416	8050	*	*	*	*	Lian Li Universal Screen
+usb	0471	083f	*	*	*	*	Philips amBX
+usb	044f	0420	*	*	*	*	Thrustmaster Sol F16 Right
+usb	044f	0421	*	*	*	*	Thrustmaster Sol F18 Right
+usb	044f	0422	*	*	*	*	Thrustmaster Sol-R Right
+usb	044f	0428	*	*	*	*	Thrustmaster Sol F16 Left
+usb	044f	0429	*	*	*	*	Thrustmaster Sol F18 Left
+usb	044f	042a	*	*	*	*	Thrustmaster Sol-R Left

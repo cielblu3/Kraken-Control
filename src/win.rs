@@ -401,6 +401,7 @@ on_demand! { "powrprof.dll";
 
 on_demand! { "dwmapi.dll";
     fn DwmSetWindowAttribute(h: H, a: u32, v: *const i32, len: u32) -> i32;
+    fn DwmExtendFrameIntoClientArea(h: H, margins: *const [i32; 4]) -> i32;
     fn DwmFlush() -> i32;
 }
 

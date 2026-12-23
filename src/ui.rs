@@ -506,6 +506,15 @@ pub fn display_scale() -> f32 {
 }
 
 /// Creates a window whose inside has this size, in the middle of the screen or over its owner. Not yet visible.
+/// Lets Windows 11's Mica, the blurred wallpaper, show behind a window. False where Windows has none, and the window stays as it is.
+pub fn mica(hwnd: H) -> bool {
+    const BACKDROP: u32 = 38;
+    const FIRST: u32 = 22621; // Windows 11 22H2
+    const MICA: i32 = 2;
+    if crate::diag::windows_build() < FIRST { return false; }
+    unsafe { DwmSetWindowAttribute(hwnd, BACKDROP, &MICA, 4) == 0 && DwmExtendFrameIntoClientArea(hwnd, &[-1; 4]) == 0 }
+}
+
 pub fn create_window(class: &str, title: &str, proc: WNDPROC, style: u32, size: (f32, f32), owner: H) -> H {
     let c = crate::util::wide(class);
     let s = display_scale();

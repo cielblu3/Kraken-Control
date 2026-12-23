@@ -179,6 +179,8 @@ pub fn open(canvas: Canvas, tell: Tell) {
     let t = Instant::now();
     let mut ui = Ui::new(display_scale());
     ui.smooth = true;
+    ui.c.glass = mica(hwnd);
+    let glass = ui.c.glass;
     let mut rr = RECT::default();
     unsafe { GetClientRect(hwnd, &mut rr) };
     ui.c.resize(rr.r, rr.b);
@@ -206,7 +208,7 @@ pub fn open(canvas: Canvas, tell: Tell) {
         let icons = [app_icon(GetSystemMetrics(49)), app_icon(GetSystemMetrics(11))];
         for (i, icon) in icons.iter().enumerate() { SendMessageW(hwnd, WM_SETICON, i, *icon); }
         const TITLE_COLOR: u32 = 35;
-        DwmSetWindowAttribute(hwnd, TITLE_COLOR, &0x171310, 4);
+        if !glass { DwmSetWindowAttribute(hwnd, TITLE_COLOR, &0x171310, 4); }
     }
     crate::bring(hwnd, 1);
     with(|e| e.send("hello", ""));

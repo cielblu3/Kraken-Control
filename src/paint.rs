@@ -45,6 +45,8 @@ pub struct Canvas {
     pub w: i32,
     pub h: i32,
     pub scale: f32,
+    /// Windows' backdrop shows through the window, see `through`.
+    pub glass: bool,
     fonts: [H; COUNT],
     clip: RECT,
 }
@@ -62,6 +64,24 @@ impl Drop for Canvas {
 
 fn header(w: i32, h: i32) -> BITMAPINFO {
     BITMAPINFO { size: 40, width: w, height: -h, planes: 1, bits: 32, compression: 0, image_size: 0, xppm: 0, yppm: 0, used: 0, important: 0, masks: [0; 3] }
+}
+
+/// Marks a pixel of a picture, which nothing shows through.
+const SOLID: u32 = 0xFF00_0000;
+
+/// A pixel as Windows mixes it with its backdrop: the opacity on top, and the color already multiplied by it.
+/// The window's background lets most of the backdrop through; what is brighter lies on it as light, more solid the brighter it is.
+pub fn through(p: u32) -> u32 {
+    const BACK: [u32; 3] = [crate::ui::BACK >> 16, crate::ui::BACK >> 8 & 255, crate::ui::BACK & 255];
+    /// How much of the background's own color stays, of 256.
+    const TINT: u32 = 90;
+    if p & SOLID != 0 { return p | SOLID; }
+    let c = [p >> 16 & 255, p >> 8 & 255, p & 255];
+    let (most, base) = (c[0].max(c[1]).max(c[2]), BACK[2]);
+    let (a, light) = if most >= base { (TINT + (256 - TINT) * (most - base) / (255 - base), true) } else { (TINT + (256 - TINT) * (base - most) / base / 2, false) };
+    let a = a.min(255);
+    let mix = |i: usize| ((BACK[i] * TINT * (256 - a) / (256 - TINT) >> 8) + if light { c[i].saturating_sub(BACK[i]) } else { 0 }).min(a);
+    a << 24 | mix(0) << 16 | mix(1) << 8 | mix(2)
 }
 
 impl Canvas {
@@ -84,7 +104,7 @@ impl Canvas {
                 DeleteObject(f);
                 make(&format!("Segoe UI{cut}"), size, weight)
             });
-            let mut c = Canvas { dc, bitmap: 0, old: 0, px: std::ptr::null_mut(), w: 0, h: 0, scale, fonts, clip: RECT::default() };
+            let mut c = Canvas { dc, bitmap: 0, old: 0, px: std::ptr::null_mut(), w: 0, h: 0, scale, glass: false, fonts, clip: RECT::default() };
             c.resize(1, 1);
             c
         }
@@ -137,7 +157,7 @@ impl Canvas {
         if a >= 1.0 { *p = color; return; }
         let k = (a * 256.0) as u32;
         let mix = |m: u32| (((*p & m) as u64 * (256 - k) as u64 + (color & m) as u64 * k as u64) >> 8) as u32 & m;
-        *p = mix(0xFF00FF) | mix(0x00FF00);
+        *p = mix(0xFF00FF) | mix(0x00FF00) | *p & SOLID;
     }
 
     /// Colors every pixel near a box by a function of its distance from the shape's edge (negative inside).
@@ -198,7 +218,7 @@ impl Canvas {
             if sy < at.t { row.fill(back); continue; }
             let src = &saved[(sy - at.t) as usize * sw + (l - at.l) as usize..][..(r - l) as usize];
             for (p, s) in row.iter_mut().zip(src) {
-                *p = (((((*s & 0xFF00FF) as u64 * k + br) >> 8) & 0xFF00FF) | ((((*s & 0x00FF00) as u64 * k + bg) >> 8) & 0x00FF00)) as u32;
+                *p = (((((*s & 0xFF00FF) as u64 * k + br) >> 8) & 0xFF00FF) | ((((*s & 0x00FF00) as u64 * k + bg) >> 8) & 0x00FF00)) as u32 | *s & SOLID;
             }
         }
     }
@@ -366,7 +386,7 @@ impl Canvas {
             if l >= rr { continue; }
             let from = &px[row as usize * w..][..w];
             let to = unsafe { std::slice::from_raw_parts_mut(self.px.add(((y0 + row) * self.w + x0 + l) as usize), (rr - l) as usize) };
-            for (t, &f) in to.iter_mut().zip(&from[l as usize..rr as usize]) { *t = color(f); }
+            for (t, &f) in to.iter_mut().zip(&from[l as usize..rr as usize]) { *t = color(f) | SOLID; }
         }
     }
 
@@ -389,7 +409,7 @@ impl Canvas {
             let from = &px[row as usize * size..][..size];
             if il < ir {
                 let to = unsafe { std::slice::from_raw_parts_mut(self.px.add(((y0 + row) * self.w + x0 + il) as usize), (ir - il) as usize) };
-                for (t, &v) in to.iter_mut().zip(&from[il as usize..ir as usize]) { *t = color(v); }
+                for (t, &v) in to.iter_mut().zip(&from[il as usize..ir as usize]) { *t = color(v) | SOLID; }
             }
             for x in (l..il).chain(ir.max(il)..r) {
                 self.blend(x0 + x, y0 + row, back, 1.0);
@@ -427,15 +447,15 @@ impl Canvas {
             let (a, b) = (((hw - span).ceil() as i32 + to.l).max(c.l), ((hw + span).floor() as i32 + to.l).min(c.r));
             if span > 0.0 && b > a {
                 let out = unsafe { std::slice::from_raw_parts_mut(self.px.add((y * self.w + a) as usize), (b - a) as usize) };
-                if sw == dw as usize { out.copy_from_slice(&row[(a - to.l) as usize..(b - to.l) as usize]); }
-                else { for (o, x) in out.iter_mut().zip(a..b) { *o = row[xs[(x - to.l) as usize]]; } }
+                if sw == dw as usize { for (o, v) in out.iter_mut().zip(&row[(a - to.l) as usize..]) { *o = v | SOLID; } }
+                else { for (o, x) in out.iter_mut().zip(a..b) { *o = row[xs[(x - to.l) as usize]] | SOLID; } }
             }
             for x in to.l.max(c.l)..to.r.min(c.r) {
                 if span > 0.0 && x >= a && x < b { continue; }
                 let v = row[xs[(x - to.l) as usize]];
                 let fx = (x - to.l) as f32 + 0.5 - hw;
                 let d = box_distance(fx, fy, hw, hh, k);
-                if d <= -0.5 { unsafe { *self.px.add((y * self.w + x) as usize) = v; } } else { self.blend(x, y, v, (0.5 - d).clamp(0.0, 1.0)); }
+                if d <= -0.5 { unsafe { *self.px.add((y * self.w + x) as usize) = v | SOLID; } } else { self.blend(x, y, v, (0.5 - d).clamp(0.0, 1.0)); }
             }
         }
     }
@@ -483,7 +503,33 @@ impl Canvas {
     }
 
     /// Copies the finished part to a window.
-    pub fn show(&self, dc: H, r: RECT) { const COPY: u32 = 0xCC0020; unsafe { BitBlt(dc, r.l, r.t, r.r - r.l, r.b - r.t, self.dc, r.l, r.t, COPY) }; }
+    pub fn show(&self, dc: H, r: RECT) {
+        const COPY: u32 = 0xCC0020;
+        let r = RECT { l: r.l.max(0), t: r.t.max(0), r: r.r.min(self.w), b: r.b.min(self.h) };
+        let (w, h) = (r.r - r.l, r.b - r.t);
+        if w <= 0 || h <= 0 { return; }
+        unsafe {
+            if !self.glass { BitBlt(dc, r.l, r.t, w, h, self.dc, r.l, r.t, COPY); return; }
+            GdiFlush();
+            let mut px: *mut u32 = std::ptr::null_mut();
+            let from = CreateCompatibleDC(dc);
+            let b = CreateDIBSection(from, &header(w, h), 0, &mut px, 0, 0);
+            if b != 0 {
+                for y in 0..h {
+                    let row = std::slice::from_raw_parts(self.px.add(((r.t + y) * self.w + r.l) as usize), w as usize);
+                    let to = std::slice::from_raw_parts_mut(px.add((y * w) as usize), w as usize);
+                    // Most of a row is one color after another.
+                    let mut last = (row[0], through(row[0]));
+                    for (t, &p) in to.iter_mut().zip(row) { if p != last.0 { last = (p, through(p)); } *t = last.1; }
+                }
+                let old = SelectObject(from, b);
+                BitBlt(dc, r.l, r.t, w, h, from, 0, 0, COPY);
+                SelectObject(from, old);
+                DeleteObject(b);
+            }
+            DeleteDC(from);
+        }
+    }
 
     /// Color of one pixel, for checks.
     pub fn pixel(&self, x: i32, y: i32) -> u32 { unsafe { GdiFlush(); *self.px.add((y * self.w + x) as usize) & 0xFFFFFF } }

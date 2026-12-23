@@ -37,14 +37,16 @@ pub fn nzxt_products() -> Vec<String> {
     ids
 }
 
-pub fn windows_version() -> String {
+fn windows() -> OSVERSIONINFOW {
     unsafe {
         let mut v: OSVERSIONINFOW = std::mem::zeroed();
         v.size = std::mem::size_of::<OSVERSIONINFOW>() as u32;
         RtlGetVersion(&mut v);
-        format!("{}.{}.{}", v.major, v.minor, v.build)
+        v
     }
 }
+pub fn windows_version() -> String { let v = windows(); format!("{}.{}.{}", v.major, v.minor, v.build) }
+pub fn windows_build() -> u32 { windows().build }
 
 /// Every HID device by its ids, with what it says it is, for a device that no driver knows yet.
 /// Its serial number is left out. `known` holds the ids that a driver knows.

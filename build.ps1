@@ -78,6 +78,6 @@ function Add-Parts($name, $title, $files = @()) {
 }
 Add-Parts KrakenControl 'Kraken Control' @("$root\assets\fonts\YujiSyuku-Regular.ttf") # the fonts in layout::FONTS, in order
 Add-Parts KrakenSensor 'Kraken Control CPU sensor'
-Add-Parts KrakenControlSetup 'Kraken Control Setup' @("$out\KrakenControl.exe", "$out\KrakenSensor.exe", "$root\pawnio\PawnIO_setup.exe", "$root\pawnio\THIRD-PARTY.txt")
-Copy-Item "$out\KrakenControl.exe", "$out\KrakenControlSetup.exe" $dist -Force
+Add-Parts KrakenControlSetup 'Kraken Control Setup' @("$out\KrakenControl.exe", "$out\KrakenSensor.exe", "$root\pawnio\PawnIO_setup.exe", "$root\pawnio\THIRD-PARTY.txt", "$root\openrgb\LightDrivers.exe")
+Copy-Item "$out\KrakenControl.exe", "$out\KrakenControlSetup.exe", "$root\openrgb\LightDrivers.exe" $dist -Force
 Write-Output "Built KrakenControl.exe and KrakenControlSetup.exe $version in $dist"

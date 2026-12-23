@@ -102,7 +102,7 @@ impl Card {
 }
 
 impl Lamp for Card {
-    fn info(&self) -> Info { Info { name: self.name.clone(), leds: 1, paint: false, strips: vec![] } }
+    fn info(&self) -> Info { Info { name: self.name.clone(), leds: 1, paint: false, strips: vec![], counted: vec![], still: false } }
 
     fn show(&mut self, l: &Light, seconds: f64, temp: Option<f64>, testing: bool) -> Result<(), String> {
         if testing { self.drawn = None; return self.color(0xFFFFFF); }

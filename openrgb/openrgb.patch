@@ -1,0 +1,106 @@
+--- a/Controllers/LianLiController/LianLiControllerDetect.cpp
++++ b/Controllers/LianLiController/LianLiControllerDetect.cpp
+@@ -20,8 +20,6 @@
+ #include "RGBController_LianLiStrimerLConnect.h"
+ #include "LianLiUniHubController.h"
+ #include "RGBController_LianLiUniHub.h"
+-#include "LianLiUniHubSLController.h"
+-#include "RGBController_LianLiUniHubSL.h"
+ #include "LianLiUniHubALController.h"
+ #include "RGBController_LianLiUniHubAL.h"
+ #include "LianLiUniHub_AL10Controller.h"
+@@ -167,32 +165,6 @@
+     return(detected_controller);
+ }
+ 
+-DetectedControllers DetectLianLiUniHubSL(hid_device_info* info, const std::string& name)
+-{
+-    DetectedControllers detected_controllers;
+-    hid_device*         dev;
+-
+-    dev = hid_open_path(info->path);
+-
+-    if(dev)
+-    {
+-        LianLiUniHubSLController* controller = new LianLiUniHubSLController(dev, info->path);
+-
+-        if(controller->ReadVersion() == "v1.8")
+-        {
+-            RGBController_LianLiUniHubSL* rgb_controller = new RGBController_LianLiUniHubSL(controller, name);
+-
+-            detected_controllers.push_back(rgb_controller);
+-        }
+-        else
+-        {
+-            delete controller;
+-        }
+-    }
+-
+-    return(detected_controllers);
+-}
+-
+ DetectedControllers DetectLianLiUniHubAL(hid_device_info* info, const std::string& name)
+ {
+     DetectedControllers detected_controllers;
+@@ -327,7 +299,6 @@
+ REGISTER_DETECTOR("Lian Li Uni Hub",                            DetectLianLiUniHub);
+ REGISTER_DETECTOR("Lian Li Universal Screen",                   DetectLianLiUniversalScreen);
+ 
+-REGISTER_HID_DETECTOR_IPU("Lian Li Uni Hub - SL",               DetectLianLiUniHubSL,           ENE_USB_VID,        UNI_HUB_SL_PID,           0x01,   0xFF72, 0xA1);
+ REGISTER_HID_DETECTOR_IPU("Lian Li Uni Hub - AL",               DetectLianLiUniHubAL,           ENE_USB_VID,        UNI_HUB_AL_PID,           0x01,   0xFF72, 0xA1);
+ REGISTER_HID_DETECTOR_IPU("Lian Li Uni Hub - SL V2",            DetectLianLiUniHubSLV2,         ENE_USB_VID,        UNI_HUB_SLV2_PID,         0x01,   0xFF72, 0xA1);
+ REGISTER_HID_DETECTOR_IPU("Lian Li Uni Hub - AL V2",            DetectLianLiUniHubSLV2,         ENE_USB_VID,        UNI_HUB_ALV2_PID,         0x01,   0xFF72, 0xA1);
+--- a/Controllers/MountainKeyboardController/MountainKeyboardControllerDetect.cpp
++++ b/Controllers/MountainKeyboardController/MountainKeyboardControllerDetect.cpp
+@@ -11,9 +11,7 @@
+ 
+ #include <hidapi.h>
+ #include "DetectionManager.h"
+-#include "Mountain60KeyboardController.h"
+ #include "MountainKeyboardController.h"
+-#include "RGBController_Mountain60Keyboard.h"
+ #include "RGBController_MountainKeyboard.h"
+ 
+ /*---------------------------------------------------------*\
+@@ -30,24 +28,6 @@
+ #define MOUNTAIN60_EVEREST_60_U                     0x01
+ #define MOUNTAIN60_EVEREST_60_UP                    0xFFFF
+ 
+-DetectedControllers DetectMountain60KeyboardControllers(hid_device_info* info, const std::string& name)
+-{
+-    DetectedControllers detected_controllers;
+-    hid_device*         dev;
+-
+-    dev = hid_open_path(info->path);
+-
+-    if(dev)
+-    {
+-        Mountain60KeyboardController*     controller     = new Mountain60KeyboardController(dev, info->path, name);
+-        RGBController_Mountain60Keyboard* rgb_controller = new RGBController_Mountain60Keyboard(controller);
+-
+-        detected_controllers.push_back(rgb_controller);
+-    }
+-
+-    return(detected_controllers);
+-}
+-
+ DetectedControllers DetectMountainKeyboardControllers(hid_device_info* info, const std::string& name)
+ {
+     DetectedControllers detected_controllers;
+@@ -67,5 +47,3 @@
+ }
+ 
+ REGISTER_HID_DETECTOR_IPU("Mountain Everest", DetectMountainKeyboardControllers, MOUNTAIN_VID, MOUNTAIN_EVEREST_PID, 3, 0xFF00, 0x01);
+-REGISTER_HID_DETECTOR_IPU("Mountain Everest 60", DetectMountain60KeyboardControllers, MOUNTAIN_VID, MOUNTAIN60_EVEREST_60_PID_ANSII, MOUNTAIN60_EVEREST_60_INTERFACE, MOUNTAIN60_EVEREST_60_UP, MOUNTAIN60_EVEREST_60_U);
+-REGISTER_HID_DETECTOR_IPU("Mountain Everest 60", DetectMountain60KeyboardControllers, MOUNTAIN_VID, MOUNTAIN60_EVEREST_60_PID_ISO, MOUNTAIN60_EVEREST_60_INTERFACE, MOUNTAIN60_EVEREST_60_UP, MOUNTAIN60_EVEREST_60_U);
+--- a/RGBController/RGBController.cpp
++++ b/RGBController/RGBController.cpp
+@@ -2150,7 +2150,7 @@
+         }
+         else
+         {
+-           std::this_thread::sleep_for(1ms);
++           std::this_thread::sleep_for(10ms);
+         }
+ 
+         /*-------------------------------------------------*\

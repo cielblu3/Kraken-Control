@@ -12,6 +12,8 @@
 - Fans on a hub now keep following the CPU or the graphics card while the cooler is not connected.
 - The **Screen** page no longer lists keyboards, graphics cards and other devices without a screen above the preview.
 - The diagnostic report lists every connected mouse, keyboard and other HID device by its ids, so a device the app does not know yet can be told apart. Serial numbers are left out.
+- **OpenRGB's drivers for lights on USB**, for the devices this app has no driver of its own for: about 1,200 keyboards, mice, headsets, mouse mats, hubs, strips and motherboards by Logitech, SteelSeries, HyperX, Cooler Master, Thermaltake, Corsair, MSI, Roccat, Wooting and many others. A connected one appears on **Devices**, marked OpenRGB Driver and Not Tested Yet, and is left alone until you turn it on. The drivers run in a program of their own, which only starts for a device that is turned on and closes with the app.
+- **The window and the LCD Designer have Windows 11's Mica backdrop**, the blurred wallpaper. On Windows 10, or with Windows' transparency effects off, they have a plain dark background.
 - Settings and profiles from 3.5 carry over, and 3.5 can still read the ones this version writes.
 
 ## 3.5.0
