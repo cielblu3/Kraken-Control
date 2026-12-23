@@ -160,11 +160,17 @@ impl Driver {
         let until = Instant::now() + PATIENCE;
         loop {
             match d.lines.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(l) => if let Some(r) = d.said.line(&l) { r?; return Ok(d); },
-                Err(RecvTimeoutError::Timeout) => return Err("The device's driver did not get an answer in time.".into()),
-                Err(RecvTimeoutError::Disconnected) => return Err(d.ended()),
+                Ok(l) => match d.said.line(&l) { Some(Ok(())) => return Ok(d), Some(Err(e)) => return Err(d.failed(e)), None => {} },
+                Err(RecvTimeoutError::Timeout) => return Err(d.failed("The device's driver did not get an answer in time.".into())),
+                Err(RecvTimeoutError::Disconnected) => { let e = d.ended(); return Err(d.failed(e)); }
             }
         }
+    }
+
+    /// Keeps what the driver noted on the way in the log.
+    fn failed(&self, e: String) -> String {
+        for n in self.said.notes.iter().take(6) { log(&format!("LightDrivers: {n}")); }
+        e
     }
 
     fn ended(&mut self) -> String {

@@ -175,7 +175,19 @@ SettingsManager* ResourceManager::GetSettingsManager()      { static SettingsMan
 
 SettingsManager::SettingsManager()  {}
 SettingsManager::~SettingsManager() {}
-nlohmann::json SettingsManager::GetSettings(std::string)                                { return nlohmann::json::object(); }
+nlohmann::json SettingsManager::GetSettings(std::string section)
+{
+    /*-----------------------------------------------------*\
+    | Logitech mice behind a receiver go to the newer of    |
+    | OpenRGB's two drivers, which copes with one that is   |
+    | asleep                                                |
+    \*-----------------------------------------------------*/
+    if(section != "Detectors") return nlohmann::json::object();
+    nlohmann::json off;
+    for(const char* mouse : { "G900", "G403", "G903", "G703", "G Pro", "G502", "G703 HERO", "G903 HERO" }) off["Logitech " + std::string(mouse) + " Wireless Gaming Mouse"] = false;
+    off["Logitech Powerplay Mat"] = false;
+    return { { "detectors", off } };
+}
 nlohmann::json SettingsManager::GetSettingsSchema(std::string)                          { return nlohmann::json::object(); }
 void SettingsManager::ModifySettings(std::string, nlohmann::json, bool)                 {}
 void SettingsManager::ModifySettingsFromJsonString(std::string, bool)                   {}
@@ -191,15 +203,40 @@ LogManager::LogManager()  {}
 LogManager::~LogManager() {}
 LogManager* LogManager::get()               { static LogManager* l = new LogManager(); return l; }
 unsigned int LogManager::GetLogLevel()      { return LL_WARNING; }
+
+static std::mutex   unlit_mutex;
+static std::string  unlit;      // a device that answered and has no lights
+static std::string  paired;     // one a receiver knows, that did not have to answer
+
 void LogManager::LogEntry(const char*, int, unsigned int level, const char* fmt, ...)
 {
     static std::atomic<int> left{20};
-    if(level > LL_WARNING || left-- <= 0) return;
     char text[400];
     va_list va;
     va_start(va, fmt);
     vsnprintf(text, sizeof(text), fmt, va);
     va_end(va);
+
+    if(std::string(fmt).find("no RGB features found") != std::string::npos)
+    {
+        va_start(va, fmt);
+        va_arg(va, const char*);
+        std::lock_guard<std::mutex> lock(unlit_mutex);
+        unlit = clean(va_arg(va, const char*));
+        va_end(va);
+    }
+    if(std::string(fmt).find("' is device %s") != std::string::npos)
+    {
+        va_start(va, fmt);
+        va_arg(va, int);
+        int slot = va_arg(va, int), pid = va_arg(va, int);
+        std::string name = clean(va_arg(va, const char*));
+        va_end(va);
+        snprintf(text, sizeof(text), "Paired in slot %d: %04x %s", slot, pid, name.c_str());
+        { std::lock_guard<std::mutex> lock(unlit_mutex); paired = name.empty() ? "wireless device" : name; }
+        level = LL_WARNING;     // without the serial number
+    }
+    if(level > LL_WARNING || left-- <= 0) return;
     say("log\t" + clean(text));
 }
 
@@ -243,6 +280,12 @@ static size_t keep(const DetectedControllers& v)
     return v.size();
 }
 
+/*---------------------------------------------------------*\
+| The older driver for Logitech's receivers would come      |
+| first and get in the way of the newer one                 |
+\*---------------------------------------------------------*/
+static bool replaced(const std::string& name) { return name == "Logitech Lightspeed Receiver" || name == "Logitech G Powerplay Mousepad"; }
+
 static void detect(int vid, int pid)
 {
     for(auto& hook : list<PreDetectionHookFunction>()) hook();
@@ -250,7 +293,7 @@ static void detect(int vid, int pid)
     hid_device_info* all = hid_enumerate(vid, pid);
     for(hid_device_info* i = all; i; i = i->next)
     {
-        for(auto& d : list<HIDDeviceDetectorBlock>())        if(d.compare(i) && keep(d.function(i, d.name))) break;
+        for(auto& d : list<HIDDeviceDetectorBlock>())        if(!replaced(d.name) && d.compare(i) && keep(d.function(i, d.name))) break;
         for(auto& d : list<HIDWrappedDeviceDetectorBlock>()) if(d.compare(i) && keep(d.function(WRAPPER, i, d.name))) break;
     }
     hid_free_enumeration(all);
@@ -277,6 +320,7 @@ static void detect(int vid, int pid)
     if(vid == 0x046D) for(int i = 0; i < 60; i++)
     {
         { std::lock_guard<std::mutex> lock(found_mutex); if(!found.empty()) break; }
+        { std::lock_guard<std::mutex> lock(unlit_mutex); if(!unlit.empty()) break; }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 }
@@ -499,7 +543,10 @@ int main(int argc, char** argv)
     }
     if(lit.empty())
     {
-        say("error\tThe device did not answer. Another program may be using its lights.");
+        std::lock_guard<std::mutex> lock(unlit_mutex);
+        if(!unlit.empty())       say("error\tThe " + unlit + " has no lights that can be set.");
+        else if(!paired.empty()) say("error\tThe " + paired + " did not answer. Move it to wake it up, and close its maker's program.");
+        else                     say("error\tThe device did not answer. Another program may be using its lights.");
         fflush(stdout);
         _exit(2);
     }
