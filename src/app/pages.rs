@@ -67,6 +67,7 @@ const LOG: u32 = 626;
 const SERVICE: u32 = 627;
 const UNIT: u32 = 628;
 const USE_HUB: u32 = 640;
+const OFF_ASLEEP: u32 = 641;
 const USE_KEYS: u32 = 642;
 const USE_CARD: u32 = 643;
 const USE_OTHER: u32 = 644; // one for each of the other devices
@@ -1532,6 +1533,7 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
         let n = one.as_ref().and_then(|o| known(a, &o.id));
         let on = n.is_some_and(|n| a.settings.others[n].on);
         let channels = if on { one.as_ref().map_or(0, |o| o.counted()) } else { 0 };
+        let memory = on && one.as_ref().is_some_and(|o| o.maker == kraken::rgb::Maker::Memory);
         let other = one.as_ref().map_or(String::new(), |o| o.advice());
         let about = match d.kind {
             Kind::Hub if option && a.settings.lian_li => "The fans on this hub follow the fan curve and the fans' lighting while this app runs. Close L-Connect first.",
@@ -1552,7 +1554,7 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
             tags.push((rc(tx, ty, tw, 22.0), c));
             tx += tw + 6.0;
         }
-        let h = 14.0 + 22.0 + 10.0 + ty + 22.0 + option as u8 as f32 * 34.0 + channels as f32 * 36.0 + tall(u, about) + tall(u, &d.detail) + 16.0;
+        let h = 14.0 + 22.0 + 10.0 + ty + 22.0 + (option as u8 + memory as u8) as f32 * 34.0 + channels as f32 * 36.0 + tall(u, about) + tall(u, &d.detail) + 16.0;
         let card = rc(at.x, y, at.w, h);
         u.card(card);
         u.label(rc(x, y + 14.0, iw - 130.0, 22.0), &d.name, Font::Heading, TEXT, Align::Left);
@@ -1579,6 +1581,11 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
                 }
                 _ => { let mut on = a.settings.lian_li; if u.checkbox(USE_HUB, x, iy, "Run the Fans From This Hub", &mut on).0 { a.settings.lian_li = on; a.fan_controller_changed(); } }
             }
+            iy += 34.0;
+        }
+        if let Some(n) = n.filter(|_| memory) {
+            let mut dark = a.settings.others[n].dark;
+            if u.checkbox(OFF_ASLEEP, x, iy, "Turn Off While the PC Sleeps", &mut dark).0 { a.settings.others[n].dark = dark; a.lights_changed(); }
             iy += 34.0;
         }
         if let Some(n) = n {

@@ -10,6 +10,8 @@ use kraken::win::*;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 static STOP: AtomicIsize = AtomicIsize::new(0);
+/// Tells the memory's lights about sleep.
+static POWER: std::sync::OnceLock<&kraken::rgb::ram::Power> = std::sync::OnceLock::new();
 static STATUS: AtomicIsize = AtomicIsize::new(0);
 
 fn main() {
@@ -35,8 +37,8 @@ fn main() {
 
 fn tell(state: u32, exit: u32) {
     const OWN_PROCESS: u32 = 0x10;
-    const STOP_AND_SHUTDOWN: u32 = 1 | 4;
-    let s = SERVICE_STATUS { kind: OWN_PROCESS, state, accepts: if state == 4 { STOP_AND_SHUTDOWN } else { 0 }, exit, specific_exit: 0, checkpoint: 0, wait_hint: 5000 };
+    const STOP_SHUTDOWN_AND_POWER: u32 = 1 | 4 | 0x40;
+    let s = SERVICE_STATUS { kind: OWN_PROCESS, state, accepts: if state == 4 { STOP_SHUTDOWN_AND_POWER } else { 0 }, exit, specific_exit: 0, checkpoint: 0, wait_hint: 5000 };
     unsafe { SetServiceStatus(STATUS.load(Ordering::SeqCst), &s) };
 }
 
@@ -44,11 +46,18 @@ const STOPPED: u32 = 1;
 const STOPPING: u32 = 3;
 const RUNNING: u32 = 4;
 
-unsafe extern "system" fn control(code: u32, _: u32, _: Ptr, _: Ptr) -> u32 {
+unsafe extern "system" fn control(code: u32, event: u32, _: Ptr, _: Ptr) -> u32 {
     const NOT_IMPLEMENTED: u32 = 120;
     match code {
         1 | 5 => { tell(STOPPING, 0); SetEvent(STOP.load(Ordering::SeqCst)); 0 }
         4 => 0,
+        // Windows waits for the answer before it sleeps.
+        13 => {
+            const SUSPEND: u32 = 4;
+            const RESUMED: [u32; 2] = [7, 0x12];
+            if let Some(p) = POWER.get() { if event == SUSPEND { p.sleep(); } else if RESUMED.contains(&event) { p.wake(); } }
+            0
+        }
         _ => NOT_IMPLEMENTED,
     }
 }
@@ -63,7 +72,8 @@ unsafe extern "system" fn service(_: u32, _: *const *const u16) {
     if let Some(dir) = exe.parent() { let _ = kraken::util::FOLDER.set(dir.to_path_buf()); }
     let app = exe.parent().and_then(|d| d.parent()).map(|d| d.join("KrakenControl.exe")).filter(|p| p.is_file());
     let stand_in = app.map(|app| { let stop = stop as usize; std::thread::spawn(move || kraken::handoff::serve(stop as isize, app)) });
-    let lights = { let stop = stop as usize; std::thread::spawn(move || kraken::rgb::ram::serve(stop as isize)) };
+    let power = *POWER.get_or_init(kraken::rgb::ram::Power::get);
+    let lights = { let stop = stop as usize; std::thread::spawn(move || kraken::rgb::ram::serve(stop as isize, power)) };
     // An existing name is never taken over, as someone else may have made it. Until it is free the
     // service keeps trying, instead of stopping for good.
     let Some(shared) = Writer::new_when_free(SHARED_NAME, || WaitForSingleObject(stop, 1000) != 0) else {

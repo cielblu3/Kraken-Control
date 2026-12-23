@@ -1353,7 +1353,7 @@ fn glow_settings() {
     s.key_light = Light { mode: Mode::Paint, paint: (0..81).collect(), ..Default::default() };
     s.profiles.push(crate::settings::Profile { name: "A".into(), look: s.look() });
     let i = s.other("1b1c:0c0b").unwrap();
-    s.others[i] = crate::settings::Other { id: "1b1c:0c0b".into(), on: true, light: solid(5), leds: vec![60, 0] };
+    s.others[i] = crate::settings::Other { id: "1b1c:0c0b".into(), on: true, light: solid(5), leds: vec![60, 0], dark: true };
     assert_eq!(s.other("1b1c:0c0b"), Some(i));
     s.profiles[0].look = s.look();
     assert_eq!(Settings::parse(&s.text()).unwrap(), s);
@@ -1493,7 +1493,7 @@ fn glow_memory_through_the_service() {
     sim.0.lock().unwrap().protocol = 4;
     let (s, p, opened) = (sim.clone(), place.clone(), std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)));
     let count = opened.clone();
-    let service = std::thread::spawn(move || ram::serve_with(stop, &p, Duration::ZERO, move || { count.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Ok(Box::new(s.clone()) as _) }));
+    let service = std::thread::spawn(move || ram::serve_with(stop, ram::Power::get(), &p, Duration::ZERO, move || { count.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Ok(Box::new(s.clone()) as _) }));
     sleep(300);
     assert_eq!(sim.0.lock().unwrap().reads, 0, "the bus is left alone until somebody asks");
 
@@ -1521,6 +1521,24 @@ fn glow_memory_through_the_service() {
     sleep(2500);
     assert!(sim.0.lock().unwrap().writes.is_empty(), "a still picture needs no traffic");
     r.alive().unwrap();
+
+    // Sleep: dark at once if so chosen, whatever the app still sends, and lit again afterwards.
+    let power = ram::Power::get();
+    power.sleep();
+    assert!(sim.0.lock().unwrap().writes.is_empty(), "sleep changes nothing unless chosen");
+    ram::off_asleep(true);
+    r.alive().unwrap();
+    sleep(300);
+    power.sleep();
+    let sent = std::mem::take(&mut sim.0.lock().unwrap().writes);
+    assert!(sent.len() == 2 && sent.iter().all(|w| w.2 == 0x31 && w.3[1..31] == [0; 30]), "both sticks are dark before the PC sleeps: {sent:?}");
+    r.send(&[7; 20]).unwrap();
+    sleep(500);
+    assert!(sim.0.lock().unwrap().writes.is_empty(), "and stay dark");
+    power.wake();
+    sleep(300);
+    let sent = std::mem::take(&mut sim.0.lock().unwrap().writes);
+    assert!(sent.len() == 2 && sent[0].3[1..4] == [0, 0, 7], "{sent:?}");
 
     // A bus that stops answering, and is not searched over and over.
     sim.0.lock().unwrap().gone = true;

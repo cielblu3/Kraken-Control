@@ -5,6 +5,7 @@
 - **New Audio page, for the Razer Barracuda X** with its 2.4 GHz USB receiver: the headset becomes Windows' default sound device when it turns on, and the device from before comes back when it turns off. A device you pick by hand meanwhile is left alone. The microphone can follow too.
 - It is off until you check **Switch When the Headset Turns On**, and until then the app does not open the receiver. It works while Kraken Control runs, also in the tray. The service does not switch sound, because the default sound device belongs to whoever is signed in.
 - It takes the place of the separate Barracuda Switch program. The page says so if that is still running, as only one of them should do the job.
+- **Corsair memory can go dark while the PC sleeps:** check **Turn Off While the PC Sleeps** under the memory in **Settings**, under Devices. The lights come back when the PC wakes up.
 
 ## 3.4.0
 

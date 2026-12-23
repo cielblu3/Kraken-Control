@@ -11,6 +11,7 @@ use crate::cpu::{self, View};
 use crate::sensor::Module;
 use crate::util::*;
 use crate::win::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -206,7 +207,7 @@ impl Wire for Amd {
 
 const SIZE: usize = 1024;
 /// What the app wants. The number at 0 is odd while the app writes.
-mod want { pub const TURN: usize = 0; pub const ON: usize = 4; pub const LOOK: usize = 8; pub const COUNT: usize = 12; pub const TICKS: usize = 16; pub const COLORS: usize = 24; }
+mod want { pub const TURN: usize = 0; pub const ON: usize = 4; pub const LOOK: usize = 8; pub const COUNT: usize = 12; pub const TICKS: usize = 16; pub const COLORS: usize = 24; pub const DARK: usize = 1000; }
 /// What the service says. The number of the search it answers comes last.
 mod state { pub const LOOK: usize = 0; pub const STICKS: usize = 4; pub const TICKS: usize = 8; pub const LEDS: usize = 16; pub const LENGTH: usize = 24; pub const TEXT: usize = 28; }
 
@@ -222,13 +223,40 @@ fn put<T: Copy>(v: &View, at: usize, x: T) { assert!(at + std::mem::size_of::<T>
 
 fn names(place: &str) -> [String; 3] { ["Wanted", "State", "Go"].map(|n| format!("{place}KrakenControl.Ram.{n}")) }
 
-/// For the service: runs the memory's lights whenever the app asks, until `stop` is set. Does nothing on a PC without such memory.
-pub fn serve(stop: H) {
-    if plugged().is_none() { return; }
-    serve_with(stop, r"Global\", Duration::from_millis(10), || Amd::open().map(|a| Box::new(a) as _));
+/// The app's choice whether the lights go out while the PC sleeps. The service hears of it with the next word from the app.
+static DARK: AtomicBool = AtomicBool::new(false);
+pub fn off_asleep(on: bool) { DARK.store(on, Ordering::Relaxed); }
+
+/// Passes on to the thread with the lights that the PC is about to sleep, or woke up.
+pub struct Power { sleep: H, dark: H, wake: H, wanted: AtomicBool }
+
+impl Power {
+    pub fn get() -> &'static Power {
+        static POWER: OnceLock<Power> = OnceLock::new();
+        let event = || unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
+        POWER.get_or_init(|| Power { sleep: event(), dark: event(), wake: event(), wanted: AtomicBool::new(false) })
+    }
+
+    /// Returns once the lights are out, or after the time that can be spared: Windows gives everybody two seconds.
+    pub fn sleep(&self) {
+        if !self.wanted.load(Ordering::SeqCst) { return; }
+        unsafe {
+            ResetEvent(self.dark);
+            ResetEvent(self.wake);
+            SetEvent(self.sleep);
+            if WaitForSingleObject(self.dark, 1500) != 0 { log("Memory lights: could not be turned off in time for sleep"); }
+        }
+    }
+    pub fn wake(&self) { unsafe { ResetEvent(self.sleep); SetEvent(self.wake) }; }
 }
 
-pub fn serve_with(stop: H, place: &str, pause: Duration, mut open: impl FnMut() -> Result<Box<dyn Wire>, String>) {
+/// For the service: runs the memory's lights whenever the app asks, until `stop` is set. Does nothing on a PC without such memory.
+pub fn serve(stop: H, power: &Power) {
+    if plugged().is_none() { return; }
+    serve_with(stop, power, r"Global\", Duration::from_millis(10), || Amd::open().map(|a| Box::new(a) as _));
+}
+
+pub fn serve_with(stop: H, power: &Power, place: &str, pause: Duration, mut open: impl FnMut() -> Result<Box<dyn Wire>, String>) {
     let [wanted, state, go] = names(place);
     // Signed-in users may ask for colors, and read the state. Existing names are never taken over.
     const ASK: &str = "D:P(A;;GA;;;SY)(A;;GA;;;OW)(A;;0x6;;;AU)S:(ML;;NW;;;ME)";
@@ -245,8 +273,24 @@ pub fn serve_with(stop: H, place: &str, pause: Duration, mut open: impl FnMut() 
     let mut last: Option<(Instant, String)> = None;
     loop {
         put(&s, state::TICKS, cpu::ticks());
+        power.wanted.store(shown != 0 && !sticks.is_empty() && get::<u32>(&w, want::DARK) == 1, Ordering::SeqCst);
         let busy = get::<u32>(&w, want::ON) == 1 && cpu::age(get(&w, want::TICKS)) < PATIENCE;
-        if unsafe { WaitForMultipleObjects(2, [stop, go.0].as_ptr(), 0, if busy { 2000 } else { u32::MAX }) } == 0 { return; }
+        match unsafe { WaitForMultipleObjects(3, [stop, power.sleep, go.0].as_ptr(), 0, if busy { 2000 } else { u32::MAX }) } {
+            0 => return,
+            1 => {
+                if let Some(o) = &mut wire {
+                    for s in &sticks { let black = vec![[0; 3]; s.model.leds]; let _ = s.show(&mut **o, &black).or_else(|_| s.show(&mut **o, &black)); }
+                }
+                log("Memory lights: off for sleep");
+                unsafe { SetEvent(power.dark) };
+                // Time asleep does not count. Should the PC not sleep after all, the lights come back after a while.
+                if unsafe { WaitForMultipleObjects(2, [stop, power.wake].as_ptr(), 0, 15_000) } == 0 { return; }
+                shown = 0;
+                unsafe { SetEvent(go.0) };
+                continue;
+            }
+            _ => {}
+        }
         if get::<u32>(&w, want::ON) != 1 || cpu::age(get(&w, want::TICKS)) >= PATIENCE { wire = None; sticks.clear(); continue; }
 
         let look_for = get::<u32>(&w, want::LOOK);
@@ -306,7 +350,7 @@ fn picture(w: &View) -> Option<(u32, Vec<[u8; 3]>)> {
     let turn: u32 = get(w, want::TURN);
     let n = (get::<u32>(w, want::COUNT) as usize).min(STICKS * LEDS);
     let colors = (0..n).map(|i| get(w, want::COLORS + i * 3)).collect();
-    std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+    std::sync::atomic::fence(Ordering::SeqCst);
     (turn != 0 && turn & 1 == 0 && get::<u32>(w, want::TURN) == turn).then_some((turn, colors))
 }
 
@@ -339,7 +383,11 @@ impl Ram {
         Ok(r)
     }
 
-    fn wake(&self) { put(&self.wanted, want::TICKS, cpu::ticks()); unsafe { SetEvent(self.go.0) }; }
+    fn wake(&self) {
+        put(&self.wanted, want::DARK, DARK.load(Ordering::Relaxed) as u32);
+        put(&self.wanted, want::TICKS, cpu::ticks());
+        unsafe { SetEvent(self.go.0) };
+    }
 
     fn text(&self) -> String {
         let n = (get::<u32>(&self.state, state::LENGTH) as usize).min(SIZE - state::TEXT);

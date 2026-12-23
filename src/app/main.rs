@@ -936,6 +936,7 @@ impl App {
         self.worker.set_all_lights(s.ring_light.clone(), s.fan_lighting().clone(), s.outer_lighting().clone());
         let glow = [(Lit::Keys, s.keyboard, s.key_lighting()), (Lit::Card, s.card, s.card_lighting())].into_iter().chain(s.others.iter().enumerate().map(|(i, o)| (Lit::Other(i), o.on, s.other_lighting(i))));
         self.worker.follow_liquid(glow.clone().any(|(_, on, l)| on && l.mode == Mode::Temperature && l.source == TempSource::Liquid));
+        rgb::ram::off_asleep(s.others.iter().any(|o| o.dark));
         for (which, on, l) in glow { self.glow.set(which, on, l.clone()); }
     }
     /// Starts a thread for each of the other devices up to the last one whose lights are run from here.

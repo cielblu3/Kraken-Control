@@ -87,6 +87,8 @@ pub struct Other {
     pub light: Light,
     /// LEDs on each channel, for a device that cannot tell.
     pub leds: Vec<usize>,
+    /// Its lights go out while the PC sleeps. Only for memory, which stays powered then.
+    pub dark: bool,
 }
 pub const MAX_OTHERS: usize = 10;
 
@@ -259,7 +261,7 @@ impl Settings {
         s.push_str(" />\r\n");
         for o in &self.others {
             let leds: Vec<String> = o.leds.iter().map(|n| n.to_string()).collect();
-            let _ = write!(s, "  <OtherLights Id=\"{}\" On=\"{}\" Leds=\"{}\" />\r\n", attribute(&o.id), o.on, leds.join(" "));
+            let _ = write!(s, "  <OtherLights Id=\"{}\" On=\"{}\" Leds=\"{}\"{} />\r\n", attribute(&o.id), o.on, leds.join(" "), if o.dark { " OffAsleep=\"true\"" } else { "" });
         }
         if !self.saved.is_empty() {
             s.push_str("  <Saved>\r\n");
@@ -321,6 +323,7 @@ impl Settings {
                 "OtherLight" => if let Some(i) = s.other(n.attribute("Id").unwrap_or("")) { s.others[i].light = light(n); },
                 "OtherLights" => if let Some(i) = s.other(n.attribute("Id").unwrap_or("")) {
                     s.others[i].on = n.attribute("On") == Some("true");
+                    s.others[i].dark = n.attribute("OffAsleep") == Some("true");
                     s.others[i].leds = n.attribute("Leds").unwrap_or("").split_whitespace().filter_map(|v| v.parse().ok()).map(|v: usize| v.min(crate::rgb::corsair::MOST)).take(8).collect();
                 },
                 "HeadsetSound" => {
