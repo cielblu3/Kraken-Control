@@ -29,6 +29,9 @@ const OFF: u8 = 7;
 const STEP: f64 = 0.95;
 const CHECK: Duration = Duration::from_secs(60);
 
+/// As the settings name it.
+pub const ID: &str = "sapphire";
+
 /// Effects of its own that the card adds to the simple ones.
 pub const MODES: [Mode; 2] = [Mode::Cycle, Mode::External];
 

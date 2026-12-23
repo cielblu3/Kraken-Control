@@ -10,6 +10,8 @@ use std::ptr::null_mut;
 use std::time::Duration;
 
 pub const VENDOR: u32 = 0x0CF2;
+/// As the settings name it.
+pub const ID: &str = "LianLi";
 const REPORT: u8 = 0xE0;
 const GROUPS: u8 = 4;
 /// A pause after each command: others saw commands sent closer together get lost.
@@ -199,6 +201,17 @@ impl Hub {
     }
 }
 
+impl crate::devices::FanHub for Hub {
+    fn name(&self) -> &str { self.name() }
+    fn duty(&self) -> Option<i32> { self.duty }
+    fn forget(&mut self) { self.duty = None; }
+    fn set_duty(&mut self, duty: i32) -> Result<(), String> { self.set_duty(duty) }
+    fn speed(&mut self) -> Result<i32, String> { self.rpm().map(|r| Hub::mean_rpm(&r)) }
+    fn queue_light(&mut self, inner: &Light, outer: &Light, temps: [Option<f64>; 3]) { self.queue_light(inner, outer, temps) }
+    fn light_step(&mut self) -> Result<bool, String> { self.light_step() }
+    fn release(&mut self) -> Result<(), String> { self.motherboard(true) }
+}
+
 // ---- the real hub ----------------------------------------------------------
 
 /// HID interface paths of all Lian Li hubs Windows sees.
@@ -212,8 +225,14 @@ pub fn find() -> Vec<String> {
 
 fn product_of(path: &str) -> Option<u32> { u32::from_str_radix(path.to_lowercase().split("pid_").nth(1)?.get(..4)?, 16).ok() }
 
-/// The first known hub that is plugged in, by its product id.
-pub fn plugged() -> Option<u32> { find().iter().filter_map(|p| product_of(p)).find(|&p| name(p).is_some()) }
+/// The first known hub that is plugged in.
+pub fn plugged() -> Option<crate::devices::Hub> { find().iter().filter_map(|p| product_of(p)).find_map(about) }
+
+/// What the app needs to know about a hub, by its product id.
+pub fn about(product: u32) -> Option<crate::devices::Hub> {
+    let name = format!("Lian Li {} Hub", name(product)?.trim_start_matches("UNI HUB "));
+    Some(crate::devices::Hub { id: ID, name, maker: "Lian Li", rings: rings(product), fans: fans_per_group(product), modes: hub_modes(product), rival: "L-Connect" })
+}
 
 /// Product ids of the Lian Li devices Windows sees, such as "a102".
 pub fn products() -> Vec<String> {

@@ -12,15 +12,10 @@ use std::path::PathBuf;
 pub struct Settings {
     pub pump: Speed,
     pub fan: Speed,
-    /// The fans are on a Lian Li UNI FAN hub rather than on the Kraken. Not part of profiles.
-    pub lian_li: bool,
-    /// This app runs the lights of the keyboard and the graphics card. Not part of profiles.
-    pub keyboard: bool,
-    pub card: bool,
-    pub key_light: Light,
-    pub card_light: Light,
-    /// Devices of other makers whose lights this app has run.
-    pub others: Vec<Other>,
+    /// The hub the fans are on, by its driver, or empty for the cooler's own header. Not part of profiles.
+    pub fan_hub: String,
+    /// The devices besides the cooler whose lights this app has run. A device keeps its place here while the app runs.
+    pub lamps: Vec<Lit>,
     /// Switching the sound to a headset. Not part of profiles.
     pub audio: crate::audio::Options,
     /// The sound devices to go back to, by Windows' ids.
@@ -81,9 +76,10 @@ pub struct Settings {
 }
 
 /// One of the devices in rgb. Only its light is part of profiles.
+/// The keyboard and the graphics card came first, and have elements of their own in the file.
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct Other {
-    /// Its USB ids, such as 1532:0221.
+pub struct Lit {
+    /// As rgb::Device has it, such as 1532:0221.
     pub id: String,
     pub on: bool,
     pub light: Light,
@@ -92,7 +88,7 @@ pub struct Other {
     /// Its lights go out while the PC sleeps. Only for memory, which stays powered then.
     pub dark: bool,
 }
-pub const MAX_OTHERS: usize = 10;
+pub const MAX_LAMPS: usize = 12;
 
 /// What a profile keeps: the speeds, the lights and what the screen shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,10 +98,8 @@ pub struct Look {
     pub ring_light: Light,
     pub fan_light: Light,
     pub outer_light: Option<Light>,
-    pub key_light: Light,
-    pub card_light: Light,
     /// The other devices' lights, by their ids. One that is not here has its default.
-    pub other_lights: Vec<(String, Light)>,
+    pub lamp_lights: Vec<(String, Light)>,
     pub lights_together: bool,
     pub screen: LcdKind,
     pub media: String,
@@ -160,7 +154,7 @@ pub const MAX_SAVED: usize = 12;
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            pump: Speed::default(), fan: Speed::default(), lian_li: false, keyboard: false, card: false, key_light: Light::default(), card_light: Light::default(), others: vec![], audio: crate::audio::Options { on: false, back: true, microphone: false }, audio_before: [None, None], ring_light: Light::default(), fan_light: Light::default(), outer_light: None, lights_together: true,
+            pump: Speed::default(), fan: Speed::default(), fan_hub: String::new(), lamps: vec![], audio: crate::audio::Options { on: false, back: true, microphone: false }, audio_before: [None, None], ring_light: Light::default(), fan_light: Light::default(), outer_light: None, lights_together: true,
             screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), pages: vec![], layout: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
             overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, screen_off: false, fahrenheit: false, folded: 0, check_updates: true, log: true, service: true, update_skipped: String::new(),
@@ -204,30 +198,30 @@ impl Settings {
 
     pub fn look(&self) -> Look {
         Look {
-            pump: self.pump.clone(), fan: self.fan.clone(), ring_light: self.ring_light.clone(), fan_light: self.fan_light.clone(), outer_light: self.outer_light.clone(), key_light: self.key_light.clone(), card_light: self.card_light.clone(),
-            other_lights: self.others.iter().filter(|o| o.light != Light::default()).map(|o| (o.id.clone(), o.light.clone())).collect(), lights_together: self.lights_together,
+            pump: self.pump.clone(), fan: self.fan.clone(), ring_light: self.ring_light.clone(), fan_light: self.fan_light.clone(), outer_light: self.outer_light.clone(),
+            lamp_lights: self.lamps.iter().filter(|o| o.light != Light::default()).map(|o| (o.id.clone(), o.light.clone())).collect(), lights_together: self.lights_together,
             screen: self.screen, media: self.media.clone(), web: self.web.clone(), layout: self.layout.clone(), fill: self.fill, area: self.area, overlay: self.overlay, brightness: self.brightness,
         }
     }
 
     pub fn set_look(&mut self, l: &Look) {
         let l = l.clone();
-        (self.key_light, self.card_light) = (l.key_light, l.card_light);
-        self.set_other_lights(&l.other_lights);
+        self.set_lamp_lights(&l.lamp_lights);
         (self.pump, self.fan, self.ring_light, self.fan_light, self.outer_light, self.lights_together) = (l.pump, l.fan, l.ring_light, l.fan_light, l.outer_light, l.lights_together);
         (self.screen, self.media, self.web, self.layout, self.fill, self.area, self.overlay, self.brightness) = (l.screen, l.media, l.web, l.layout, l.fill, l.area, l.overlay, l.brightness);
     }
 
-    pub fn set_other_lights(&mut self, lights: &[(String, Light)]) {
-        for o in &mut self.others { o.light = lights.iter().find(|l| l.0 == o.id).map(|l| l.1.clone()).unwrap_or_default(); }
+    pub fn set_lamp_lights(&mut self, lights: &[(String, Light)]) {
+        for (id, _) in lights { self.lamp(id); } // also one not run from here yet, so it has its light once it is
+        for o in &mut self.lamps { o.light = lights.iter().find(|l| l.0 == o.id).map(|l| l.1.clone()).unwrap_or_default(); }
     }
 
-    /// The number of a device in `others`, added if it is new and there is room.
-    pub fn other(&mut self, id: &str) -> Option<usize> {
-        self.others.iter().position(|o| o.id == id).or_else(|| {
-            if id.is_empty() || self.others.len() >= MAX_OTHERS { return None; }
-            self.others.push(Other { id: id.into(), ..Default::default() });
-            Some(self.others.len() - 1)
+    /// The number of a device in `lamps`, added if it is new and there is room.
+    pub fn lamp(&mut self, id: &str) -> Option<usize> {
+        self.lamps.iter().position(|o| o.id == id).or_else(|| {
+            if id.is_empty() || self.lamps.len() >= MAX_LAMPS { return None; }
+            self.lamps.push(Lit { id: id.into(), ..Default::default() });
+            Some(self.lamps.len() - 1)
         })
     }
 
@@ -238,10 +232,8 @@ impl Settings {
     /// The lighting of the fans' outer ring.
     pub fn outer_lighting(&self) -> &Light { match &self.outer_light { Some(l) if !self.lights_together => l, _ => self.fan_lighting() } }
 
-    /// The lighting of the keyboard and the graphics card.
-    pub fn key_lighting(&self) -> &Light { if self.lights_together { &self.ring_light } else { &self.key_light } }
-    pub fn card_lighting(&self) -> &Light { if self.lights_together { &self.ring_light } else { &self.card_light } }
-    pub fn other_lighting(&self, i: usize) -> &Light { if self.lights_together { &self.ring_light } else { &self.others[i].light } }
+    /// The lighting of one of the other devices.
+    pub fn lamp_lighting(&self, i: usize) -> &Light { if self.lights_together { &self.ring_light } else { &self.lamps[i].light } }
 
     pub fn text(&self) -> String {
         let mut s = String::from("<?xml version=\"1.0\"?>\r\n<AppSettings xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\r\n");
@@ -256,13 +248,12 @@ impl Settings {
         if self.screen_off { s.push_str("  <ScreenOff>true</ScreenOff>\r\n"); }
         if self.folded != 0 { let _ = write!(s, "  <FoldedDevices>{}</FoldedDevices>\r\n", self.folded); }
         if self.fahrenheit { s.push_str("  <Fahrenheit>true</Fahrenheit>\r\n"); }
-        if self.lian_li { s.push_str("  <FanController>LianLi</FanController>\r\n"); }
-        if self.keyboard { s.push_str("  <KeyboardLights>true</KeyboardLights>\r\n"); }
-        if self.card { s.push_str("  <GraphicsCardLights>true</GraphicsCardLights>\r\n"); }
+        if !self.fan_hub.is_empty() { let _ = write!(s, "  <FanController>{}</FanController>\r\n", escape(&self.fan_hub)); }
+        for (id, _, name) in NAMED { if let Some(o) = self.lamps.iter().find(|o| o.id == id) { let _ = write!(s, "  <{name}>{}</{name}>\r\n", o.on); } }
         let _ = write!(s, "  <HeadsetSound On=\"{}\" Back=\"{}\" Microphone=\"{}\"", self.audio.on, self.audio.back, self.audio.microphone);
         for (k, v) in ["OutputBefore", "MicrophoneBefore"].iter().zip(&self.audio_before) { if let Some(v) = v { let _ = write!(s, " {k}=\"{}\"", attribute(v)); } }
         s.push_str(" />\r\n");
-        for o in &self.others {
+        for o in self.lamps.iter().filter(|o| !NAMED.iter().any(|n| n.0 == o.id)) {
             let leds: Vec<String> = o.leds.iter().map(|n| n.to_string()).collect();
             let _ = write!(s, "  <OtherLights Id=\"{}\" On=\"{}\" Leds=\"{}\"{} />\r\n", attribute(&o.id), o.on, leds.join(" "), if o.dark { " OffAsleep=\"true\"" } else { "" });
         }
@@ -319,22 +310,18 @@ impl Settings {
                 "RingLight" => s.ring_light = light(n),
                 "FanLight" => s.fan_light = light(n),
                 "OuterLight" => s.outer_light = Some(light(n)),
-                "FanController" => s.lian_li = n.text == "LianLi",
-                "KeyLight" => s.key_light = light(n),
-                "CardLight" => s.card_light = light(n),
-                "KeyboardLights" => s.keyboard = n.text == "true",
-                "OtherLight" => if let Some(i) = s.other(n.attribute("Id").unwrap_or("")) { s.others[i].light = light(n); },
-                "OtherLights" => if let Some(i) = s.other(n.attribute("Id").unwrap_or("")) {
-                    s.others[i].on = n.attribute("On") == Some("true");
-                    s.others[i].dark = n.attribute("OffAsleep") == Some("true");
-                    s.others[i].leds = n.attribute("Leds").unwrap_or("").split_whitespace().filter_map(|v| v.parse().ok()).map(|v: usize| v.min(crate::rgb::corsair::MOST)).take(8).collect();
+                "FanController" => s.fan_hub = n.text.trim().into(),
+                "OtherLight" => if let Some(i) = s.lamp(n.attribute("Id").unwrap_or("")) { s.lamps[i].light = light(n); },
+                "OtherLights" => if let Some(i) = s.lamp(n.attribute("Id").unwrap_or("")) {
+                    s.lamps[i].on = n.attribute("On") == Some("true");
+                    s.lamps[i].dark = n.attribute("OffAsleep") == Some("true");
+                    s.lamps[i].leds = n.attribute("Leds").unwrap_or("").split_whitespace().filter_map(|v| v.parse().ok()).map(|v: usize| v.min(crate::rgb::corsair::MOST)).take(8).collect();
                 },
                 "HeadsetSound" => {
                     let is = |k: &str| n.attribute(k) == Some("true");
                     s.audio = crate::audio::Options { on: is("On"), back: is("Back"), microphone: is("Microphone") };
                     s.audio_before = ["OutputBefore", "MicrophoneBefore"].map(|k| n.attribute(k).filter(|v| !v.is_empty()).map(String::from));
                 }
-                "GraphicsCardLights" => s.card = n.text == "true",
                 "LightsTogether" => s.lights_together = n.text == "true",
                 "Screen" => s.screen = pick(&n.text, &[LcdKind::None, LcdKind::Temperature, LcdKind::Stats, LcdKind::Static, LcdKind::Gif], s.screen),
                 "MediaPath" => s.media = n.text.clone(),
@@ -380,11 +367,20 @@ impl Settings {
                 "DiagnosticLog" => s.log = n.text != "false",
                 "RunAsService" => s.service = n.text != "false",
                 "UpdateSkipped" => s.update_skipped = n.text.clone(),
-                _ => {}
+                name => for (id, light_name, on_name) in NAMED {
+                    if name != light_name && name != on_name { continue; }
+                    // Earlier versions wrote a light also for a device that is not run from here.
+                    let Some(i) = s.lamp(id) else { continue };
+                    if name == on_name { s.lamps[i].on = n.text == "true"; } else { s.lamps[i].light = light(n); }
+                },
             }
         }
     }
 }
+
+/// Devices with elements of their own in the file, for their light and for whether it is run from here.
+/// Versions before 4.0 can read the file this way, and this version theirs.
+const NAMED: [(&str, &str, &str); 2] = [(crate::keychron::ID, "KeyLight", "KeyboardLights"), (crate::sapphire::ID, "CardLight", "GraphicsCardLights")];
 
 /// The parts of the file that a profile keeps too.
 fn look_text(s: &mut String, l: &Look, ind: &str) {
@@ -392,12 +388,12 @@ fn look_text(s: &mut String, l: &Look, ind: &str) {
         let _ = write!(s, "{ind}<{name}>\r\n{ind}  <Source>{:?}</Source>\r\n{ind}  <CpuCustom>{}</CpuCustom>\r\n{ind}  <GpuCustom>{}</GpuCustom>\r\n{ind}  <Mode>{:?}</Mode>\r\n{ind}  <FixedDuty>{}</FixedDuty>\r\n{ind}  <MaxDuty>{}</MaxDuty>\r\n{ind}  <Custom>{}</Custom>\r\n{ind}</{name}>\r\n",
             v.source, curve_text(&v.cpu_custom), curve_text(&v.gpu_custom), v.mode, v.fixed, v.max, curve_text(&v.custom));
     }
-    for (name, v) in [("RingLight", Some(&l.ring_light)), ("FanLight", Some(&l.fan_light)), ("OuterLight", l.outer_light.as_ref()),
-        ("KeyLight", Some(&l.key_light).filter(|v| **v != Light::default())),
-        ("CardLight", Some(&l.card_light).filter(|v| **v != Light::default()))] {
+    for (name, v) in [("RingLight", Some(&l.ring_light)), ("FanLight", Some(&l.fan_light)), ("OuterLight", l.outer_light.as_ref())] {
         if let Some(v) = v { light_text(s, name, "", v, ind); }
     }
-    for (id, v) in &l.other_lights { light_text(s, "OtherLight", &format!(" Id=\"{}\"", attribute(id)), v, ind); }
+    for (id, v) in &l.lamp_lights {
+        match NAMED.iter().find(|n| n.0 == id) { Some(n) => light_text(s, n.1, "", v, ind), None => light_text(s, "OtherLight", &format!(" Id=\"{}\"", attribute(id)), v, ind) }
+    }
     let _ = write!(s, "{ind}<LightsTogether>{}</LightsTogether>\r\n{ind}<Screen>{:?}</Screen>\r\n{ind}<MediaPath>{}</MediaPath>\r\n{ind}<Fill>{}</Fill>\r\n", l.lights_together,
         if l.screen == LcdKind::Web { LcdKind::None } else { l.screen }, escape(&l.media), l.fill); // so version 1.3 can still read it
     if !l.web.is_empty() { let _ = write!(s, "{ind}<WebPage show=\"{}\">{}</WebPage>\r\n", l.screen == LcdKind::Web, escape(&l.web)); }

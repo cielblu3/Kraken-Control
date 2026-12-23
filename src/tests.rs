@@ -5,6 +5,7 @@ use crate::cpu::{self, Reading, Smoother};
 use crate::curve::*;
 use crate::device::*;
 use crate::light::{self, Light, Mode, Pace, Zone};
+use crate::devices::{About, Cooler, FanHub};
 use crate::lianli::{Hub, SimHub};
 use crate::media::*;
 use crate::settings::Settings;
@@ -458,7 +459,7 @@ fn smoothing_and_shared_memory() {
 fn worker(p: &SimPipe, cpu: Arc<Mutex<Option<f64>>>, tell: impl Fn(Event) + Send + 'static) -> Worker {
     let q = p.clone();
     dir();
-    Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(d) }), || Ok(None), move || Reading { temp: *cpu.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None), tell)
+    Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(Box::new(d) as Box<dyn Cooler>) }), |_| Ok(None), move || Reading { temp: *cpu.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None), tell)
 }
 
 #[test]
@@ -934,11 +935,11 @@ fn worker_drives_lian_li_hub() {
     let hh = h.clone();
     let c2 = cpu.clone();
     dir();
-    let mut w = Worker::start(move || Device::new(Box::new(q.clone())).map(Some), move || Hub::new(Box::new(hh.clone()), 0xA102).map(Some),
+    let mut w = Worker::start(move || Device::new(Box::new(q.clone())).map(|d| Some(Box::new(d) as Box<dyn Cooler>)), move |_| Hub::new(Box::new(hh.clone()), 0xA102).map(|h| Some(Box::new(h) as Box<dyn FanHub>)),
         move || Reading { temp: *c2.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None),
         move |e| match e { Event::Status(s) => *l.lock().unwrap() = s, Event::Hub(x) => *n.lock().unwrap() = Some(x), _ => {} });
     w.watch(true);
-    w.use_hub(true);
+    w.use_hub("LianLi");
     w.set_speed(Channel::Fan, Plan { chip: Some((TempSource::Cpu, vec![c(20, 20), c(100, 100)])), liquid: vec![c(20, 33)] });
     w.set_speed(Channel::Pump, Plan { chip: None, liquid: vec![c(20, 70)] });
     w.set_lights(Light::default(), Light { mode: Mode::Rainbow, ..Default::default() });
@@ -962,12 +963,12 @@ fn worker_drives_lian_li_hub() {
     h.state.lock().unwrap().gone = false;
     sleep(6000);
     assert!(matches!(*hub_news.lock().unwrap(), Some(Some(Ok(_)))), "and found again");
-    w.use_hub(false);
+    w.use_hub("");
     sleep(1500);
     assert_eq!(h.state.lock().unwrap().motherboard, [true; 4], "handed back to the motherboard");
     assert!(sim(&p).sent.iter().any(|m| m[0] == 0x72 && m[1] == 2), "the Kraken drives the fans again");
     assert_eq!(*hub_news.lock().unwrap(), Some(None));
-    w.use_hub(true);
+    w.use_hub("LianLi");
     *cpu.lock().unwrap() = Some(60.0);
     sleep(2500);
     assert_eq!(speed(), [60; 4]);
@@ -978,9 +979,10 @@ fn worker_drives_lian_li_hub() {
 #[test]
 fn lian_li_setting() {
     let mut s = Settings::default();
-    assert!(!Settings::parse(&s.text()).unwrap().lian_li);
-    s.lian_li = true;
-    assert!(Settings::parse(&s.text()).unwrap().lian_li);
+    assert_eq!(Settings::parse(&s.text()).unwrap().fan_hub, "");
+    s.fan_hub = crate::lianli::ID.into();
+    assert_eq!(Settings::parse(&s.text()).unwrap().fan_hub, "LianLi");
+    assert!(s.text().contains("<FanController>LianLi</FanController>"), "as 3.5 wrote it");
 }
 
 #[test]
@@ -1055,7 +1057,7 @@ fn worker_follows_gpu() {
     let gpu = crate::gpu::Monitor::new(|| Some(Box::new(|| crate::gpu::Reading { temperature: Some(75.0), ..Default::default() }) as crate::gpu::Source));
     let last = Arc::new(Mutex::new(Status::default()));
     let (l, q) = (last.clone(), p.clone());
-    let mut w = Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(d) }), || Ok(None), || Reading { temp: Some(30.0), detail: "test".into(), power: None }, gpu, move |e| if let Event::Status(s) = e { *l.lock().unwrap() = s });
+    let mut w = Worker::start(move || Device::new(Box::new(q.clone())).map(|mut d| { d.switch_pauses.clear(); Some(Box::new(d) as Box<dyn Cooler>) }), |_| Ok(None), || Reading { temp: Some(30.0), detail: "test".into(), power: None }, gpu, move |e| if let Event::Status(s) = e { *l.lock().unwrap() = s });
     w.watch(true);
     w.set_speed(Channel::Pump, Plan { chip: None, liquid: vec![c(20, 70)] });
     w.set_speed(Channel::Fan, Plan { chip: Some((TempSource::Gpu, vec![c(20, 20), c(70, 90), c(100, 90)])), liquid: vec![c(20, 33)] });
@@ -1085,7 +1087,7 @@ fn video_from_env_reads() {
 
 // ---- the keyboard's and the graphics card's lights ----
 
-use crate::glow::{Event as GlowEvent, Glow, Info, Lamp, Lit};
+use crate::glow::{Event as GlowEvent, Glow, Info, Lamp};
 use crate::keychron::{hsv, Keyboard, SimKeys};
 use crate::sapphire::{Card, SimCard};
 
@@ -1186,8 +1188,9 @@ fn every_keyboard_effect_has_a_sketch() {
         l.choose(m);
         assert!((0..40).any(|t| l.keys(&at, t as f64 * 0.3, None).iter().any(|c| *c != 0)), "{m:?}");
         let mut s = Settings::default();
-        s.key_light = l;
-        assert_eq!(Settings::parse(&s.text()).unwrap().key_light, s.key_light, "{m:?} is kept");
+        let i = s.lamp("keychron").unwrap();
+        s.lamps[i].light = l;
+        assert_eq!(Settings::parse(&s.text()).unwrap().lamps, s.lamps, "{m:?} is kept");
     }
 }
 
@@ -1346,27 +1349,28 @@ fn audio_settings() {
 fn glow_settings() {
     let mut s = Settings::default();
     let t = Settings::parse(&s.text()).unwrap();
-    assert!(!t.keyboard && !t.card);
+    assert!(t.lamps.is_empty());
     // Left over from a test version that lit the motherboard.
     assert!(Settings::parse(&s.text().replace("</AppSettings>", "  <MotherboardLights>true</MotherboardLights>\r\n  <HeaderLeds>1 2 3 4</HeaderLeds>\r\n</AppSettings>")).is_some());
-    (s.keyboard, s.card) = (true, true);
-    s.card_light = Light { mode: Mode::External, ..Default::default() };
-    s.key_light = Light { mode: Mode::Paint, paint: (0..81).collect(), ..Default::default() };
+    let (k, c) = (s.lamp("keychron").unwrap(), s.lamp("sapphire").unwrap());
+    (s.lamps[k].on, s.lamps[c].on) = (true, true);
+    s.lamps[c].light = Light { mode: Mode::External, ..Default::default() };
+    s.lamps[k].light = Light { mode: Mode::Paint, paint: (0..81).collect(), ..Default::default() };
     s.profiles.push(crate::settings::Profile { name: "A".into(), look: s.look() });
-    let i = s.other("1b1c:0c0b").unwrap();
-    s.others[i] = crate::settings::Other { id: "1b1c:0c0b".into(), on: true, light: solid(5), leds: vec![60, 0], dark: true };
-    assert_eq!(s.other("1b1c:0c0b"), Some(i));
+    let i = s.lamp("1b1c:0c0b").unwrap();
+    s.lamps[i] = crate::settings::Lit { id: "1b1c:0c0b".into(), on: true, light: solid(5), leds: vec![60, 0], dark: true };
+    assert_eq!(s.lamp("1b1c:0c0b"), Some(i));
     s.profiles[0].look = s.look();
     assert_eq!(Settings::parse(&s.text()).unwrap(), s);
     let look = s.look();
-    s.others[i].light = solid(9);
+    s.lamps[i].light = solid(9);
     s.set_look(&look);
-    assert!(s.others[i].light == solid(5) && s.others[i].on, "a profile keeps the light, not whether it is run from here");
-    for n in 0..20 { s.other(&format!("1532:{n:04x}")); }
-    assert_eq!(s.others.len(), crate::settings::MAX_OTHERS);
-    assert_eq!(s.card_lighting(), &s.ring_light, "one look for everything includes the graphics card");
+    assert!(s.lamps[i].light == solid(5) && s.lamps[i].on, "a profile keeps the light, not whether it is run from here");
+    for n in 0..20 { s.lamp(&format!("1532:{n:04x}")); }
+    assert_eq!(s.lamps.len(), crate::settings::MAX_LAMPS);
+    assert_eq!(s.lamp_lighting(c), &s.ring_light, "one look for everything includes the graphics card");
     s.lights_together = false;
-    assert_eq!(s.card_lighting(), &s.card_light);
+    assert_eq!(s.lamp_lighting(c), &s.lamps[c].light);
 }
 
 #[test]
@@ -1376,15 +1380,17 @@ fn glow_runs_all() {
     let (k, v) = (keys.clone(), card.clone());
     let cpu = Arc::new(Mutex::new(Some(30.0)));
     let c = cpu.clone();
-    let news: Arc<Mutex<Vec<(Lit, Option<Result<Info, String>>)>>> = Default::default();
+    let news: Arc<Mutex<Vec<(usize, Option<Result<Info, String>>)>>> = Default::default();
     let n = news.clone();
-    let mut g = Glow::start([Box::new(move || Keyboard::new(Box::new(k.clone()), "K".into(), 0x0913).map(|b| Some(Box::new(b) as Box<dyn Lamp>))),
-        Box::new(move || Card::new(Box::new(v.clone()), "C".into()).map(|b| Some(Box::new(b) as Box<dyn Lamp>)))],
-        move || Reading { temp: *c.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None), move |GlowEvent(w, s)| n.lock().unwrap().push((w, s)));
+    const KEYS: usize = 0;
+    const CARD: usize = 1;
+    let mut g = Glow::start(move || Reading { temp: *c.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None), move |GlowEvent(w, s)| n.lock().unwrap().push((w, s)));
+    g.add("K", Box::new(move || Keyboard::new(Box::new(k.clone()), "K".into(), 0x0913).map(|b| Some(Box::new(b) as Box<dyn Lamp>))));
+    g.add("C", Box::new(move || Card::new(Box::new(v.clone()), "C".into()).map(|b| Some(Box::new(b) as Box<dyn Lamp>))));
     sleep(300);
     assert!(card.state.lock().unwrap().written.is_empty() && keys.state.lock().unwrap().sent.is_empty(), "nothing is touched before it is switched on");
-    g.set(Lit::Card, true, Light { mode: Mode::Temperature, ..Default::default() });
-    g.set(Lit::Keys, true, Light { mode: Mode::Temperature, source: TempSource::Cpu, ..Default::default() });
+    g.set(CARD, true, Light { mode: Mode::Temperature, ..Default::default() });
+    g.set(KEYS, true, Light { mode: Mode::Temperature, source: TempSource::Cpu, ..Default::default() });
     sleep(1000);
     sleep(300);
     assert!(keys.state.lock().unwrap().rgb[3].abs_diff(hsv(crate::light::heat(30.0))[0]) <= 1);
@@ -1393,7 +1399,7 @@ fn glow_runs_all() {
     let hue = keys.state.lock().unwrap().rgb[3];
     assert!(hue < 20 || hue > 235, "a hot CPU turns the keyboard red: {hue}");
     { let s = card.state.lock().unwrap(); assert!(s.registers[0x1A] > 200 && s.registers[0x1C] < 110, "and the card: {:?}", &s.registers[0x1A..0x1D]); }
-    g.set(Lit::Keys, true, solid(0x00FF00));
+    g.set(KEYS, true, solid(0x00FF00));
     sleep(300);
     let count = keys.state.lock().unwrap().sent.len();
     sleep(1000);
@@ -1401,16 +1407,16 @@ fn glow_runs_all() {
     // Unplugged, and back.
     { let mut s = keys.state.lock().unwrap(); s.gone = true; s.rgb = [0; 5]; }
     sleep(6000);
-    assert!(matches!(news.lock().unwrap().iter().rev().find(|e| e.0 == Lit::Keys), Some((_, Some(Err(_))))));
+    assert!(matches!(news.lock().unwrap().iter().rev().find(|e| e.0 == KEYS), Some((_, Some(Err(_))))));
     keys.state.lock().unwrap().gone = false;
     sleep(6000);
     assert_eq!(keys.state.lock().unwrap().rgb, [255, 1, 0, 85, 255], "plugged in again, it gets its light back");
-    g.set(Lit::Card, true, Light { mode: Mode::Breathing, pace: Pace::Fastest, colors: vec![0xFFFFFF], ..Default::default() });
+    g.set(CARD, true, Light { mode: Mode::Breathing, pace: Pace::Fastest, colors: vec![0xFFFFFF], ..Default::default() });
     sleep(500);
     let count = card.state.lock().unwrap().written.len();
     sleep(2500);
     assert!((1..=12).contains(&(card.state.lock().unwrap().written.len() - count)), "moving effects move, gently");
-    g.set(Lit::Card, false, Light::default());
+    g.set(CARD, false, Light::default());
     sleep(200);
     let count = card.state.lock().unwrap().written.len();
     sleep(1500);
@@ -1418,14 +1424,14 @@ fn glow_runs_all() {
     // One more device, which comes later.
     let (d, sim) = crate::rgb::simulated().remove(1);
     let s = sim.clone();
-    g.add(Box::new(move || crate::rgb::start(&d, Box::new(s.clone()), &[8]).map(Some)));
+    g.add("N", Box::new(move || crate::rgb::start(&d, Box::new(s.clone()), &[8]).map(Some)));
     sleep(300);
     assert!(sim.state.lock().unwrap().sent.is_empty(), "not even opened before it is switched on");
-    g.set(Lit::Other(0), true, solid(0x00FF00));
+    g.set(2, true, solid(0x00FF00));
     sleep(6500);
     let sent = sim.state.lock().unwrap().sent.clone();
     assert!(sent.len() > 5 && sent.last().unwrap()[1..3] == [0x33, 0xFF], "lit, and told now and then that somebody is there");
-    assert!(matches!(news.lock().unwrap().last(), Some((Lit::Other(0), Some(Ok(i)))) if i.leds == 8));
+    assert!(matches!(news.lock().unwrap().last(), Some((2, Some(Ok(i)))) if i.leds == 8));
 }
 
 /// Memory sticks on a simulated bus: two that can be run, and what else could be there.
@@ -1559,4 +1565,110 @@ fn memory_that_would_store_the_colors_is_left_alone() {
     sim.0.lock().unwrap().protocol = 3;
     let (sticks, said) = crate::rgb::ram::look(&mut sim, Duration::ZERO);
     assert!(sticks.is_empty() && said.contains("protocol 3, too old"), "{said}");
+}
+
+// ---- the parts that do not go by the maker ----
+
+/// Lines a 3.5 settings file has for the keyboard, the graphics card, another maker's device and a hub.
+const FROM_3_5: &str = r#"<?xml version="1.0"?>
+<AppSettings>
+  <KeyLight><Mode>Solid</Mode><Colors><int>255</int></Colors><Brightness>80</Brightness><Speed>Normal</Speed></KeyLight>
+  <CardLight><Mode>External</Mode><Colors></Colors><Brightness>100</Brightness><Speed>Normal</Speed></CardLight>
+  <OtherLight Id="ram:corsair"><Mode>Rainbow</Mode><Colors></Colors><Brightness>100</Brightness><Speed>Fast</Speed></OtherLight>
+  <LightsTogether>false</LightsTogether>
+  <FanController>LianLi</FanController>
+  <KeyboardLights>true</KeyboardLights>
+  <GraphicsCardLights>true</GraphicsCardLights>
+  <OtherLights Id="ram:corsair" On="true" Leds="" OffAsleep="true" />
+  <Profiles>
+    <Profile Name="Night">
+      <KeyLight><Mode>Off</Mode><Colors></Colors><Brightness>100</Brightness><Speed>Normal</Speed></KeyLight>
+      <LightsTogether>false</LightsTogether>
+    </Profile>
+  </Profiles>
+</AppSettings>"#;
+
+#[test]
+fn settings_from_3_5_carry_over() {
+    let mut s = Settings::parse(FROM_3_5).unwrap();
+    let of = |s: &Settings, id: &str| s.lamps.iter().find(|l| l.id == id).cloned().unwrap();
+    let (keys, card, ram) = (of(&s, "keychron"), of(&s, "sapphire"), of(&s, "ram:corsair"));
+    assert!(keys.on && keys.light.mode == Mode::Solid && keys.light.colors == [255] && keys.light.brightness == 80, "{keys:?}");
+    assert!(card.on && card.light.mode == Mode::External, "{card:?}");
+    assert!(ram.on && ram.dark && ram.light.mode == Mode::Rainbow, "{ram:?}");
+    assert!(s.fan_hub == "LianLi" && s.lamps.len() == 3);
+
+    // Written the way 3.5 reads it, so going back loses nothing.
+    let text = s.text();
+    for part in ["<KeyboardLights>true</KeyboardLights>", "<GraphicsCardLights>true</GraphicsCardLights>", "<KeyLight>", "<CardLight>", "<OtherLight Id=\"ram:corsair\">", "<OtherLights Id=\"ram:corsair\" On=\"true\"", "<FanController>LianLi</FanController>"] {
+        assert!(text.contains(part), "{part}");
+    }
+    assert!(!text.contains("Id=\"keychron\"") && !text.contains("Id=\"sapphire\""), "only once each");
+    let again = Settings::parse(&text).unwrap();
+    for id in ["keychron", "sapphire", "ram:corsair"] { assert_eq!(of(&again, id), of(&s, id)); }
+
+    let night = s.profiles[0].look.clone();
+    s.set_look(&night);
+    assert_eq!(of(&s, "keychron").light.mode, Mode::Off);
+    assert!(of(&s, "keychron").on && of(&s, "sapphire").light == Light::default(), "a profile keeps lights, not what is run from here");
+
+    // A profile made with a keyboard, used where none was run yet.
+    let mut fresh = Settings::default();
+    fresh.set_look(&night);
+    assert!(of(&fresh, "keychron").light.mode == Mode::Off && !of(&fresh, "keychron").on);
+}
+
+#[test]
+fn a_hub_runs_without_a_cooler() {
+    let h = SimHub::default();
+    let hh = h.clone();
+    let cpu = Arc::new(Mutex::new(Some(50.0)));
+    let c2 = cpu.clone();
+    dir();
+    let mut w = Worker::start(|| Ok(None), move |_| Hub::new(Box::new(hh.clone()), 0xA102).map(|h| Some(Box::new(h) as Box<dyn FanHub>)),
+        move || Reading { temp: *c2.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None), |_| {});
+    w.use_hub("LianLi");
+    w.set_speed(Channel::Fan, Plan { chip: Some((TempSource::Cpu, vec![c(20, 20), c(100, 100)])), liquid: vec![c(20, 33), c(59, 100)] });
+    w.set_lights(Light::default(), Light { mode: Mode::Rainbow, ..Default::default() });
+    sleep(3000);
+    assert_eq!(h.state.lock().unwrap().speed, [50; 4], "follows the CPU");
+    assert_eq!(h.state.lock().unwrap().port_mode, [5; 8], "and has its lighting");
+    let count = h.state.lock().unwrap().sent.len();
+    sleep(3000);
+    assert_eq!(h.state.lock().unwrap().sent.len(), count, "nothing is sent again and again while the cooler is looked for");
+    w.stop();
+    assert_eq!(h.state.lock().unwrap().speed, [60; 4], "left at a safe speed, as no liquid can say how fast");
+}
+
+/// A cooler of no maker in particular: a pump and fans, no screen and no lights.
+struct Plain(Arc<Mutex<Vec<(usize, i32)>>>);
+impl Cooler for Plain {
+    fn about(&self) -> About { About { name: "Some Plain Cooler", short: "Plain Cooler", family: "Plain", screen: None, pump: true, fans: true } }
+    fn detail(&self) -> String { "Firmware 7".into() }
+    fn status(&mut self) -> Result<Status, String> { Ok(Status { liquid: 31.0, pump_rpm: 2000, ..Default::default() }) }
+    fn set_curve(&mut self, ch: Channel, p: &[crate::curve::Point]) -> Result<(), String> { self.0.lock().unwrap().push((ch as usize, p[0].duty as i32)); Ok(()) }
+}
+
+#[test]
+fn a_cooler_without_screen_and_lights() {
+    let sent = Arc::new(Mutex::new(vec![]));
+    let news = Arc::new(Mutex::new(vec![]));
+    let (s, n) = (sent.clone(), news.clone());
+    dir();
+    let mut w = Worker::start(move || Ok(Some(Box::new(Plain(s.clone())) as Box<dyn Cooler>)), |_| Ok(None),
+        || Reading { temp: Some(40.0), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None),
+        move |e| n.lock().unwrap().push(match e { Event::Cooler(a) => a.short.to_string(), Event::Link(l, d) => format!("{l:?} {d}"), Event::ScreenDone(p) => format!("screen {p:?}"), Event::Status(s) => format!("liquid {}", s.liquid), _ => return }));
+    w.watch(true);
+    w.set_speed(Channel::Pump, Plan { chip: None, liquid: vec![c(20, 70)] });
+    w.set_speed(Channel::Fan, Plan { chip: None, liquid: vec![c(20, 40)] });
+    w.set_lights(solid(0xFF0000), solid(0xFF0000));
+    w.show(LcdKind::Temperature);
+    sleep(2500);
+    w.stop();
+    let news = news.lock().unwrap().clone();
+    assert_eq!(news[..2], ["Plain Cooler".to_string(), "Connected Firmware 7".into()]);
+    assert!(news.iter().any(|n| n.contains("no screen")) && news.iter().any(|n| n == "liquid 31"), "{news:?}");
+    assert!(!news.iter().any(|n| n.starts_with("Failed")), "a missing screen does not stop the pump: {news:?}");
+    let sent = sent.lock().unwrap();
+    assert!(sent.contains(&(0, 70)) && sent.contains(&(1, 40)), "{sent:?}");
 }

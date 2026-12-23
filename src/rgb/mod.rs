@@ -1,6 +1,8 @@
-//! Lights of other makers' devices, each LED drawn by this app. The drivers are ports of OpenRGB's
+//! The devices that only have lights: what they are called, where they are listed and what can be done with them.
+//! The drivers in this folder draw each LED themselves. They are ports of OpenRGB's
 //! (https://openrgb.org, GPL-2.0-or-later), by Adam Honse and the OpenRGB contributors; see each file.
 //! Another maker's driver needs a list of its devices, and a `Leds` that sends them their colors.
+//! A device that runs effects itself, such as those of `keychron` and `sapphire`, is a `Lamp` of its own.
 //!
 //! Finding devices only reads the list Windows keeps. A device is opened once its lights are run from here.
 
@@ -20,26 +22,84 @@ use std::sync::Mutex;
 pub const DRAWN: usize = 24;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Maker { Razer(&'static razer::Model), Corsair(&'static corsair::Model), Nzxt(&'static nzxt::Model), Memory }
+pub enum Maker { Keychron, Sapphire, Razer(&'static razer::Model), Corsair(&'static corsair::Model), Nzxt(&'static nzxt::Model), Memory }
 
 /// A device that is plugged in.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Device {
-    /// Its USB ids, such as 1532:0221, or ram::ID. Two of the same kind count as one.
+    /// Its USB ids, such as 1532:0221, or a name such as ram::ID. Two of the same kind count as one.
     pub id: String,
     pub name: String,
     pub maker: Maker,
 }
 
+/// What the devices are listed under.
+#[derive(PartialEq, PartialOrd, Clone, Copy, Debug)]
+pub enum Group { Cooling, Lighting, Peripherals, Memory }
+
+impl Group {
+    pub fn name(self) -> &'static str { match self { Group::Cooling => "Cooling", Group::Lighting => "Lighting", Group::Peripherals => "Peripherals", Group::Memory => "Memory" } }
+}
+
+/// How a device's lights lie, for the preview.
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum Surface {
+    /// The strips or rows it reports.
+    Strips,
+    /// The keys in keychron::KEYS.
+    Keys,
+    /// One strip with one color.
+    Bar,
+}
+
 impl Device {
+    fn new(id: &str, name: String, maker: Maker) -> Device { Device { id: id.into(), name, maker } }
+
+    pub fn group(&self) -> Group {
+        match self.maker { Maker::Keychron | Maker::Razer(_) => Group::Peripherals, Maker::Memory => Group::Memory, _ => Group::Lighting }
+    }
+    pub fn surface(&self) -> Surface { match self.maker { Maker::Keychron => Surface::Keys, Maker::Sapphire => Surface::Bar, _ => Surface::Strips } }
+
+    /// Its name where there is little room.
+    pub fn short(&self) -> String {
+        match self.maker { Maker::Keychron => self.name.trim_start_matches("Keychron ").into(), Maker::Sapphire => "Graphics Card".into(), _ => self.name.clone() }
+    }
+    /// What the user would call it in a sentence.
+    pub fn called(&self) -> &str { match self.maker { Maker::Keychron => "keyboard", Maker::Sapphire => "graphics card", _ => &self.name } }
+    /// What it can do, as tags.
+    pub fn tags(&self) -> Vec<&'static str> {
+        match self.maker { Maker::Keychron => vec!["Key Lighting"], Maker::Sapphire => vec!["Card Lighting"], Maker::Memory => vec!["LED Lighting"], _ => vec!["LED Lighting", "Not Tested Yet"] }
+    }
+    /// The checkbox that has this app run its lights.
+    pub fn switch(&self) -> &'static str {
+        match self.maker { Maker::Keychron => "Run the Keyboard's Lights", Maker::Sapphire => "Run the Card's Lights", _ => "Run This Device's Lights" }
+    }
+    /// The effects it runs itself or that only it has, and their heading. None for a device whose effects this app draws.
+    pub fn own_effects(&self) -> Option<(&'static str, Vec<Mode>)> {
+        match self.maker {
+            Maker::Keychron => Some(("KEYBOARD EFFECTS", crate::keychron::MODES.to_vec())),
+            Maker::Sapphire => Some(("CARD EFFECTS", crate::sapphire::MODES.to_vec())),
+            _ => None,
+        }
+    }
+    /// It stays powered while the PC sleeps, and its lights can be put out then.
+    pub fn sleeps(&self) -> bool { self.maker == Maker::Memory }
+
     /// Channels whose LEDs somebody has to count, as the device cannot.
     pub fn counted(&self) -> usize { if let Maker::Corsair(m) = self.maker { m.channels } else { 0 } }
 
     /// The maker's program, which has to be closed.
-    pub fn rival(&self) -> &'static str { match self.maker { Maker::Razer(_) => "Razer Synapse", Maker::Corsair(_) | Maker::Memory => "Corsair iCUE", Maker::Nzxt(_) => "NZXT CAM" } }
+    pub fn rival(&self) -> &'static str { match self.maker { Maker::Keychron => "Keychron Launcher", Maker::Sapphire => "Sapphire TriXX", Maker::Razer(_) => "Razer Synapse", Maker::Corsair(_) | Maker::Memory => "Corsair iCUE", Maker::Nzxt(_) => "NZXT CAM" } }
 
-    /// What to know before running its lights from here.
-    pub fn advice(&self) -> String {
+    /// What to know before running its lights from here, or while they are.
+    pub fn advice(&self, on: bool) -> String {
+        if self.maker == Maker::Keychron {
+            return if on { "Works by cable or with the 2.4 GHz receiver, not over Bluetooth. Unchecked, it keeps this lighting until it is switched off." }
+                else { "Runs the keys' lighting by cable or 2.4 GHz receiver. Nothing is stored in the keyboard." }.into();
+        }
+        if self.maker == Maker::Sapphire {
+            return "Goes through AMD's driver, so nothing else has to be installed. Close Sapphire TriXX first. Unchecked, the app no longer changes the card's lights.".into();
+        }
         if self.maker == Maker::Memory {
             return "Confirmed on Vengeance RGB DDR5; please report how other memory does. Close Corsair iCUE and other lighting programs first. The lights share a bus with the chips that hold the memory's settings. \
                 The app never uses those chips' addresses, but some PCs had trouble starting after other lighting programs used that bus. Goes through the Kraken Control Service, and saves nothing in the memory.".into();
@@ -64,17 +124,23 @@ fn interfaces() -> Vec<(Device, String)> {
     [razer::VENDOR, corsair::VENDOR, nzxt::VENDOR].into_iter().flat_map(|v| crate::hid::find(v).into_iter().filter_map(move |f| Some((known(v, &f)?, f.path)))).collect()
 }
 
-/// The devices plugged in now that a driver here knows.
+/// The devices plugged in now that a driver knows. The keyboard and the graphics card come first.
 pub fn plugged() -> Vec<Device> {
     let mut v: Vec<Device> = vec![];
     for (d, _) in interfaces() { if !v.contains(&d) { v.push(d); } }
     v.extend(ram::plugged().map(|name| Device { id: ram::ID.into(), name, maker: Maker::Memory }));
     v.sort_by(|a, b| a.name.cmp(&b.name));
-    v
+    first(crate::keychron::plugged(), crate::sapphire::plugged()).chain(v).collect()
+}
+
+fn first(keyboard: Option<String>, card: Option<String>) -> impl Iterator<Item = Device> {
+    keyboard.map(|n| Device::new(crate::keychron::ID, n, Maker::Keychron)).into_iter().chain(card.map(|n| Device::new(crate::sapphire::ID, n, Maker::Sapphire)))
 }
 
 /// Opens a device by its id. `leds` is how many LEDs each channel has, for those that cannot tell.
 pub fn open(id: &str, leds: &[usize]) -> Result<Option<Box<dyn Lamp>>, String> {
+    if id == crate::keychron::ID { return crate::keychron::open(); }
+    if id == crate::sapphire::ID { return crate::sapphire::open(); }
     if id == ram::ID {
         let Some(name) = ram::plugged() else { return Ok(None) };
         let d = Device { id: id.into(), name, maker: Maker::Memory };
@@ -97,7 +163,7 @@ pub fn start(d: &Device, pipe: Box<dyn Reports>, leds: &[usize]) -> Result<Box<d
         Maker::Razer(m) => razer::Razer::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
         Maker::Corsair(m) => corsair::Node::new(pipe, m, leds).map(|x| Drawn::boxed(d, Box::new(x))),
         Maker::Nzxt(m) => nzxt::Hue::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
-        Maker::Memory => return Err("The memory's lights are not reached this way.".into()),
+        Maker::Memory | Maker::Keychron | Maker::Sapphire => return Err("These lights are not reached this way.".into()),
     };
     if let Err(e) = &r { note(&d.id, e); }
     r
@@ -203,6 +269,26 @@ pub struct SimLedsState {
     /// The accessories an NZXT controller reports, six for each channel.
     pub accessories: Vec<u8>,
     answers: std::collections::VecDeque<Vec<u8>>,
+}
+
+/// What stands in for a device in the demo.
+#[derive(Clone)]
+pub enum SimLamp { Leds(SimLeds), Keys(crate::keychron::SimKeys), Card(crate::sapphire::SimCard) }
+
+impl SimLamp {
+    pub fn open(&self, d: &Device, leds: &[usize]) -> Result<Box<dyn Lamp>, String> {
+        Ok(match self {
+            SimLamp::Leds(s) => start(d, Box::new(s.clone()), leds)?,
+            SimLamp::Keys(k) => Box::new(crate::keychron::Keyboard::new(Box::new(k.clone()), d.name.clone(), 0x0913)?),
+            SimLamp::Card(c) => Box::new(crate::sapphire::Card::new(Box::new(c.clone()), d.name.clone())?),
+        })
+    }
+}
+
+/// The demo's devices: a keyboard, a graphics card and the three of `simulated`.
+pub fn demo() -> Vec<(Device, SimLamp)> {
+    let sims = [SimLamp::Keys(Default::default()), SimLamp::Card(Default::default())];
+    first(Some("Keychron V1 Max".into()), Some("Sapphire NITRO+ RX 9070 XT".into())).zip(sims).chain(simulated().into_iter().map(|(d, s)| (d, SimLamp::Leds(s)))).collect()
 }
 
 /// Three devices of different makers, and what stands in for each.

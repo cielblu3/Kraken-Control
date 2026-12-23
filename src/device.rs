@@ -2,12 +2,17 @@
 //! The protocol facts come from the liquidctl, OpenKraken and sanshoku projects; see README.
 
 use crate::curve::{self, Channel, Point};
+use crate::devices::{About, Cooler, Screen};
 use crate::light::Zone;
 use crate::util::log;
 use std::io::Read;
 use std::time::{Duration, Instant};
 
 pub const LCD_SIZE: usize = 640;
+pub const ABOUT: About = About {
+    name: "NZXT Kraken Elite V2", short: "Kraken Elite V2", family: "Kraken",
+    screen: Some(Screen { width: LCD_SIZE, height: LCD_SIZE, round: true }), pump: true, fans: true,
+};
 /// LCD memory in 1 KiB units.
 pub const LCD_UNITS: usize = 24320;
 
@@ -280,6 +285,22 @@ impl Device {
 
     fn delete(&mut self, bucket: u8) -> Result<bool, String> { Ok(self.ask(&[0x32, 0x02, bucket])?.is_some_and(|r| r[14] == 1)) }
     fn switch(&mut self, mode: u8) -> Result<bool, String> { Ok(self.ask(&[0x38, 0x01, mode, 0])?.is_some_and(|r| r[14] == 1)) }
+}
+
+impl Cooler for Device {
+    fn about(&self) -> About { ABOUT }
+    fn detail(&self) -> String { format!("Firmware {}{}", self.firmware, if self.screen_available() { "" } else { ", screen upload unavailable" }) }
+    fn status(&mut self) -> Result<Status, String> { self.status() }
+    fn set_curve(&mut self, ch: Channel, points: &[Point]) -> Result<(), String> { self.set_curve(ch, points) }
+    fn rings(&self, z: Zone) -> &[usize] { self.rings(z) }
+    fn set_lights(&mut self, z: Zone, colors: &[u32], store: bool) -> Result<bool, String> { self.set_lights(z, colors, store) }
+    fn confirms_lights(&self) -> bool { self.confirms_lights() }
+    fn light_answer(&self) -> Duration { self.light_answer }
+    fn panel(&self) -> (i32, i32) { (self.brightness, self.orientation) }
+    fn set_screen(&mut self, brightness: i32, orientation: i32) -> Result<(), String> { self.set_screen(brightness, orientation) }
+    fn show_temperature(&mut self) -> Result<(), Error> { self.show_temperature() }
+    fn show_media(&mut self, kind: LcdKind, data: &mut dyn Read, len: usize, progress: &mut dyn FnMut(f64)) -> Result<(), Error> { self.show_media(kind, data, len, progress) }
+    fn stream_frame(&mut self, q565: &[u8]) -> Result<(), Error> { self.stream_frame(q565) }
 }
 
 /// Each zone lists up to six accessory ids. The LED counts per id come from OpenRGB, OpenKraken and sanshoku.

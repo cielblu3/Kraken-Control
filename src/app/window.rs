@@ -3,8 +3,8 @@
 use crate::{ask, perform, with_app, Act, App, Preview};
 use kraken::curve::{self, Channel, Editor, SpeedMode, TempSource};
 use kraken::device::LcdKind;
-use kraken::glow::Lit;
 use kraken::light::{self, Light, Mode};
+use kraken::rgb::{self, Group, Surface};
 use kraken::paint::{rc, Align, Font, Rc};
 use kraken::settings::NightMode;
 use kraken::ui::*;
@@ -322,7 +322,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         Link::Failed => format!("{} Trying again every few seconds.", a.link_detail),
         _ => String::new(),
     };
-    if a.deep_link == Link::Failed { banner = format!("{}{}LT360 Vision: {}", banner, if banner.is_empty() { "" } else { "\n" }, a.deep_detail); }
+    if a.deep_link == Link::Failed { banner = format!("{}{}{}: {}", banner, if banner.is_empty() { "" } else { "\n" }, kraken::deepcool::ABOUT.short, a.deep_detail); }
     if w.cam { banner = format!("NZXT CAM is running and will fight this app for the cooler. Quit it from its tray icon and turn off its Start with Windows option.{}{banner}", if banner.is_empty() { "" } else { "\n" }); }
     if !banner.is_empty() {
         top += 16.0;

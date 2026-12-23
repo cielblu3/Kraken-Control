@@ -1,4 +1,4 @@
-//! Lights besides the cooler's: the keyboard's, the graphics card's, and those of the devices in rgb. Each has a
+//! Lights besides the cooler's: those of the devices in rgb. Each has a
 //! thread of its own, so nothing they do can hold up each other, the pump or the fans, and they work without a cooler.
 
 use crate::cpu::{Reading, Smoother};
@@ -8,14 +8,6 @@ use crate::light::{Light, Mode};
 use crate::util::log;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-
-/// Which of them. The others are numbered as in the settings.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Lit { Keys, Card, Other(usize) }
-
-impl Lit {
-    pub fn index(self) -> usize { match self { Lit::Keys => 0, Lit::Card => 1, Lit::Other(i) => 2 + i } }
-}
 
 /// What a connected device has.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,8 +32,8 @@ pub trait Lamp: Send {
     fn alive(&mut self) -> Result<(), String>;
 }
 
-/// The device's state, or None while the app leaves it alone.
-pub struct Event(pub Lit, pub Option<Result<Info, String>>);
+/// A device by its number, which is its place in the settings, and its state, or None while the app leaves it alone.
+pub struct Event(pub usize, pub Option<Result<Info, String>>);
 
 pub type Open = Box<dyn FnMut() -> Result<Option<Box<dyn Lamp>>, String> + Send>;
 
@@ -66,23 +58,21 @@ type Tell = Arc<Mutex<dyn Fn(Event) + Send>>;
 pub struct Glow { shared: Shared, threads: Vec<std::thread::JoinHandle<()>>, read_cpu: ReadCpu, gpu: gpu::Monitor, tell: Tell }
 
 impl Glow {
-    /// Looks after the keyboard and the graphics card; `add` takes more.
-    pub fn start(open: [Open; 2], read_cpu: impl FnMut() -> Reading + Send + 'static, gpu: gpu::Monitor, tell: impl Fn(Event) + Send + 'static) -> Glow {
-        let mut g = Glow { shared: Default::default(), threads: vec![], read_cpu: Arc::new(Mutex::new(read_cpu)), gpu, tell: Arc::new(Mutex::new(tell)) };
-        for o in open { g.add(o); }
-        g
+    /// Looks after no device yet: `add` takes them.
+    pub fn start(read_cpu: impl FnMut() -> Reading + Send + 'static, gpu: gpu::Monitor, tell: impl Fn(Event) + Send + 'static) -> Glow {
+        Glow { shared: Default::default(), threads: vec![], read_cpu: Arc::new(Mutex::new(read_cpu)), gpu, tell: Arc::new(Mutex::new(tell)) }
     }
 
-    /// Looks after one more device. The first is the keyboard, the second the card, then come the others.
-    pub fn add(&mut self, open: Open) {
+    /// Looks after one more device, which gets the next number. `id` is for the log.
+    pub fn add(&mut self, id: &str, open: Open) {
         let i = {
             let mut w = self.shared.0.lock().unwrap();
             w.each.push(Want::default());
             w.each.len() - 1
         };
-        let which = match i { 0 => Lit::Keys, 1 => Lit::Card, _ => Lit::Other(i - 2) };
+        let id = id.to_string();
         let (s, read, gpu, tell) = (self.shared.clone(), self.read_cpu.clone(), self.gpu.clone(), self.tell.clone());
-        self.threads.extend(std::thread::Builder::new().name(format!("Lights {which:?}")).stack_size(256 * 1024).spawn(move || run(which, s, open, read, gpu, tell)).ok());
+        self.threads.extend(std::thread::Builder::new().name(format!("Lights {id}")).stack_size(256 * 1024).spawn(move || run(i, &id, s, open, read, gpu, tell)).ok());
     }
 
     fn want(&self, set: impl FnOnce(&mut Wants)) {
@@ -91,16 +81,16 @@ impl Glow {
     }
 
     /// Runs a device's lights from here, or leaves them alone.
-    pub fn set(&self, which: Lit, on: bool, l: Light) {
-        self.want(|w| if let Some(w) = w.each.get_mut(which.index()).filter(|w| w.on != on || w.light != l) { (w.on, w.light, w.changed) = (on, l, true); });
+    pub fn set(&self, i: usize, on: bool, l: Light) {
+        self.want(|w| if let Some(w) = w.each.get_mut(i).filter(|w| w.on != on || w.light != l) { (w.on, w.light, w.changed) = (on, l, true); });
     }
     /// The liquid's temperature, which only the cooler knows.
     pub fn set_liquid(&self, t: Option<f64>) { self.shared.0.lock().unwrap().liquid = t; }
-    pub fn test(&self, which: Lit) { self.want(|w| if let Some(w) = w.each.get_mut(which.index()) { (w.test_until, w.changed) = (Some(Instant::now() + TEST_TIME), true); }); }
+    pub fn test(&self, i: usize) { self.want(|w| if let Some(w) = w.each.get_mut(i) { (w.test_until, w.changed) = (Some(Instant::now() + TEST_TIME), true); }); }
     /// For waking from sleep: devices may have lost what they were told.
     pub fn reconnect(&self) { self.want(|w| for w in &mut w.each { w.reconnect = true; }); }
     /// Opens one of them anew.
-    pub fn reopen(&self, which: Lit) { self.want(|w| if let Some(w) = w.each.get_mut(which.index()) { w.reconnect = true; }); }
+    pub fn reopen(&self, i: usize) { self.want(|w| if let Some(w) = w.each.get_mut(i) { w.reconnect = true; }); }
 }
 
 impl Drop for Glow {
@@ -113,8 +103,7 @@ impl Drop for Glow {
 /// One device: the connection, and when something is due.
 struct Slot { open: Open, lamp: Option<Box<dyn Lamp>>, retry: Instant, next: Option<Instant>, check: Instant, told: Option<Result<Info, String>> }
 
-fn run(which: Lit, shared: Shared, open: Open, read_cpu: ReadCpu, gpu: gpu::Monitor, tell: Tell) {
-    let i = which.index();
+fn run(i: usize, id: &str, shared: Shared, open: Open, read_cpu: ReadCpu, gpu: gpu::Monitor, tell: Tell) {
     let for_gpu = gpu::FOR_LIGHTS << i;
     let start = Instant::now();
     let mut slot = Slot { open, lamp: None, retry: start, next: None, check: start, told: None };
@@ -145,9 +134,9 @@ fn run(which: Lit, shared: Shared, open: Open, read_cpu: ReadCpu, gpu: gpu::Moni
         let state = if on { slot.step(&light, temps[light.source as usize], (Instant::now() - start).as_secs_f64(), test, changed) }
             else { slot.lamp = None; slot.next = None; slot.retry = Instant::now(); None };
         if state != slot.told {
-            if let Some(Err(e)) = &state { log(&format!("{which:?} lights: {e}")); }
+            if let Some(Err(e)) = &state { log(&format!("{id} lights: {e}")); }
             slot.told = state.clone();
-            (tell.lock().unwrap())(Event(which, state));
+            (tell.lock().unwrap())(Event(i, state));
         }
         let mut until = Instant::now() + Duration::from_secs(60);
         if warm_cpu || warm_gpu { until = until.min(next_temp); }

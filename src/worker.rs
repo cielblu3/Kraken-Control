@@ -1,11 +1,11 @@
-//! Owns the cooler on one background thread. The window says what it wants; the worker sends
+//! Owns the cooler and the fan hub on one background thread. Either works without the other. The window says what it wants; the worker sends
 //! it, and sends all of it again whenever the cooler (re)connects.
 
 use crate::cpu::{Reading, Smoother};
 use crate::curve::{self, Channel, Plan, TempSource};
-use crate::device::{Device, Error, LcdKind, Status, LCD_SIZE};
+use crate::device::{Error, LcdKind, Status, LCD_SIZE};
+use crate::devices::{About, Cooler, FanHub};
 use crate::gpu;
-use crate::lianli::Hub;
 use crate::light::{self, Light, Mode, Zone};
 use crate::settings::media_cache;
 use crate::util::log;
@@ -17,6 +17,8 @@ pub enum Link { Searching, Connected, NotFound, Failed }
 
 pub enum Event {
     Link(Link, String),
+    /// What the cooler is, before it is said to be connected.
+    Cooler(About),
     Status(Status),
     /// The CPU temperature used for the curves and the reading behind it.
     Cpu(Option<f64>, Reading),
@@ -27,8 +29,8 @@ pub enum Event {
     Panel(i32, i32),
     /// LED counts of each ring on the pump and on the fans, after connecting.
     Lights(Vec<usize>, Vec<usize>),
-    /// The Lian Li hub that drives the fans instead of the Kraken: its name, or why it is not
-    /// driving them. None when the fans are on the Kraken.
+    /// The hub that drives the fans instead of the cooler: its name, or why it is not
+    /// driving them. None when the fans are on the cooler.
     Hub(Option<Result<String, String>>),
 }
 
@@ -52,8 +54,8 @@ struct Wants {
     /// A light besides the cooler's follows the liquid.
     liquid: bool,
     plans: [Option<Plan>; 2],
-    /// The fans are on a Lian Li hub rather than on the Kraken.
-    hub: bool,
+    /// The hub the fans are on, by its driver, or empty for the cooler.
+    hub: String,
     brightness: i32,
     orientation: i32,
     screen: Option<LcdKind>,
@@ -83,9 +85,14 @@ const TEST_TIME: Duration = Duration::from_secs(30);
 const SECOND: Duration = Duration::from_secs(1);
 /// How often the connection is checked while nobody looks.
 const IDLE_CHECK: Duration = Duration::from_secs(10);
-/// How often the liquid is read while a Lian Li hub follows it, and how often a missing hub is looked for.
+/// How often the liquid is read while a hub follows it, and how often a missing hub is looked for.
 const HUB_CHECK: Duration = Duration::from_secs(2);
 const HUB_RETRY: Duration = Duration::from_secs(5);
+/// How often a missing cooler is looked for, and how soon one that was lost.
+const RETRY: Duration = Duration::from_secs(3);
+const RETRY_LOST: Duration = Duration::from_millis(1500);
+/// Fans on a hub are left at least this fast where no liquid can say how fast they should be.
+const LEFT_ALONE: i32 = 60;
 /// Live pictures: at most 10 a second, below the 12 others measured as safe, and one a
 /// second when nothing changes, so the screen does not fall back to something else.
 /// The shortest time between two pictures of a web page; the page decides how often they come.
@@ -103,18 +110,18 @@ pub struct Worker { shared: Shared, thread: Option<std::thread::JoinHandle<()>> 
 
 impl Worker {
     pub fn start(
-        open: impl FnMut() -> Result<Option<Device>, String> + Send + 'static,
-        open_hub: impl FnMut() -> Result<Option<Hub>, String> + Send + 'static,
+        open: impl FnMut() -> Result<Option<Box<dyn Cooler>>, String> + Send + 'static,
+        open_hub: impl FnMut(&str) -> Result<Option<Box<dyn FanHub>>, String> + Send + 'static,
         read_cpu: impl FnMut() -> Reading + Send + 'static,
         gpu: gpu::Monitor,
         tell: impl Fn(Event) + Send + 'static,
     ) -> Worker {
         let shared: Shared = Arc::new((Mutex::new(Wants { brightness: -1, orientation: -1, ..Default::default() }), Condvar::new()));
         let s = shared.clone();
-        let thread = std::thread::Builder::new().name("Kraken".into()).stack_size(256 * 1024).spawn(move || {
+        let thread = std::thread::Builder::new().name("Cooler".into()).stack_size(256 * 1024).spawn(move || {
             let now = Instant::now();
             Run {
-                shared: s, open: Box::new(open), open_hub: Box::new(open_hub), hub: None, hub_retry: now, hub_told: None, liquid: None, hub_lights: true, hub_busy: false, hub_heat: None, read_cpu: Box::new(read_cpu), gpu, gpu_temp: Smoother::default(), next_gpu: now, tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
+                shared: s, open: Box::new(open), open_hub: Box::new(open_hub), hub: None, hub_id: String::new(), hub_retry: now, hub_told: None, liquid: None, hub_lights: true, hub_busy: false, hub_heat: None, read_cpu: Box::new(read_cpu), gpu, gpu_temp: Smoother::default(), next_gpu: now, tell: Box::new(tell), cpu: Smoother::default(), cpu_problem: None,
                 held: [None; 2], start: now, next_status: now, next_cpu: now, next_lights: Some(now), store: Store::No, repaint_until: now, cpu_logged: false,
                 light_gap: LIGHT_FASTEST, light_frames: 0, light_missed: 0, light_logged: now,
                 live: Live::default(), not_found_logged: false,
@@ -130,8 +137,8 @@ impl Worker {
         self.shared.1.notify_one();
     }
 
-    /// Drives the fans through a Lian Li hub (true) or the Kraken's fan header (false).
-    pub fn use_hub(&self, on: bool) { self.want(FAN | HUB, |w| w.hub = on); }
+    /// Drives the fans through a hub, by its driver, or through the cooler's fan header when that is empty.
+    pub fn use_hub(&self, id: &str) { self.want(FAN | HUB, |w| w.hub = id.into()); }
     pub fn set_speed(&self, ch: Channel, plan: Plan) { self.want(if ch == Channel::Pump { PUMP } else { FAN }, |w| w.plans[ch as usize] = Some(plan)); }
     pub fn set_lights(&self, ring: Light, fans: Light) { self.set_all_lights(ring, fans.clone(), fans); }
     /// The same with lighting of its own for the outer ring of the fans on a hub.
@@ -209,9 +216,11 @@ enum Held { Liquid, Duty(i32) }
 
 struct Run {
     shared: Shared,
-    open: Box<dyn FnMut() -> Result<Option<Device>, String>>,
-    open_hub: Box<dyn FnMut() -> Result<Option<Hub>, String>>,
-    hub: Option<Hub>,
+    open: Box<dyn FnMut() -> Result<Option<Box<dyn Cooler>>, String>>,
+    open_hub: Box<dyn FnMut(&str) -> Result<Option<Box<dyn FanHub>>, String>>,
+    hub: Option<Box<dyn FanHub>>,
+    /// The driver of the hub that is or was open.
+    hub_id: String,
     /// When to look for a missing hub again.
     hub_retry: Instant,
     /// What the window was last told about the hub.
@@ -258,41 +267,47 @@ impl Run {
         let _ = self.shared.1.wait_timeout_while(w, until.saturating_duration_since(Instant::now()), |w| w.todo == 0 && !w.stop && !w.reconnect && !w.refresh);
     }
 
-    /// The same while there is no cooler, when only stopping matters.
-    fn pause(&self, ms: u64) {
+    /// The same while there is neither a cooler nor a hub, when only stopping matters.
+    fn pause(&self, until: Instant) {
         let w = self.shared.0.lock().unwrap();
-        let _ = self.shared.1.wait_timeout_while(w, Duration::from_millis(ms), |w| !w.stop && !w.reconnect);
+        let _ = self.shared.1.wait_timeout_while(w, until.saturating_duration_since(Instant::now()), |w| !w.stop && !w.reconnect && w.hub.is_empty());
     }
 
     fn run(&mut self) {
-        let mut dev: Option<Device> = None;
+        let mut dev: Option<Box<dyn Cooler>> = None;
+        let mut look = Instant::now();
         loop {
-            {
+            let use_hub = {
                 let mut w = self.shared.0.lock().unwrap();
                 if w.stop { break; }
-                if std::mem::take(&mut w.reconnect) { dev = None; }
-            }
-            let Some(d) = dev.as_mut() else {
-                dev = self.connect();
-                if dev.is_none() { self.pause(3000); }
-                continue;
+                if std::mem::take(&mut w.reconnect) { dev = None; look = Instant::now(); }
+                !w.hub.is_empty()
             };
-            match self.step(d) {
-                Ok(until) => self.wait(until),
+            if dev.is_none() && Instant::now() >= look {
+                dev = self.connect();
+                look = Instant::now() + RETRY;
+            }
+            if dev.is_none() && !use_hub && self.hub.is_none() { self.pause(look); continue; }
+            match self.step(&mut dev) {
+                Ok(until) => self.wait(if dev.is_none() { until.min(look) } else { until }),
                 Err(e) => {
                     log(&format!("Connection lost: {e}"));
                     (self.tell)(Event::Link(Link::Failed, e));
                     dev = None;
-                    self.pause(1500);
+                    look = Instant::now() + RETRY_LOST;
                 }
             }
         }
         // The hub cannot follow anything by itself: leave it at the speed the liquid asks for now.
         if let Some(h) = self.hub.as_mut() {
             let plan = self.shared.0.lock().unwrap().plans[1].clone();
-            if let (Some(p), Some(t)) = (plan, self.liquid) {
-                let duty = curve::duty_at(&p.liquid, t, 0, curve::CRITICAL);
-                match h.set_duty(duty) { Ok(()) => log(&format!("Lian Li hub left at {duty}%")), Err(e) => log(&format!("Lian Li hub: {e}")) }
+            let duty = match (plan, self.liquid) {
+                (Some(p), Some(t)) => Some(curve::duty_at(&p.liquid, t, 0, curve::CRITICAL)),
+                (Some(p), None) if p.liquid.len() == 1 && p.chip.is_none() => None, // a fixed speed stays
+                _ => h.duty().filter(|&d| d < LEFT_ALONE).map(|_| LEFT_ALONE),
+            };
+            if let Some(duty) = duty {
+                match h.set_duty(duty) { Ok(()) => log(&format!("Fan hub left at {duty}%")), Err(e) => log(&format!("Fan hub: {e}")) }
             }
         }
         self.gpu.want(gpu::FOR_CURVES, false);
@@ -300,7 +315,7 @@ impl Run {
         let Some(mut d) = dev else { return };
         // A brightness asked for just before stopping, such as lighting the screen again after the night.
         let (todo, b, o) = { let w = self.shared.0.lock().unwrap(); (w.todo, w.brightness, w.orientation) };
-        if todo & PANEL != 0 && (b >= 0 || o >= 0) { let _ = d.set_screen(if b >= 0 { b } else { d.brightness }, if o >= 0 { o } else { d.orientation }); }
+        if todo & PANEL != 0 && (b >= 0 || o >= 0) { let now = d.panel(); let _ = d.set_screen(if b >= 0 { b } else { now.0 }, if o >= 0 { o } else { now.1 }); }
         for ch in [Channel::Pump, Channel::Fan] {
             if !matches!(self.held[ch as usize], Some(Held::Duty(_))) { continue; }
             let plan = self.shared.0.lock().unwrap().plans[ch as usize].clone();
@@ -308,15 +323,17 @@ impl Run {
         }
     }
 
-    fn connect(&mut self) -> Option<Device> {
+    fn connect(&mut self) -> Option<Box<dyn Cooler>> {
         match (self.open)() {
             Ok(Some(d)) => {
                 self.not_found_logged = false;
                 self.shared.0.lock().unwrap().todo = ALL;
                 self.next_status = Instant::now();
-                (self.tell)(Event::Panel(d.brightness, d.orientation));
+                (self.tell)(Event::Cooler(d.about()));
+                let (b, o) = d.panel();
+                (self.tell)(Event::Panel(b, o));
                 (self.tell)(Event::Lights(d.rings(Zone::Ring).to_vec(), d.rings(Zone::Fans).to_vec()));
-                (self.tell)(Event::Link(Link::Connected, format!("Firmware {}{}", d.firmware, if d.screen_available() { "" } else { ", screen upload unavailable" })));
+                (self.tell)(Event::Link(Link::Connected, d.detail()));
                 Some(d)
             }
             Ok(None) => {
@@ -335,14 +352,15 @@ impl Run {
     }
 
     /// Does what is due and returns when the next thing is.
-    fn step(&mut self, d: &mut Device) -> Result<Instant, String> {
+    fn step(&mut self, dev: &mut Option<Box<dyn Cooler>>) -> Result<Instant, String> {
         let (watched, follows_cpu, follows_gpu, follows_liquid, liquid_too, streaming, use_hub) = {
             let mut w = self.shared.0.lock().unwrap();
             if std::mem::take(&mut w.refresh) { self.next_status = Instant::now(); self.next_cpu = self.next_status; }
             let follows = |s| w.plans.iter().flatten().any(|p| p.chip.as_ref().is_some_and(|c| c.0 == s)) || w.lights.iter().any(|l| l.mode == Mode::Temperature && l.source == s);
-            (w.watched, follows(TempSource::Cpu), follows(TempSource::Gpu), w.lights.iter().any(|l| l.mode == Mode::Temperature && l.source == TempSource::Liquid) || w.liquid, w.liquid, w.screen == Some(LcdKind::Web), w.hub)
+            (w.watched, follows(TempSource::Cpu), follows(TempSource::Gpu), w.lights.iter().any(|l| l.mode == Mode::Temperature && l.source == TempSource::Liquid) || w.liquid, w.liquid, w.screen == Some(LcdKind::Web), w.hub.clone())
         };
-        self.hub_link(use_hub);
+        self.hub_link(&use_hub);
+        let use_hub = !use_hub.is_empty();
         // A web page gets the readings too.
         let watched = watched || streaming;
         let uses_cpu = watched || follows_cpu;
@@ -355,7 +373,7 @@ impl Run {
             if problem != self.cpu_problem || !self.cpu_logged { log(&format!("CPU temperature: {}{}", if t.is_none() { "none. " } else { "" }, r.detail)); }
             self.cpu_logged = true;
             self.cpu_problem = problem;
-            if watched { (self.tell)(Event::Cpu(t, r)); }
+            if watched && dev.is_some() { (self.tell)(Event::Cpu(t, r)); }
         }
         self.gpu.want(gpu::FOR_CURVES, follows_gpu);
         if !follows_gpu { self.gpu_temp = Smoother::default(); }
@@ -363,9 +381,16 @@ impl Run {
             self.next_gpu = Instant::now() + SECOND;
             self.gpu_temp.next(self.gpu.latest().and_then(|r| r.temperature).filter(|&t| crate::cpu::plausible(t)));
         }
-        self.apply(d)?;
-        self.follow(d, Channel::Pump)?; // sends only what changed
-        self.follow(d, Channel::Fan)?;
+        let todo = std::mem::take(&mut self.shared.0.lock().unwrap().todo);
+        if todo & FAN != 0 { if let Some(h) = self.hub.as_mut() { h.forget(); } }
+        if todo & LIGHTS != 0 { self.hub_lights = true; }
+        // The hub first, so it does not wait for a picture on its way to the screen.
+        if use_hub { self.follow_hub(); }
+        if let Some(d) = dev.as_deref_mut() {
+            self.apply(d, todo)?;
+            self.follow(d, Channel::Pump)?; // sends only what changed
+            if !use_hub { self.follow(d, Channel::Fan)?; }
+        }
         if self.hub_lights && self.hub.is_some() {
             // The hub runs its own effects, so the fans' lighting is sent once, when it changes.
             self.hub_lights = false;
@@ -388,38 +413,41 @@ impl Run {
         if self.hub_busy {
             match self.hub.as_mut().map(|h| h.light_step()) { Some(Ok(more)) => self.hub_busy = more, Some(Err(e)) => { self.hub_busy = false; self.hub_lost(e); } None => self.hub_busy = false }
         }
-        if Instant::now() >= self.next_status {
-            self.next_status = Instant::now() + if watched { SECOND } else if use_hub || follows_liquid { HUB_CHECK } else { IDLE_CHECK };
-            let mut s = d.status()?;
-            self.liquid = Some(s.liquid);
-            if use_hub {
-                // The fans' speed comes from the hub; the Kraken's fan header has nothing on it.
-                (s.fan_rpm, s.fan_duty) = (0, 0);
-                if let Some(h) = self.hub.as_mut().filter(|_| watched) {
-                    match h.rpm() {
-                        Ok(r) => (s.fan_rpm, s.fan_duty) = (Hub::mean_rpm(&r), h.duty.unwrap_or(0)),
-                        Err(e) => self.hub_lost(e),
-                    }
-                }
-            }
-            if watched || liquid_too { (self.tell)(Event::Status(s)); }
-        }
-        let mut until = self.next_status;
+        let mut until = Instant::now() + IDLE_CHECK;
         if use_hub && self.hub.is_none() { until = until.min(self.hub_retry); }
         if uses_cpu { until = until.min(self.next_cpu); }
         if follows_gpu { until = until.min(self.next_gpu); }
-        if let Some(t) = self.lights(d)? { until = until.min(t); }
-        if self.hub_busy || (self.hub_lights && self.hub.is_some()) { until = Instant::now(); }
         if let Some((_, t)) = self.hub_heat.filter(|_| self.hub.is_some()) { until = until.min(t); }
-        if streaming { if let Some(t) = self.stream(d)? { until = until.min(t); } } else { self.live = Live::default(); }
+        if let Some(d) = dev.as_deref_mut() {
+            if Instant::now() >= self.next_status {
+                self.next_status = Instant::now() + if watched { SECOND } else if use_hub || follows_liquid { HUB_CHECK } else { IDLE_CHECK };
+                let mut s = d.status()?;
+                self.liquid = Some(s.liquid);
+                if use_hub {
+                    // The fans' speed comes from the hub; the cooler's fan header has nothing on it.
+                    (s.fan_rpm, s.fan_duty) = (0, 0);
+                    if let Some(h) = self.hub.as_mut().filter(|_| watched) {
+                        match h.speed() {
+                            Ok(r) => (s.fan_rpm, s.fan_duty) = (r, h.duty().unwrap_or(0)),
+                            Err(e) => self.hub_lost(e),
+                        }
+                    }
+                }
+                if watched || liquid_too { (self.tell)(Event::Status(s)); }
+            }
+            until = until.min(self.next_status);
+            if let Some(t) = self.lights(d)? { until = until.min(t); }
+            if streaming { if let Some(t) = self.stream(d)? { until = until.min(t); } } else { self.live = Live::default(); }
+        }
+        if self.hub_busy || (self.hub_lights && self.hub.is_some()) { until = Instant::now(); }
         Ok(until)
     }
 
     /// Converts the newest picture of the web page and sends it when due.
-    fn stream(&mut self, d: &mut Device) -> Result<Option<Instant>, String> {
+    fn stream(&mut self, d: &mut dyn Cooler) -> Result<Option<Instant>, String> {
         let (page, pixels, turns) = {
             let mut w = self.shared.0.lock().unwrap();
-            (w.page.take(), w.pixels.take(), if w.orientation >= 0 { w.orientation } else { d.orientation })
+            (w.page.take(), w.pixels.take(), if w.orientation >= 0 { w.orientation } else { d.panel().1 })
         };
         let l = &mut self.live;
         if let Some(px) = pixels {
@@ -474,11 +502,9 @@ impl Run {
         Ok(Some(if l.changed { l.next.unwrap_or(now) } else { l.sent.unwrap_or(now) + FRAME_REPEAT }))
     }
 
-    fn follow(&mut self, d: &mut Device, ch: Channel) -> Result<(), String> {
+    fn follow(&mut self, d: &mut dyn Cooler, ch: Channel) -> Result<(), String> {
         let i = ch as usize;
-        let (plan, use_hub) = { let w = self.shared.0.lock().unwrap(); (w.plans[i].clone(), w.hub) };
-        let Some(plan) = plan else { return Ok(()) };
-        if ch == Channel::Fan && use_hub { self.follow_hub(&plan); return Ok(()); }
+        let Some(plan) = self.shared.0.lock().unwrap().plans[i].clone() else { return Ok(()) };
         let Some((curve, t)) = self.chip(&plan) else {
             if self.held[i] == Some(Held::Liquid) { return Ok(()); }
             d.set_curve(ch, &plan.liquid)?;
@@ -505,32 +531,27 @@ impl Run {
     fn temps(&self) -> [Option<f64>; 3] { [self.cpu.value, self.gpu_temp.value, self.liquid] }
 
     /// Opens the hub while it is wanted, and hands it back to the motherboard once it is not.
-    fn hub_link(&mut self, on: bool) {
-        if !on {
+    fn hub_link(&mut self, id: &str) {
+        if id != self.hub_id {
             if let Some(mut h) = self.hub.take() {
-                match h.motherboard(true) { Ok(()) => log("Lian Li hub handed back to the motherboard"), Err(e) => log(&format!("Lian Li hub: {e}")) }
+                match h.release() { Ok(()) => log(&format!("{} handed back to the motherboard", h.name())), Err(e) => log(&format!("{}: {e}", h.name())) }
             }
-            self.hub_tell(None);
-            return;
+            self.hub_id = id.into();
+            self.hub_retry = Instant::now();
         }
+        if id.is_empty() { return self.hub_tell(None); }
         if self.hub.is_some() || Instant::now() < self.hub_retry { return; }
         self.hub_retry = Instant::now() + HUB_RETRY;
-        match (self.open_hub)() {
+        match (self.open_hub)(id) {
             Ok(Some(h)) => { let n = h.name().to_string(); self.hub = Some(h); self.hub_lights = true; self.hub_tell(Some(Ok(n))); }
-            Ok(None) => {
-                let ids = crate::lianli::products();
-                if self.hub_told.is_none() || matches!(self.hub_told, Some(Ok(_))) {
-                    log(&format!("Lian Li hub not found. Lian Li devices present: {}", if ids.is_empty() { "none".into() } else { ids.join(", ") }));
-                }
-                self.hub_tell(Some(Err("Lian Li hub not found".into())));
-            }
+            Ok(None) => self.hub_tell(Some(Err(format!("{} hub not found", crate::devices::hub_maker(id))))),
             Err(e) => self.hub_tell(Some(Err(e))),
         }
     }
 
     fn hub_tell(&mut self, s: Option<Result<String, String>>) {
         if self.hub_told == s { return; }
-        if let Some(Err(e)) = &s { log(&format!("Lian Li hub: {e}")); }
+        if let Some(Err(e)) = &s { log(&format!("Fan hub: {e}")); }
         self.hub_told = s.clone();
         (self.tell)(Event::Hub(s));
     }
@@ -542,8 +563,9 @@ impl Run {
     }
 
     /// The hub cannot store a curve, so this program sets its speed from the CPU or the liquid.
-    fn follow_hub(&mut self, plan: &Plan) {
-        let chip = self.chip(plan);
+    fn follow_hub(&mut self) {
+        let Some(plan) = self.shared.0.lock().unwrap().plans[Channel::Fan as usize].clone() else { return };
+        let chip = self.chip(&plan);
         let Some(h) = self.hub.as_mut() else { return };
         let hot = self.liquid.is_some_and(|t| t >= curve::CRITICAL);
         let duty = match chip {
@@ -554,30 +576,25 @@ impl Run {
                 None => return,
             },
         };
-        if let Some(now) = h.duty {
+        if let Some(now) = h.duty() {
             if duty == now || ((duty - now).abs() < 2 && duty != 100 && duty != 0) { return; }
         }
         if let Err(e) = h.set_duty(duty) { self.hub_lost(e); }
     }
 
-    fn apply(&mut self, d: &mut Device) -> Result<(), String> {
-        let (todo, b, o, screen) = {
-            let mut w = self.shared.0.lock().unwrap();
-            (std::mem::take(&mut w.todo), w.brightness, w.orientation, w.screen)
-        };
+    fn apply(&mut self, d: &mut dyn Cooler, todo: u8) -> Result<(), String> {
+        let (b, o, screen, use_hub) = { let w = self.shared.0.lock().unwrap(); (w.brightness, w.orientation, w.screen, !w.hub.is_empty()) };
         if todo & PUMP != 0 { self.held[0] = None; self.follow(d, Channel::Pump)?; }
         if todo & FAN != 0 {
             self.held[1] = None;
-            if let Some(h) = self.hub.as_mut() { h.duty = None; }
-            self.follow(d, Channel::Fan)?;
+            if !use_hub { self.follow(d, Channel::Fan)?; }
         }
-        if todo & LIGHTS != 0 { self.hub_lights = true; }
         if todo & LIGHTS != 0 { self.next_lights = Some(Instant::now()); self.store = Store::At(Instant::now() + STORE_DELAY); }
         let panel = todo & PANEL != 0 && (b >= 0 || o >= 0);
         let media = screen.filter(|&k| todo & MEDIA != 0 && k != LcdKind::None);
         // The cooler shows the stored colors when the screen changes, so store the current ones first.
         if panel || media.is_some() { self.store = Store::BeforeScreen; self.lights(d)?; }
-        if panel { d.set_screen(if b >= 0 { b } else { d.brightness }, if o >= 0 { o } else { d.orientation })?; }
+        if panel { let now = d.panel(); d.set_screen(if b >= 0 { b } else { now.0 }, if o >= 0 { o } else { now.1 })?; }
         if let Some(kind) = media.filter(|&k| k != LcdKind::Web) {
             let problem = match self.show(d, kind) {
                 Ok(()) => None,
@@ -591,7 +608,7 @@ impl Run {
         Ok(())
     }
 
-    fn show(&self, d: &mut Device, kind: LcdKind) -> Result<(), Error> {
+    fn show(&self, d: &mut dyn Cooler, kind: LcdKind) -> Result<(), Error> {
         if kind == LcdKind::Temperature { return d.show_temperature(); }
         // Read from disk while sending, so the image does not stay in memory.
         let _file = MEDIA_FILE.lock().unwrap_or_else(|e| e.into_inner());
@@ -601,7 +618,7 @@ impl Run {
     }
 
     /// Sends the lights when due and returns when they are due next.
-    fn lights(&mut self, d: &mut Device) -> Result<Option<Instant>, String> {
+    fn lights(&mut self, d: &mut dyn Cooler) -> Result<Option<Instant>, String> {
         let now = Instant::now();
         let store_at = if let Store::At(t) = self.store { Some(t) } else { None };
         let due = [self.next_lights, store_at].into_iter().flatten().min();
@@ -638,7 +655,7 @@ impl Run {
 
 impl Run {
     /// Speeds the moving lights up while the cooler keeps up, and slows them when it misses pictures.
-    fn light_pace(&mut self, d: &Device, missed: bool) {
+    fn light_pace(&mut self, d: &dyn Cooler, missed: bool) {
         if !d.confirms_lights() { return; }
         self.light_frames += 1;
         if missed {
@@ -651,7 +668,7 @@ impl Run {
         let since = self.light_logged.elapsed();
         if since >= LIGHT_LOG {
             log(&format!("Lights: {:.1} pictures a second, {} not confirmed, last answer {} ms",
-                self.light_frames as f64 / since.as_secs_f64(), self.light_missed, d.light_answer.as_millis()));
+                self.light_frames as f64 / since.as_secs_f64(), self.light_missed, d.light_answer().as_millis()));
             (self.light_frames, self.light_missed, self.light_logged) = (0, 0, Instant::now());
         }
     }

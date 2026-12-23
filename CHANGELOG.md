@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.0.0
+
+- **The app no longer goes by the maker of a device:** every driver now says what its device can do, and the worker, the settings and the pages follow that. Nothing looks different yet; this is the ground for supporting more vendors.
+- Fans on a hub now keep following the CPU or the graphics card while the cooler is not connected.
+- The **Screen** page no longer lists keyboards, graphics cards and other devices without a screen above the preview.
+- Settings and profiles from 3.5 carry over, and 3.5 can still read the ones this version writes.
+
 ## 3.5.0
 
 - **New Audio page, for the Razer Barracuda X** with its 2.4 GHz USB receiver: the headset becomes Windows' default sound device when it turns on, and the device from before comes back when it turns off. A device you pick by hand meanwhile is left alone. The microphone can follow too.

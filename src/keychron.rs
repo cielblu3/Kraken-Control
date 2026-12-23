@@ -70,6 +70,9 @@ pub const BOARD: (f32, f32) = (16.25, 6.25);
 /// The middle of each key, from 0 to 1 across the board and down it.
 pub fn middles() -> Vec<(f32, f32)> { KEYS.iter().map(|&(x, y, w)| ((x + w / 2.0) / BOARD.0, (y + 0.5) / BOARD.1)).collect() }
 
+/// As the settings name it.
+pub const ID: &str = "keychron";
+
 /// The effects the keyboard runs by itself, besides the simple ones.
 pub const MODES: [Mode; 14] = [Mode::Cycle, Mode::Chevron, Mode::OutIn, Mode::Pinwheel, Mode::Spiral, Mode::Beacon, Mode::Raindrops, Mode::PixelRain, Mode::DigitalRain,
     Mode::Heatmap, Mode::Reactive, Mode::ReactiveWide, Mode::Splash, Mode::SolidSplash];

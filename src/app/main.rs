@@ -20,7 +20,8 @@ use kraken::audio::{self, Audio};
 use kraken::cpu::{self, Reading};
 use kraken::curve::{Channel, Speed, SpeedMode, TempSource};
 use kraken::device::{Device, LcdKind, Status};
-use kraken::glow::{self, Glow, Lit};
+use kraken::devices::{self, About};
+use kraken::glow::{self, Glow};
 use kraken::light::Mode;
 use kraken::media::{self, MediaFile};
 use kraken::paint;
@@ -28,7 +29,7 @@ use kraken::settings::{media_cache, Look, NightMode, Settings, Target};
 use kraken::util::*;
 use kraken::win::*;
 use kraken::worker::{Event, Link, Worker, MEDIA_FILE};
-use kraken::{deepcool, diag, gpu, layout, rgb, sim, ui, usb};
+use kraken::{deepcool, diag, gpu, layout, rgb, sim, ui};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -62,7 +63,7 @@ pub enum Msg {
     DesignerReply(String, String),
     /// From the DeepCool LT360 Vision's screen.
     Deep(deepcool::Event),
-    /// From the keyboard's and the graphics card's lights.
+    /// From the devices with lights.
     Glow(kraken::glow::Event),
     /// From the thread that switches the sound to the headset.
     Sound(audio::State),
@@ -178,24 +179,23 @@ pub struct App {
     /// The DeepCool LT360 Vision's screen, which shows the same as the Kraken's.
     pub deep: deepcool::Screen,
     pub deep_link: Link,
-    /// The Lian Li hub plugged in, used or not.
-    pub hub_plugged: Option<u32>,
+    /// The cooler connected now or last, or the one the app was made for until there is one.
+    pub cooler: About,
+    /// The fan hubs plugged in, used or not.
+    pub hubs: Vec<devices::Hub>,
     pub deep_detail: String,
-    /// The lights of the keyboard and the graphics card: the name of each one plugged in, used or not, and
-    /// what it has or why it does not work, while this app runs it.
     glow: Glow,
-    pub glow_plugged: [Option<String>; 2],
     /// Switches the sound to the headset. None in the service, which has no sound of its own.
     pub audio: Option<Audio>,
     pub sound: audio::State,
-    /// The devices in rgb that are plugged in.
+    /// The devices with lights that are plugged in, used or not.
     pub rgb: Vec<rgb::Device>,
-    /// How each is doing, by Lit::index.
+    /// What each has or why it does not work while this app runs it, by its number in the settings.
     pub glow_state: Vec<Option<Result<glow::Info, String>>>,
     /// The LEDs somebody counted, for the threads that open the devices.
     counted: Vec<Arc<Mutex<Vec<usize>>>>,
     /// The demo's devices.
-    simulated: Vec<(rgb::Device, rgb::SimLeds)>,
+    simulated: Vec<(rgb::Device, rgb::SimLamp)>,
     pub demo: bool,
     pub exe: String,
     rx: Receiver<Msg>,
@@ -204,7 +204,7 @@ pub struct App {
     pub link: Link,
     pub link_detail: String,
     pub status: Option<Status>,
-    /// The Lian Li hub's name, or why it does not drive the fans; None while the fans are on the Kraken.
+    /// The hub's name, or why it does not drive the fans; None while the fans are on the cooler.
     pub hub: Option<Result<String, String>>,
     pub cpu: Option<f64>,
     pub cpu_now: Reading,
@@ -338,8 +338,8 @@ fn main() {
     }
 }
 
-/// The simulated keyboard and graphics card.
-const DEMO_LIGHTS: [&str; 2] = ["Keychron V1 Max", "Sapphire NITRO+ RX 9070 XT"];
+/// The demo's hub, a UNI HUB SL-INF.
+const DEMO_HUB: u32 = 0xA102;
 
 fn start(demo: bool, lt360: bool, no_kraken: bool) {
     let host = unsafe {
@@ -364,26 +364,21 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
         deepcool::Screen::start(deepcool::open_usb, move || sensor.read(), tell_deep)
     };
     let monitor = if demo { sim::gpu() } else { gpu::Monitor::real() };
-    let worker = if demo && no_kraken {
-        Worker::start(|| Ok(None), || Ok(None), sim::cpu, monitor.clone(), tell_worker)
-    } else if demo {
+    let worker = if demo {
         let pipe = sim::SimPipe::default();
         pipe.sim.lock().unwrap().save_live = Some(folder().join("live.jpg"));
         let hub = kraken::lianli::SimHub::default();
-        Worker::start(move || Device::new(Box::new(pipe.clone())).map(Some), move || kraken::lianli::Hub::new(Box::new(hub.clone()), 0xA102).map(Some), sim::cpu, monitor.clone(), tell_worker)
+        Worker::start(move || if no_kraken { Ok(None) } else { Device::new(Box::new(pipe.clone())).map(|d| Some(Box::new(d) as Box<dyn devices::Cooler>)) },
+            move |_| kraken::lianli::Hub::new(Box::new(hub.clone()), DEMO_HUB).map(|h| Some(Box::new(h) as Box<dyn devices::FanHub>)), sim::cpu, monitor.clone(), tell_worker)
     } else {
         let mut sensor = cpu::Reader::new(cpu::SHARED_NAME);
-        Worker::start(|| usb::Usb::open()?.map(|u| Device::new(Box::new(u))).transpose(), kraken::lianli::UsbHub::open, move || sensor.read(), monitor.clone(), tell_worker)
+        Worker::start(devices::open_cooler, devices::open_hub, move || sensor.read(), monitor.clone(), tell_worker)
     };
     let t = tell.clone();
     let tell_glow = move |e| t.send(Msg::Glow(e));
-    let glow = if demo {
-        let (keys, card) = (kraken::keychron::SimKeys::default(), kraken::sapphire::SimCard::default());
-        Glow::start([Box::new(move || kraken::keychron::Keyboard::new(Box::new(keys.clone()), DEMO_LIGHTS[0].into(), 0x0913).map(|k| Some(Box::new(k) as Box<dyn glow::Lamp>))),
-            Box::new(move || kraken::sapphire::Card::new(Box::new(card.clone()), DEMO_LIGHTS[1].into()).map(|c| Some(Box::new(c) as Box<dyn glow::Lamp>)))], sim::cpu, monitor.clone(), tell_glow)
-    } else {
+    let glow = if demo { Glow::start(sim::cpu, monitor.clone(), tell_glow) } else {
         let mut sensor = cpu::Reader::new(cpu::SHARED_NAME);
-        Glow::start([Box::new(kraken::keychron::open), Box::new(kraken::sapphire::open)], move || sensor.read(), monitor.clone(), tell_glow)
+        Glow::start(move || sensor.read(), monitor.clone(), tell_glow)
     };
     let mut settings = Settings::load();
     // Web pages need a browser, which the service cannot run: it shows the liquid temperature instead.
@@ -397,7 +392,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
         Some(Audio::start(Box::new(sim.clone()), Box::new(sim), [None, None], tell_sound))
     } else { Some(Audio::start(Box::new(audio::Usb::default()), Box::new(audio::sounds::Windows), before, tell_sound)) };
     let mut app = App {
-        audio, sound: audio::State::default(), host, worker, deep, deep_link: Link::Searching, hub_plugged: None, deep_detail: String::new(), glow, glow_plugged: [None, None], rgb: vec![], glow_state: vec![None, None], counted: vec![], simulated: if demo { rgb::simulated() } else { vec![] }, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
+        audio, sound: audio::State::default(), host, worker, deep, deep_link: Link::Searching, cooler: kraken::device::ABOUT, hubs: vec![], deep_detail: String::new(), glow, rgb: vec![], glow_state: vec![], counted: vec![], simulated: if demo { rgb::demo() } else { vec![] }, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, gpu: monitor, gpu_now: None, gpu_missing: 0, cpu_name: String::new(), cpu_load: None, cpu_times: (0, 0), history: History::default(),
         layouts: vec![], layout_now: String::new(), thumb_due: None, preview_deep: false, panel_window: None, panel_closed: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
@@ -405,7 +400,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
         auto: None, dark: None, update: None, update_told: false,
     };
     FAHRENHEIT.store(app.settings.fahrenheit, Ordering::Relaxed);
-    app.worker.use_hub(app.settings.lian_li);
+    app.worker.use_hub(&app.settings.fan_hub);
     app.send_speed(Channel::Pump);
     app.send_speed(Channel::Fan);
     app.send_lights();
@@ -448,7 +443,7 @@ fn open_window() {
         a.layouts = layout::kept();
         a.layout_now = std::fs::read_to_string(layout::layout_path()).map(|t| layout::shown_name(&t)).unwrap_or_default();
         a.thumb_due = Some(Instant::now() + SETTLE);
-        a.look_for_hub();
+        a.look_for_devices();
         if let Some(w) = &mut a.win { w.wide = wide; w.autostart = on; }
         a.fill_thumbs();
         a.watch();
@@ -891,10 +886,9 @@ impl App {
     pub fn has_cooler(&self) -> bool { match self.link { Link::NotFound => false, Link::Searching => self.deep_link != Link::Connected, _ => true } }
     pub fn any_screen(&self) -> bool { self.link == Link::Connected || self.deep_link == Link::Connected }
 
-    fn look_for_hub(&mut self) {
+    fn look_for_devices(&mut self) {
         // A file in the demo's folder stands for pulling the simulated hub's plug.
-        self.hub_plugged = if self.demo { (!folder().join("unplug-hub").exists()).then_some(0xA102) } else { kraken::lianli::plugged() };
-        self.glow_plugged = if self.demo { DEMO_LIGHTS.map(|n| Some(n.to_string())) } else { [kraken::keychron::plugged(), kraken::sapphire::plugged()] };
+        self.hubs = if !self.demo { devices::hubs() } else if folder().join("unplug-hub").exists() { vec![] } else { kraken::lianli::about(DEMO_HUB).into_iter().collect() };
         self.rgb = if self.demo { self.simulated.iter().map(|s| s.0.clone()).collect() } else { rgb::plugged() };
     }
 
@@ -919,11 +913,12 @@ impl App {
     pub fn save_soon(&self) { unsafe { SetTimer(self.host, SAVE_TIMER, 400, 0) }; }
     pub fn speed_soon(&self, ch: Channel) { unsafe { SetTimer(self.host, PUMP_TIMER + ch as usize, 250, 0) }; self.save_soon(); }
     fn send_speed(&self, ch: Channel) { self.worker.set_speed(ch, if ch == Channel::Pump { &self.settings.pump } else { &self.settings.fan }.plan(ch)); }
-    /// Moves the fans between the Kraken's fan header and a Lian Li hub.
-    pub fn fan_controller_changed(&mut self) {
-        log(&format!("Fans: {}", if self.settings.lian_li { "Lian Li hub" } else { "Kraken" }));
-        if !self.settings.lian_li { self.hub = None; }
-        self.worker.use_hub(self.settings.lian_li);
+    /// Runs the fans from a hub, by its driver, or from the cooler's fan header when that is empty.
+    pub fn run_fans_from(&mut self, hub: &str) {
+        log(&format!("Fans: {}", if hub.is_empty() { self.cooler.family } else { hub }));
+        self.settings.fan_hub = hub.into();
+        if hub.is_empty() { self.hub = None; }
+        self.worker.use_hub(hub);
         self.save_soon();
         self.redraw();
     }
@@ -931,45 +926,46 @@ impl App {
     pub fn tell_audio(&self, o: audio::Order) { if let Some(a) = &self.audio { a.send(o); } }
     pub fn audio_changed(&self) { self.send_audio(); self.save_soon(); self.redraw(); }
     fn send_lights(&mut self) {
-        self.look_after_others();
+        self.look_after_lamps();
         let s = &self.settings;
         self.worker.set_all_lights(s.ring_light.clone(), s.fan_lighting().clone(), s.outer_lighting().clone());
-        let glow = [(Lit::Keys, s.keyboard, s.key_lighting()), (Lit::Card, s.card, s.card_lighting())].into_iter().chain(s.others.iter().enumerate().map(|(i, o)| (Lit::Other(i), o.on, s.other_lighting(i))));
+        let glow = s.lamps.iter().enumerate().map(|(i, o)| (i, o.on, s.lamp_lighting(i)));
         self.worker.follow_liquid(glow.clone().any(|(_, on, l)| on && l.mode == Mode::Temperature && l.source == TempSource::Liquid));
-        rgb::ram::off_asleep(s.others.iter().any(|o| o.dark));
-        for (which, on, l) in glow { self.glow.set(which, on, l.clone()); }
+        rgb::ram::off_asleep(s.lamps.iter().any(|o| o.dark));
+        for (i, on, l) in glow { self.glow.set(i, on, l.clone()); }
     }
-    /// Starts a thread for each of the other devices up to the last one whose lights are run from here.
-    fn look_after_others(&mut self) {
-        let need = self.settings.others.iter().rposition(|o| o.on).map_or(0, |i| i + 1);
+    /// Starts a thread for each device with lights up to the last one that is run from here.
+    fn look_after_lamps(&mut self) {
+        let need = self.settings.lamps.iter().rposition(|o| o.on).map_or(0, |i| i + 1);
         while self.counted.len() < need {
-            let o = &self.settings.others[self.counted.len()];
+            let o = &self.settings.lamps[self.counted.len()];
             let (id, leds) = (o.id.clone(), Arc::new(Mutex::new(o.leds.clone())));
             self.counted.push(leds.clone());
             let simulated = self.simulated.iter().find(|s| s.0.id == id).cloned();
-            self.glow.add(Box::new(move || {
+            self.glow.add(&o.id, Box::new(move || {
                 let leds = leds.lock().unwrap().clone();
-                match &simulated { Some((d, sim)) => rgb::start(d, Box::new(sim.clone()), &leds).map(Some), None => rgb::open(&id, &leds) }
+                match &simulated { Some((d, sim)) => sim.open(d, &leds).map(Some), None => rgb::open(&id, &leds) }
             }));
         }
     }
     /// Changes how many LEDs a channel of one of the other devices has.
     pub fn count_leds(&mut self, i: usize, channel: usize, n: usize) {
-        let o = &mut self.settings.others[i];
+        let o = &mut self.settings.lamps[i];
         if o.leds.len() <= channel { o.leds.resize(channel + 1, 0); }
         o.leds[channel] = n;
         if let Some(c) = self.counted.get(i) { *c.lock().unwrap() = o.leds.clone(); }
-        self.glow.reopen(Lit::Other(i));
+        self.glow.reopen(i);
         self.save_soon();
     }
     /// Takes over the lights of one of them, or lets go of them.
-    pub fn use_glow(&mut self, which: Lit, on: bool) {
-        log(&format!("{which:?} lights: {}", if on { "run by this app" } else { "left alone" }));
-        match which { Lit::Keys => self.settings.keyboard = on, Lit::Card => self.settings.card = on, Lit::Other(i) => self.settings.others[i].on = on }
+    pub fn use_glow(&mut self, i: usize, on: bool) {
+        let o = &mut self.settings.lamps[i];
+        o.on = on;
+        log(&format!("{} lights: {}", o.id, if on { "run by this app" } else { "left alone" }));
         self.lights_changed();
         self.redraw();
     }
-    pub fn test_glow(&self, which: Lit) { self.glow.test(which); }
+    pub fn test_glow(&self, i: usize) { self.glow.test(i); }
     pub fn lights_changed(&mut self) { self.send_lights(); self.save_soon(); }
 
     /// The brightness and rotation to the cooler, with the night or idle schedule taken in.
@@ -1011,8 +1007,7 @@ impl App {
         let before = self.current_look();
         let s = &mut self.settings;
         (s.pump, s.fan, s.ring_light, s.fan_light, s.outer_light, s.lights_together) = (l.pump.clone(), l.fan.clone(), l.ring_light.clone(), l.fan_light.clone(), l.outer_light.clone(), l.lights_together);
-        (s.key_light, s.card_light) = (l.key_light.clone(), l.card_light.clone());
-        s.set_other_lights(&l.other_lights);
+        s.set_lamp_lights(&l.lamp_lights);
         (s.brightness, s.overlay) = (l.brightness, l.overlay);
         self.send_speed(Channel::Pump);
         self.send_speed(Channel::Fan);
@@ -1350,7 +1345,7 @@ impl App {
                 Msg::Designer(m) => self.designer_message(&m),
                 Msg::DesignerReply(name, text) => web::designer_reply(&name, &text),
                 Msg::WebLoaded => if self.settings.screen == LcdKind::Web && (self.info.1 || self.deep_only() || self.info.0 == LOADING) { self.set_info("", false) },
-                Msg::Glow(glow::Event(which, state)) => { let i = which.index(); if self.glow_state.len() <= i { self.glow_state.resize(i + 1, None); } self.glow_state[i] = state; self.look_for_hub(); self.redraw(); }
+                Msg::Glow(glow::Event(i, state)) => { if self.glow_state.len() <= i { self.glow_state.resize(i + 1, None); } self.glow_state[i] = state; self.look_for_devices(); self.redraw(); }
                 Msg::Deep(deepcool::Event::Link(l, d)) => {
                     (self.deep_link, self.deep_detail) = (l, d);
                     if l != Link::Connected && self.link != Link::Connected { self.cpu_now = Reading::default(); }
@@ -1409,6 +1404,7 @@ impl App {
                 self.sync_preview();
                 self.redraw();
             }
+            Event::Cooler(c) => self.cooler = c,
             Event::Status(s) => { self.glow.set_liquid(Some(s.liquid)); web::readings(Some(s.liquid), self.cpu); web::cooler(Some(s.pump_rpm as f64), Some(s.fan_rpm as f64)); self.deep.set_liquid(Some(s.liquid)); overlay::liquid(s.liquid); self.status = Some(s); self.live_soon(); }
             Event::Cpu(t, r) => {
                 web::readings(None, t);
@@ -1430,7 +1426,7 @@ impl App {
                 self.redraw();
             }
             Event::Lights(r, f) => { self.lights = Some((r, f)); self.redraw(); }
-            Event::Hub(h) => { self.hub = h; self.look_for_hub(); self.redraw(); }
+            Event::Hub(h) => { self.hub = h; self.look_for_devices(); self.redraw(); }
         }
     }
 
@@ -1543,7 +1539,7 @@ unsafe extern "system" fn host_proc(h: H, msg: u32, w: usize, l: isize) -> isize
                 match w {
                     SAVE_TIMER => a.settings.save(),
                     LIVE_TIMER => a.show_live(),
-                    DEVICES_TIMER => { a.look_for_hub(); a.tell_audio(audio::Order::Look); a.redraw(); }
+                    DEVICES_TIMER => { a.look_for_devices(); a.tell_audio(audio::Order::Look); a.redraw(); }
                     PUMP_TIMER => a.send_speed(Channel::Pump),
                     FAN_TIMER => a.send_speed(Channel::Fan),
                     APPS_TIMER => { a.check_apps(); a.arm_timers(); }

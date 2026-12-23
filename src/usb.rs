@@ -34,6 +34,11 @@ pub(crate) fn interface_paths(class: &GUID) -> Vec<String> {
     out
 }
 
+/// The Kraken, ready to use. None when it is not connected.
+pub fn open_kraken() -> Result<Option<Box<dyn crate::devices::Cooler>>, String> {
+    Ok(match Usb::open()? { Some(u) => Some(Box::new(crate::device::Device::new(Box::new(u))?)), None => None })
+}
+
 /// HID interface paths of all NZXT devices.
 pub fn find_nzxt() -> Vec<String> {
     let mut hid = GUID::default();

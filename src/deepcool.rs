@@ -9,6 +9,7 @@
 
 use crate::area::Area;
 use crate::cpu::{Reading, Smoother};
+use crate::devices::{self, About};
 use crate::media::{self, MediaFile};
 use crate::paint::{rc, Align, Canvas, Font};
 use crate::util::log;
@@ -19,7 +20,10 @@ use std::time::{Duration, Instant};
 
 pub const VENDOR: u32 = 0x3633;
 pub const PRODUCT: u32 = 0x002E;
-pub const NAME: &str = "DeepCool LT360 Vision";
+pub const ABOUT: About = About { name: "DeepCool LT360 Vision", short: "LT360 Vision", family: "LT360", screen: Some(SCREEN), pump: false, fans: false };
+pub const NAME: &str = ABOUT.name;
+/// As it is seen: the panel lies on its side.
+pub const SCREEN: devices::Screen = devices::Screen { width: HEIGHT, height: WIDTH, round: false };
 /// The panel's own size, upright.
 pub const WIDTH: usize = 480;
 pub const HEIGHT: usize = 854;
