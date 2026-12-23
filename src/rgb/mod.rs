@@ -11,6 +11,7 @@ pub mod nzxt;
 pub mod ram;
 pub mod razer;
 
+use crate::devices::Trust;
 use crate::glow::{Info, Lamp};
 use crate::hid::{Found, Hid, Reports};
 use crate::light::{Light, Mode};
@@ -35,10 +36,10 @@ pub struct Device {
 
 /// What the devices are listed under.
 #[derive(PartialEq, PartialOrd, Clone, Copy, Debug)]
-pub enum Group { Cooling, Lighting, Peripherals, Memory }
+pub enum Group { Cooling, Inside, Desk }
 
 impl Group {
-    pub fn name(self) -> &'static str { match self { Group::Cooling => "Cooling", Group::Lighting => "Lighting", Group::Peripherals => "Peripherals", Group::Memory => "Memory" } }
+    pub fn name(self) -> &'static str { match self { Group::Cooling => "Cooling", Group::Inside => "Inside the PC", Group::Desk => "On the Desk" } }
 }
 
 /// How a device's lights lie, for the preview.
@@ -56,7 +57,7 @@ impl Device {
     fn new(id: &str, name: String, maker: Maker) -> Device { Device { id: id.into(), name, maker } }
 
     pub fn group(&self) -> Group {
-        match self.maker { Maker::Keychron | Maker::Razer(_) => Group::Peripherals, Maker::Memory => Group::Memory, _ => Group::Lighting }
+        match self.maker { Maker::Keychron | Maker::Razer(_) => Group::Desk, _ => Group::Inside }
     }
     pub fn surface(&self) -> Surface { match self.maker { Maker::Keychron => Surface::Keys, Maker::Sapphire => Surface::Bar, _ => Surface::Strips } }
 
@@ -68,7 +69,16 @@ impl Device {
     pub fn called(&self) -> &str { match self.maker { Maker::Keychron => "keyboard", Maker::Sapphire => "graphics card", _ => &self.name } }
     /// What it can do, as tags.
     pub fn tags(&self) -> Vec<&'static str> {
-        match self.maker { Maker::Keychron => vec!["Key Lighting"], Maker::Sapphire => vec!["Card Lighting"], Maker::Memory => vec!["LED Lighting"], _ => vec!["LED Lighting", "Not Tested Yet"] }
+        match self.maker { Maker::Keychron => vec!["Key Lighting"], Maker::Sapphire => vec!["Card Lighting"], _ => vec!["LED Lighting"] }
+    }
+    pub fn trust(&self) -> Trust {
+        // Of the memory and the keyboards, one of each has been tried.
+        match self.maker {
+            Maker::Keychron if self.name.contains("V1 Max") => Trust::Confirmed,
+            Maker::Memory if self.name == "Corsair Vengeance RGB DDR5" => Trust::Confirmed,
+            Maker::Sapphire => Trust::Confirmed,
+            _ => Trust::Untested,
+        }
     }
     /// The checkbox that has this app run its lights.
     pub fn switch(&self) -> &'static str {
@@ -95,17 +105,17 @@ impl Device {
     pub fn advice(&self, on: bool) -> String {
         if self.maker == Maker::Keychron {
             return if on { "Works by cable or with the 2.4 GHz receiver, not over Bluetooth. Unchecked, it keeps this lighting until it is switched off." }
-                else { "Runs the keys' lighting by cable or 2.4 GHz receiver. Nothing is stored in the keyboard." }.into();
+                else { "Runs the keys' lighting by cable or 2.4 GHz receiver. Close Keychron Launcher first. Nothing is stored in the keyboard." }.into();
         }
         if self.maker == Maker::Sapphire {
             return "Goes through AMD's driver, so nothing else has to be installed. Close Sapphire TriXX first. Unchecked, the app no longer changes the card's lights.".into();
         }
         if self.maker == Maker::Memory {
-            return "Confirmed on Vengeance RGB DDR5; please report how other memory does. Close Corsair iCUE and other lighting programs first. The lights share a bus with the chips that hold the memory's settings. \
+            return "Close Corsair iCUE and other lighting programs first. The lights share a bus with the chips that hold the memory's settings. \
                 The app never uses those chips' addresses, but some PCs had trouble starting after other lighting programs used that bus. Goes through the Kraken Control Service, and saves nothing in the memory.".into();
         }
         let count = if self.counted() > 0 { " It cannot tell how many LEDs are connected, so set them here; the arrow keys change a number by one." } else { "" };
-        format!("New, and not tested on a real device yet: please report how it goes. Close {} first.{count} The app saves nothing in the device.", self.rival())
+        if on { format!("Please report how it goes, with the diagnostic report.{count}") } else { format!("Close {} first. The app saves nothing in the device.", self.rival()) }
     }
 }
 
@@ -295,7 +305,7 @@ pub fn demo() -> Vec<(Device, SimLamp)> {
 pub fn simulated() -> Vec<(Device, SimLeds)> {
     [(razer::VENDOR, 0x0A24, vec![]), (corsair::VENDOR, 0x0C0B, vec![]), (nzxt::VENDOR, 0x2012, vec![0x13, 0x13, 0, 0, 0, 0, 0x04])].into_iter().filter_map(|(v, p, accessories)| {
         let usage = if v == razer::VENDOR { razer::MODELS.iter().find(|m| m.product == p)?.at[0] } else { (0, 0, 0) };
-        let d = known(v, &Found { path: format!("mi_{:02x}", usage.0), product: p, usage: (usage.1, usage.2), name: String::new() })?;
+        let d = known(v, &Found { path: format!("mi_{:02x}", usage.0), vendor: v, product: p, usage: (usage.1, usage.2), name: String::new() })?;
         Some((d, SimLeds { state: std::sync::Arc::new(Mutex::new(SimLedsState { accessories, ..Default::default() })) }))
     }).collect()
 }

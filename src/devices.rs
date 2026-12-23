@@ -12,6 +12,20 @@ use crate::light::{Light, Mode, Zone};
 use std::io::Read;
 use std::time::Duration;
 
+/// How sure it is that a driver works.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Trust {
+    /// Tried by the people who make this app.
+    Confirmed,
+    /// Somebody who has one said so.
+    Reported,
+    Untested,
+}
+
+impl Trust {
+    pub fn name(self) -> &'static str { match self { Trust::Confirmed => "Confirmed", Trust::Reported => "Reported Working", Trust::Untested => "Not Tested Yet" } }
+}
+
 /// A screen, in pixels as they are seen.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Screen { pub width: usize, pub height: usize, pub round: bool }
@@ -29,6 +43,7 @@ pub struct About {
     pub pump: bool,
     /// It has a header for fans.
     pub fans: bool,
+    pub trust: Trust,
 }
 
 /// A connected cooler. One that lacks something leaves out what goes with it. Every `Err(String)` and `Error::Link`
@@ -92,6 +107,7 @@ pub struct Hub {
     pub modes: Vec<Mode>,
     /// The maker's program, which has to be closed.
     pub rival: &'static str,
+    pub trust: Trust,
 }
 
 // ---- the drivers ---------------------------------------------------------------

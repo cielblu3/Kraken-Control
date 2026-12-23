@@ -32,6 +32,8 @@ pub enum Event {
     /// The hub that drives the fans instead of the cooler: its name, or why it is not
     /// driving them. None when the fans are on the cooler.
     Hub(Option<Result<String, String>>),
+    /// The duty and speed of the fans on the hub, while no cooler is connected to report them with.
+    Fans(i32, i32),
 }
 
 const PUMP: u8 = 1;
@@ -267,27 +269,28 @@ impl Run {
         let _ = self.shared.1.wait_timeout_while(w, until.saturating_duration_since(Instant::now()), |w| w.todo == 0 && !w.stop && !w.reconnect && !w.refresh);
     }
 
-    /// The same while there is neither a cooler nor a hub, when only stopping matters.
+    /// The same while there is neither a cooler nor a hub, and nobody looks, when only stopping matters.
     fn pause(&self, until: Instant) {
         let w = self.shared.0.lock().unwrap();
-        let _ = self.shared.1.wait_timeout_while(w, until.saturating_duration_since(Instant::now()), |w| !w.stop && !w.reconnect && w.hub.is_empty());
+        let _ = self.shared.1.wait_timeout_while(w, until.saturating_duration_since(Instant::now()), |w| !w.stop && !w.reconnect && !w.watched && w.hub.is_empty());
     }
 
     fn run(&mut self) {
         let mut dev: Option<Box<dyn Cooler>> = None;
         let mut look = Instant::now();
         loop {
-            let use_hub = {
+            let busy = {
                 let mut w = self.shared.0.lock().unwrap();
                 if w.stop { break; }
                 if std::mem::take(&mut w.reconnect) { dev = None; look = Instant::now(); }
-                !w.hub.is_empty()
+                // The window shows the CPU without a cooler too.
+                w.watched || !w.hub.is_empty()
             };
             if dev.is_none() && Instant::now() >= look {
                 dev = self.connect();
                 look = Instant::now() + RETRY;
             }
-            if dev.is_none() && !use_hub && self.hub.is_none() { self.pause(look); continue; }
+            if dev.is_none() && !busy && self.hub.is_none() { self.pause(look); continue; }
             match self.step(&mut dev) {
                 Ok(until) => self.wait(if dev.is_none() { until.min(look) } else { until }),
                 Err(e) => {
@@ -373,7 +376,7 @@ impl Run {
             if problem != self.cpu_problem || !self.cpu_logged { log(&format!("CPU temperature: {}{}", if t.is_none() { "none. " } else { "" }, r.detail)); }
             self.cpu_logged = true;
             self.cpu_problem = problem;
-            if watched && dev.is_some() { (self.tell)(Event::Cpu(t, r)); }
+            if watched { (self.tell)(Event::Cpu(t, r)); }
         }
         self.gpu.want(gpu::FOR_CURVES, follows_gpu);
         if !follows_gpu { self.gpu_temp = Smoother::default(); }
@@ -438,6 +441,12 @@ impl Run {
             until = until.min(self.next_status);
             if let Some(t) = self.lights(d)? { until = until.min(t); }
             if streaming { if let Some(t) = self.stream(d)? { until = until.min(t); } } else { self.live = Live::default(); }
+        } else if let Some(h) = self.hub.as_mut().filter(|_| use_hub && watched) {
+            if Instant::now() >= self.next_status {
+                self.next_status = Instant::now() + SECOND;
+                match h.speed() { Ok(r) => (self.tell)(Event::Fans(h.duty().unwrap_or(0), r)), Err(e) => self.hub_lost(e) }
+            }
+            until = until.min(self.next_status);
         }
         if self.hub_busy || (self.hub_lights && self.hub.is_some()) { until = Instant::now(); }
         Ok(until)

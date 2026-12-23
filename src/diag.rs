@@ -46,6 +46,35 @@ pub fn windows_version() -> String {
     }
 }
 
+/// Every HID device by its ids, with what it says it is, for a device that no driver knows yet.
+/// Its serial number is left out. `known` holds the ids that a driver knows.
+pub fn hid_devices(found: &[crate::hid::Found], known: &[String]) -> Vec<String> {
+    let mut list: Vec<(String, String, Vec<String>)> = vec![];
+    for f in found {
+        let id = format!("{:04x}:{:04x}", f.vendor, f.product);
+        let kind = match f.usage { (1, 2) => "mouse".into(), (1, 6) => "keyboard".into(), (0x59, _) => "Windows Dynamic Lighting".into(), (page, usage) => format!("{page:04X}/{usage:X}") };
+        let i = list.iter().position(|d| d.0 == id).unwrap_or_else(|| { list.push((id, String::new(), vec![])); list.len() - 1 });
+        if list[i].1.is_empty() { list[i].1 = f.name.clone(); }
+        if !list[i].2.contains(&kind) { list[i].2.push(kind); }
+    }
+    list.sort();
+    list.into_iter().map(|(id, name, kinds)| {
+        let driver = if known.iter().any(|k| k.eq_ignore_ascii_case(&id)) { "" } else { ", no driver" };
+        format!("{id} {}: {}{driver}", if name.is_empty() { "(no name)" } else { &name }, kinds.join(", "))
+    }).collect()
+}
+
+/// The ids of the connected devices that a driver of this app knows.
+fn known_devices() -> Vec<String> {
+    use crate::audio::barracuda;
+    let mut v: Vec<String> = crate::rgb::plugged().into_iter().map(|d| d.id).collect();
+    v.push(format!("{:04x}:{:04x}", crate::usb::VENDOR, crate::usb::PRODUCT));
+    if crate::lianli::plugged().is_some() { v.extend(crate::lianli::products().iter().map(|p| format!("{:04x}:{p}", crate::lianli::VENDOR))); }
+    if crate::keychron::plugged().is_some() { v.extend(crate::keychron::products().iter().filter_map(|p| p.split(' ').next().map(String::from))); }
+    v.extend(crate::hid::find(barracuda::VENDOR).iter().filter(|f| barracuda::is_receiver(f)).map(|f| format!("{:04x}:{:04x}", f.vendor, f.product)));
+    v
+}
+
 pub fn report() -> String {
     let mut s = String::new();
     let ids: Vec<String> = nzxt_products().iter().map(|i| format!("1e71:{i}")).collect();
@@ -66,6 +95,9 @@ pub fn report() -> String {
     let _ = writeln!(s, "Memory: {}", list(crate::rgb::ram::installed().iter().map(|(p, k)| format!("{p} {k}").trim().to_string()).collect()));
     for l in crate::rgb::last() { let _ = writeln!(s, "  {l}"); }
     let _ = writeln!(s, "Headset receivers: {}, Barracuda Switch running: {}", list(crate::hid::find(crate::audio::barracuda::VENDOR).iter().filter(|f| crate::audio::barracuda::is_receiver(f)).map(|f| format!("1532:{:04x}", f.product)).collect()), if old_switch_running() { "yes" } else { "no" });
+    let _ = writeln!(s, "Mice, keyboards and other HID devices:");
+    let hid = hid_devices(&crate::hid::all(), &known_devices());
+    for l in if hid.is_empty() { vec!["none".to_string()] } else { hid } { let _ = writeln!(s, "  {l}"); }
     let _ = writeln!(s, "CPU temperature: {}{}\n\nLog:", cpu.temp.map_or("none. ".into(), |t| format!("{t:.1} °C, ")), cpu.detail);
     match std::fs::read(log_path()) {
         Ok(b) => {

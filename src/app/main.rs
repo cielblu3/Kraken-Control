@@ -101,7 +101,6 @@ pub enum Act {
     /// The menu of what can be added to the gallery, at this place in the window.
     AddMenu(RECT),
     /// The menu of presets for the pump or the fans alone.
-    ModeMenu(Channel, RECT),
     /// The preview takes the shape of the LT360 Vision's screen (true) or the Kraken's.
     PreviewDeep(bool),
     WebPage,
@@ -138,7 +137,7 @@ impl Auto { pub fn app(&self) -> &str { &self.app } }
 
 /// The last minute of each reading, one a second, for the small graphs on the Home page.
 #[derive(Default)]
-pub struct History { last: Option<Instant>, v: [VecDeque<f32>; 6] }
+pub struct History { last: Option<Instant>, v: [VecDeque<f32>; 7] }
 
 impl History {
     pub const KEPT: usize = 60;
@@ -148,11 +147,12 @@ impl History {
     pub const LOAD: usize = 3;
     pub const PUMP: usize = 4;
     pub const FANS: usize = 5;
+    pub const MEMORY: usize = 6;
 
     pub fn of(&self, i: usize) -> &VecDeque<f32> { &self.v[i] }
 
     /// Adds one of each. After a pause, when nobody looked, it starts over.
-    fn add(&mut self, now: [Option<f64>; 6]) {
+    fn add(&mut self, now: [Option<f64>; 7]) {
         if self.last.is_some_and(|t| t.elapsed() > Duration::from_secs(10)) { self.v = Default::default(); }
         self.last = Some(Instant::now());
         for (v, n) in self.v.iter_mut().zip(now) {
@@ -218,6 +218,12 @@ pub struct App {
     pub cpu_name: String,
     /// From 0 to 1, and the counts it is worked out from.
     pub cpu_load: Option<f64>,
+    /// How much of the memory is in use, in percent, and all of it in GB.
+    pub memory: (f64, u32),
+    /// Duty and speed of the fans on a hub while no cooler is connected.
+    hub_fans: Option<(i32, i32)>,
+    /// The headset's receiver is plugged in, used or not.
+    pub headset: bool,
     cpu_times: (u64, u64),
     pub history: History,
     /// The designer's layouts, and the name of the one in use.
@@ -394,7 +400,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     let mut app = App {
         audio, sound: audio::State::default(), host, worker, deep, deep_link: Link::Searching, cooler: kraken::device::ABOUT, hubs: vec![], deep_detail: String::new(), glow, rgb: vec![], glow_state: vec![], counted: vec![], simulated: if demo { rgb::demo() } else { vec![] }, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
-        cpu: None, cpu_now: Reading::default(), lights: None, gpu: monitor, gpu_now: None, gpu_missing: 0, cpu_name: String::new(), cpu_load: None, cpu_times: (0, 0), history: History::default(),
+        cpu: None, cpu_now: Reading::default(), lights: None, gpu: monitor, gpu_now: None, gpu_missing: 0, cpu_name: String::new(), cpu_load: None, memory: (0.0, 0), hub_fans: None, headset: false, cpu_times: (0, 0), history: History::default(),
         layouts: vec![], layout_now: String::new(), thumb_due: None, preview_deep: false, panel_window: None, panel_closed: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
         convert_job: Default::default(), preview_job: Default::default(), picking: false, win: None, place: None, switching: false, settings,
         auto: None, dark: None, update: None, update_told: false,
@@ -546,11 +552,6 @@ pub fn perform(act: Act) {
             with_app(|a| { a.forget_tile(&t); Act::None });
         }
         Act::AddMenu(r) => match window::add_menu(owner(), r) { 1 => perform(Act::ChooseFile), 2 => perform(Act::WebPage), _ => {} },
-        Act::ModeMenu(ch, r) => {
-            let Some(now) = APP.with(|a| a.borrow().as_ref().map(|a| a.speed(ch).mode)) else { return };
-            let Some(m) = window::mode_menu(owner(), r, now) else { return };
-            with_app(|a| { a.speed_mut(ch).choose(ch, m); a.speed_soon(ch); a.redraw(); Act::None });
-        }
         Act::PreviewDeep(on) => with_app(|a| { a.preview_deep = on; a.sync_preview(); Act::None }),
         Act::OpenWindow => { perform(Act::ClosePanel); open_window(); }
         Act::OpenPanel => {
@@ -767,8 +768,10 @@ impl App {
             let t = self.gpu_now.as_ref().and_then(|g| g.temperature);
             self.gpu_missing = if t.is_some() { 0 } else { self.gpu_missing.saturating_add(1) };
             if self.settings.screen == LcdKind::Stats { overlay::gpu(t); }
+            let mut m = MEMORYSTATUSEX { size: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+            if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 { self.memory = (m.load as f64, (m.total as f64 / (1u64 << 30) as f64).ceil() as u32); }
             let s = self.status;
-            self.history.add([self.cpu_now.temp, t, s.map(|s| s.liquid), self.cpu_load.map(|l| l * 100.0), s.map(|s| s.pump_rpm as f64), s.map(|s| s.fan_rpm as f64)]);
+            self.history.add([self.cpu_now.temp, t, s.map(|s| s.liquid), self.cpu_load.map(|l| l * 100.0), s.map(|s| s.pump_rpm as f64), self.fans_now().map(|f| f.1 as f64), Some(self.memory.0)]);
             if note != self.cpu_note().is_some() { self.redraw(); }
         }
         tray::refresh(self);
@@ -884,12 +887,20 @@ impl App {
 
     /// A cooler whose pump, fans and lights this app runs is connected, or may still turn up right after the start.
     pub fn has_cooler(&self) -> bool { match self.link { Link::NotFound => false, Link::Searching => self.deep_link != Link::Connected, _ => true } }
-    pub fn any_screen(&self) -> bool { self.link == Link::Connected || self.deep_link == Link::Connected }
+    pub fn any_screen(&self) -> bool { (self.link == Link::Connected && self.cooler.screen.is_some()) || self.deep_link == Link::Connected }
+    /// The fans' duty and speed, from the cooler or from a hub that runs without one.
+    pub fn fans_now(&self) -> Option<(i32, i32)> { self.status.map(|s| (s.fan_duty, s.fan_rpm)).or(self.hub_fans) }
+    /// The user turned a device on or off, or chose to leave it off, so it is no longer new.
+    pub fn met(&mut self, id: &str) {
+        if !self.settings.met.iter().any(|m| m == id) { self.settings.met.push(id.into()); }
+        self.save_soon();
+    }
 
     fn look_for_devices(&mut self) {
         // A file in the demo's folder stands for pulling the simulated hub's plug.
         self.hubs = if !self.demo { devices::hubs() } else if folder().join("unplug-hub").exists() { vec![] } else { kraken::lianli::about(DEMO_HUB).into_iter().collect() };
         self.rgb = if self.demo { self.simulated.iter().map(|s| s.0.clone()).collect() } else { rgb::plugged() };
+        self.headset = self.demo || kraken::hid::find(audio::barracuda::VENDOR).iter().any(audio::barracuda::is_receiver);
     }
 
     /// The LT360 Vision is connected and the Kraken is not.
@@ -1348,7 +1359,6 @@ impl App {
                 Msg::Glow(glow::Event(i, state)) => { if self.glow_state.len() <= i { self.glow_state.resize(i + 1, None); } self.glow_state[i] = state; self.look_for_devices(); self.redraw(); }
                 Msg::Deep(deepcool::Event::Link(l, d)) => {
                     (self.deep_link, self.deep_detail) = (l, d);
-                    if l != Link::Connected && self.link != Link::Connected { self.cpu_now = Reading::default(); }
                     self.sync_preview();
                     self.redraw();
                 }
@@ -1394,17 +1404,14 @@ impl App {
                 self.link_detail = d;
                 if l != Link::Connected {
                     self.status = None;
-                    self.cpu = None;
                     self.deep.set_liquid(None);
-                    // Without a Kraken the DeepCool screen gives the reading. The search for a Kraken says
-                    // "not found" every few seconds, which used to clear it and made the CPU show "--".
-                    if self.deep_link != Link::Connected { self.cpu_now = Reading::default(); }
                 }
                 if let Some(w) = &mut self.win { w.products = if l == Link::NotFound { diag::nzxt_products() } else { vec![] }; }
                 self.sync_preview();
                 self.redraw();
             }
-            Event::Cooler(c) => self.cooler = c,
+            Event::Cooler(c) => { self.cooler = c; if !self.settings.had_cooler && !headless() { self.settings.had_cooler = true; self.save_soon(); } }
+            Event::Fans(duty, rpm) => { self.hub_fans = Some((duty, rpm)); self.live_soon(); }
             Event::Status(s) => { self.glow.set_liquid(Some(s.liquid)); web::readings(Some(s.liquid), self.cpu); web::cooler(Some(s.pump_rpm as f64), Some(s.fan_rpm as f64)); self.deep.set_liquid(Some(s.liquid)); overlay::liquid(s.liquid); self.status = Some(s); self.live_soon(); }
             Event::Cpu(t, r) => {
                 web::readings(None, t);
@@ -1426,7 +1433,7 @@ impl App {
                 self.redraw();
             }
             Event::Lights(r, f) => { self.lights = Some((r, f)); self.redraw(); }
-            Event::Hub(h) => { self.hub = h; self.look_for_devices(); self.redraw(); }
+            Event::Hub(h) => { self.hub = h; self.hub_fans = None; self.look_for_devices(); self.redraw(); }
         }
     }
 

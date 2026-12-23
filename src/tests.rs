@@ -1246,6 +1246,18 @@ fn simulated(vendor: &str, leds: &[usize]) -> (crate::rgb::SimLeds, Box<dyn Lamp
 }
 
 #[test]
+fn report_lists_unknown_devices() {
+    use crate::hid::{ids, Found};
+    let usb = r"\\?\hid#vid_046d&pid_c547&mi_00#8&2a&0&0000#{4d1e55b2}";
+    assert_eq!(ids(usb), Some((0x046D, 0xC547)));
+    assert_eq!(ids(r"\\?\hid#{00001812-0000-1000-8000-00805f9b34fb}_dev_vid&02046d_pid&b034_rev&0011_e1#9&1"), Some((0x046D, 0xB034)));
+    assert_eq!(ids(r"\\?\hid#converteddevice&col01#5&2"), None);
+    let f = |vendor, product, usage, name: &str| Found { path: usb.into(), vendor, product, usage, name: name.into() };
+    let found = [f(0x1E71, 0x3012, (0xFF00, 1), "Kraken"), f(0x046D, 0xC547, (1, 2), ""), f(0x046D, 0xC547, (1, 2), "USB Receiver"), f(0x046D, 0xC547, (0xFF00, 1), "USB Receiver")];
+    assert_eq!(crate::diag::hid_devices(&found, &["1E71:3012".into()]), ["046d:c547 USB Receiver: mouse, FF00/1, no driver", "1e71:3012 Kraken: FF00/1"]);
+}
+
+#[test]
 fn razer_reports() {
     use crate::rgb::razer::{Kind, LENGTH, MODELS};
     let (sim, mut l) = simulated("1532", &[]);
@@ -1286,7 +1298,7 @@ fn razer_reports() {
 
 #[test]
 fn razer_finds_the_right_interface() {
-    let f = |path: &str, usage| crate::hid::Found { path: path.into(), product: 0x0A24, usage, name: String::new() };
+    let f = |path: &str, usage| crate::hid::Found { path: path.into(), vendor: 0x1532, product: 0x0A24, usage, name: String::new() };
     let model = |f| crate::rgb::razer::model(&f).map(|m| m.name);
     assert_eq!(model(f(r"\\?\hid#vid_1532&pid_0a24&mi_02#7&1&0&0000#{4d1e55b2}", (1, 2))), Some("Razer BlackWidow V3 TKL"));
     assert_eq!(model(f(r"\\?\HID#VID_1532&PID_0A24&MI_00#7&1&0&0000#{4d1e55b2}", (1, 2))), None);
@@ -1592,6 +1604,7 @@ const FROM_3_5: &str = r#"<?xml version="1.0"?>
 fn settings_from_3_5_carry_over() {
     let mut s = Settings::parse(FROM_3_5).unwrap();
     let of = |s: &Settings, id: &str| s.lamps.iter().find(|l| l.id == id).cloned().unwrap();
+    assert!(s.met.is_empty() && !s.had_cooler);
     let (keys, card, ram) = (of(&s, "keychron"), of(&s, "sapphire"), of(&s, "ram:corsair"));
     assert!(keys.on && keys.light.mode == Mode::Solid && keys.light.colors == [255] && keys.light.brightness == 80, "{keys:?}");
     assert!(card.on && card.light.mode == Mode::External, "{card:?}");
@@ -1599,7 +1612,9 @@ fn settings_from_3_5_carry_over() {
     assert!(s.fan_hub == "LianLi" && s.lamps.len() == 3);
 
     // Written the way 3.5 reads it, so going back loses nothing.
+    (s.met, s.had_cooler) = (vec!["1532:0a24".into(), "LianLi".into()], true);
     let text = s.text();
+    assert!(Settings::parse(&text).is_some_and(|n| n.met == s.met && n.had_cooler));
     for part in ["<KeyboardLights>true</KeyboardLights>", "<GraphicsCardLights>true</GraphicsCardLights>", "<KeyLight>", "<CardLight>", "<OtherLight Id=\"ram:corsair\">", "<OtherLights Id=\"ram:corsair\" On=\"true\"", "<FanController>LianLi</FanController>"] {
         assert!(text.contains(part), "{part}");
     }
@@ -1625,8 +1640,11 @@ fn a_hub_runs_without_a_cooler() {
     let cpu = Arc::new(Mutex::new(Some(50.0)));
     let c2 = cpu.clone();
     dir();
+    let (fans, cpus) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(0)));
+    let (f2, n2) = (fans.clone(), cpus.clone());
     let mut w = Worker::start(|| Ok(None), move |_| Hub::new(Box::new(hh.clone()), 0xA102).map(|h| Some(Box::new(h) as Box<dyn FanHub>)),
-        move || Reading { temp: *c2.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None), |_| {});
+        move || Reading { temp: *c2.lock().unwrap(), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None),
+        move |e| match e { Event::Fans(duty, _) => f2.lock().unwrap().push(duty), Event::Cpu(..) => *n2.lock().unwrap() += 1, _ => {} });
     w.use_hub("LianLi");
     w.set_speed(Channel::Fan, Plan { chip: Some((TempSource::Cpu, vec![c(20, 20), c(100, 100)])), liquid: vec![c(20, 33), c(59, 100)] });
     w.set_lights(Light::default(), Light { mode: Mode::Rainbow, ..Default::default() });
@@ -1636,14 +1654,39 @@ fn a_hub_runs_without_a_cooler() {
     let count = h.state.lock().unwrap().sent.len();
     sleep(3000);
     assert_eq!(h.state.lock().unwrap().sent.len(), count, "nothing is sent again and again while the cooler is looked for");
+    assert!(fans.lock().unwrap().is_empty() && *cpus.lock().unwrap() == 0, "no readings while nobody looks");
+    w.watch(true);
+    sleep(1500);
+    assert!(fans.lock().unwrap().contains(&50) && *cpus.lock().unwrap() > 0, "the window gets the fans and the CPU without a cooler");
     w.stop();
     assert_eq!(h.state.lock().unwrap().speed, [60; 4], "left at a safe speed, as no liquid can say how fast");
+}
+
+#[test]
+fn a_pc_without_a_cooler_shows_its_cpu() {
+    let n = Arc::new(Mutex::new((0, 0)));
+    let (n2, n3) = (n.clone(), n.clone());
+    dir();
+    let mut w = Worker::start(|| Ok(None), |_| Ok(None), move || { n2.lock().unwrap().0 += 1; Reading { temp: Some(44.0), detail: "test".into(), power: None } },
+        crate::gpu::Monitor::new(|| None), move |e| if let Event::Cpu(Some(_), _) = e { n3.lock().unwrap().1 += 1; });
+    sleep(1500);
+    assert_eq!(*n.lock().unwrap(), (0, 0), "nothing is read while nobody looks");
+    w.watch(true);
+    sleep(2500);
+    let (read, told) = *n.lock().unwrap();
+    assert!((2..=4).contains(&read) && told == read, "about once a second: {read} {told}");
+    w.watch(false);
+    sleep(300);
+    let read = n.lock().unwrap().0;
+    sleep(1800);
+    assert_eq!(n.lock().unwrap().0, read, "and not after the window closes");
+    w.stop();
 }
 
 /// A cooler of no maker in particular: a pump and fans, no screen and no lights.
 struct Plain(Arc<Mutex<Vec<(usize, i32)>>>);
 impl Cooler for Plain {
-    fn about(&self) -> About { About { name: "Some Plain Cooler", short: "Plain Cooler", family: "Plain", screen: None, pump: true, fans: true } }
+    fn about(&self) -> About { About { name: "Some Plain Cooler", short: "Plain Cooler", family: "Plain", screen: None, pump: true, fans: true, trust: crate::devices::Trust::Untested } }
     fn detail(&self) -> String { "Firmware 7".into() }
     fn status(&mut self) -> Result<Status, String> { Ok(Status { liquid: 31.0, pump_rpm: 2000, ..Default::default() }) }
     fn set_curve(&mut self, ch: Channel, p: &[crate::curve::Point]) -> Result<(), String> { self.0.lock().unwrap().push((ch as usize, p[0].duty as i32)); Ok(()) }

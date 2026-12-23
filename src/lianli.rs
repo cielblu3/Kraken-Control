@@ -231,7 +231,7 @@ pub fn plugged() -> Option<crate::devices::Hub> { find().iter().filter_map(|p| p
 /// What the app needs to know about a hub, by its product id.
 pub fn about(product: u32) -> Option<crate::devices::Hub> {
     let name = format!("Lian Li {} Hub", name(product)?.trim_start_matches("UNI HUB "));
-    Some(crate::devices::Hub { id: ID, name, maker: "Lian Li", rings: rings(product), fans: fans_per_group(product), modes: hub_modes(product), rival: "L-Connect" })
+    Some(crate::devices::Hub { id: ID, name, maker: "Lian Li", rings: rings(product), fans: fans_per_group(product), modes: hub_modes(product), rival: "L-Connect", trust: if product == 0xA102 { crate::devices::Trust::Confirmed } else { crate::devices::Trust::Untested } })
 }
 
 /// Product ids of the Lian Li devices Windows sees, such as "a102".

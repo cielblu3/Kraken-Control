@@ -2,9 +2,16 @@
 
 ## 4.0.0
 
-- **The app no longer goes by the maker of a device:** every driver now says what its device can do, and the worker, the settings and the pages follow that. Nothing looks different yet; this is the ground for supporting more vendors.
+- **The app no longer goes by the maker of a device:** every driver now says what its device can do, and the worker, the settings and the pages follow that.
+- **The sidebar only shows pages your devices have something for:** no Screen page without a screen, no Cooling page without a pump or fans.
+- **Devices has a page of its own.** A new device is marked, and left alone until you turn it on there or choose **Leave Off**. Each one says whether its driver is Confirmed, Reported Working or Not Tested Yet.
+- **Cooling:** the pump and the fans each have a card with their speed. Pick one, and the graph and the presets are for that one. The tray's presets still set both.
+- **Lighting:** the devices are in a list by where they are: Cooling, Inside the PC and On the Desk.
+- **Home** shows your lights in place of the screen on a PC without one, and how much memory is in use when there is room for it.
+- A fan hub that runs without a cooler now shows its fans' speed.
 - Fans on a hub now keep following the CPU or the graphics card while the cooler is not connected.
 - The **Screen** page no longer lists keyboards, graphics cards and other devices without a screen above the preview.
+- The diagnostic report lists every connected mouse, keyboard and other HID device by its ids, so a device the app does not know yet can be told apart. Serial numbers are left out.
 - Settings and profiles from 3.5 carry over, and 3.5 can still read the ones this version writes.
 
 ## 3.5.0

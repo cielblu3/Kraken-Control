@@ -49,8 +49,8 @@ const RING_BACK: u32 = 0x090B0D;
 
 /// The pages of the window, picked in its sidebar.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Home, Screen, Cooling, Lighting, Audio, Settings }
-const PAGES: [(Page, &str, Icon); 6] = [(Page::Home, "Home", Icon::Home), (Page::Screen, "Screen", Icon::Screen), (Page::Cooling, "Cooling", Icon::Cooling), (Page::Lighting, "Lighting", Icon::Lighting), (Page::Audio, "Audio", Icon::Audio), (Page::Settings, "Settings", Icon::Settings)];
+pub enum Page { Home, Screen, Cooling, Lighting, Audio, Devices, Settings }
+const PAGES: [(Page, &str, Icon); 7] = [(Page::Home, "Home", Icon::Home), (Page::Screen, "Screen", Icon::Screen), (Page::Cooling, "Cooling", Icon::Cooling), (Page::Lighting, "Lighting", Icon::Lighting), (Page::Audio, "Audio", Icon::Audio), (Page::Devices, "Devices", Icon::Devices), (Page::Settings, "Settings", Icon::Settings)];
 
 pub struct Win {
     pub hwnd: H,
@@ -317,8 +317,8 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     let mut top = 0.0;
     let mut banner = match a.link {
         _ if a.deep_only() => String::new(),
-        Link::NotFound if w.products.is_empty() => "Windows does not see any NZXT device on this PC. Check that this is the PC with the Kraken and that its USB cable is plugged into the motherboard.".to_string(),
-        Link::NotFound => format!("Found NZXT device {}, but not the Kraken Elite V2 (1e71:3012). Please copy the diagnostic report below and send it.", w.products.iter().map(|p| format!("1e71:{p}")).collect::<Vec<_>>().join(", ")),
+        Link::NotFound if !w.products.is_empty() && pages::devices(a).is_empty() => format!("Found NZXT device {}, which this app does not know yet. Please copy the diagnostic report in Settings and send it.", w.products.iter().map(|p| format!("1e71:{p}")).collect::<Vec<_>>().join(", ")),
+        Link::NotFound if a.settings.had_cooler => "The cooler this app ran before is not connected. Check that its USB cable is plugged into the motherboard.".to_string(),
         Link::Failed => format!("{} Trying again every few seconds.", a.link_detail),
         _ => String::new(),
     };
@@ -375,9 +375,10 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
     let bottom = match w.page {
         Page::Home => pages::home(a, &mut w, at),
         Page::Screen => pages::screen(a, &mut w, &mut act, at),
-        Page::Cooling => pages::cooling(a, &mut w, &mut act, at),
+        Page::Cooling => pages::cooling(a, &mut w, at),
         Page::Lighting => pages::lighting(a, &mut w, &mut act, at),
         Page::Audio => pages::audio(a, &mut w, at),
+        Page::Devices => pages::devices_page(a, &mut w, at),
         Page::Settings => pages::settings(a, &mut w, &mut act, at),
     } + 24.0;
     w.content = bottom - origin;
@@ -428,14 +429,16 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
 
 /// How many devices answer, for the line at the top of a page and in the tray's panel, and its dot.
 pub fn connected_line(a: &App) -> (String, u32) {
-    let n = pages::devices(a).iter().filter(|d| d.connected).count();
+    let found = pages::devices(a);
+    let n = found.iter().filter(|d| d.running).count();
     let many = format!("{n} device{}", if n == 1 { "" } else { "s" });
     match a.link {
         _ if n > 0 && a.demo => (format!("{many}, demo"), LIVE),
-        _ if n > 0 => (format!("{many} connected"), ACCENT),
+        _ if n > 0 => (format!("{many} running"), if found.iter().any(|d| d.problem) { BAD } else { ACCENT }),
         Link::Searching => ("Looking for devices".into(), MUTED),
         Link::Failed => ("Connection problem".into(), BAD),
-        _ => ("No device connected".into(), BAD),
+        _ if !found.is_empty() => ("No device turned on".into(), IDLE_DOT),
+        _ => ("No device connected".into(), IDLE_DOT),
     }
 }
 
@@ -453,7 +456,10 @@ fn sidebar(a: &App, w: &mut Win, act: &mut Act, height: f32) {
     let (x, iw) = (12.0, SIDEBAR - 25.0);
     let mut y = 18.0;
     let mut go = None;
-    for (i, (page, name, icon)) in PAGES.into_iter().enumerate() {
+    let found = pages::devices(a);
+    let new = found.iter().filter(|d| pages::is_new(a, d)).count();
+    // Only pages with something to show; the one that is open stays until another is picked.
+    for (i, (page, name, icon)) in PAGES.into_iter().enumerate().filter(|(_, p)| p.0 == w.page || pages::has(a, p.0)) {
         let (id, r) = (NAV + i as u32, rc(x, y, iw, 44.0));
         if u.press(id, r) { go = Some(page); }
         if u.draws(r) {
@@ -464,21 +470,27 @@ fn sidebar(a: &App, w: &mut Win, act: &mut Act, height: f32) {
             let color = mix(mix(SOFT, TEXT, lit), ON_PICKED, k);
             u.icon(icon, rc(r.x + 14.0, r.y + 12.0, 20.0, 20.0), color);
             u.c.text(rc(r.x + 46.0, r.y, r.w - 50.0, r.h), name, Font::Medium, color, Align::Left, false);
+            if page == Page::Devices && new > 0 {
+                let t = format!("{new} New");
+                let tw = u.c.measure(&t, Font::Small, None).0 + 16.0;
+                let b = rc(r.right() - tw - 10.0, r.y + 12.0, tw, 20.0);
+                u.c.round(b, 10.0, 0x3A2A17, 1.0);
+                u.c.text(b, &t, Font::Small, LIVE, Align::Center, false);
+            }
             u.ring(id, r, 10.0);
         }
         y += 48.0;
     }
 
     // From the lower end up: how many devices there are, then as many profiles as fit. Resting on the number names them.
-    let found = pages::devices(a);
     let r = rc(x, height - 12.0 - 32.0, iw, 32.0);
     let devices_top = r.y - 10.0;
     if u.draws(rc(x, devices_top, iw, 1.0)) { u.c.fill(rc(x, devices_top, iw, 1.0), 0x1C2026); }
-    if !found.is_empty() && u.press(DEVICES, r) { go = Some(Page::Settings); }
+    if !found.is_empty() && u.press(DEVICES, r) { go = Some(Page::Devices); }
     if u.draws(r) {
-        let n = found.iter().filter(|d| d.connected).count();
+        let n = found.iter().filter(|d| d.running).count();
         let (t, dot) = if found.is_empty() { (connected_line(a).0, IDLE_DOT) }
-            else { (format!("{n} Device{} Connected", if n == 1 { "" } else { "s" }), if found.iter().any(|d| d.problem) { BAD } else { ACCENT }) };
+            else { (format!("{n} Device{} Running", if n == 1 { "" } else { "s" }), if found.iter().any(|d| d.problem) { BAD } else { ACCENT }) };
         let lit = if found.is_empty() { 0.0 } else { u.hover(DEVICES, r) };
         if lit > 0.0 { u.c.round(r, 8.0, 0x171B20, lit); }
         u.c.disc(x + 9.5, r.y + 16.5, 3.5, dot);
@@ -533,7 +545,7 @@ fn device_names(a: &App, u: &mut Ui, height: f32) {
     if u.hot != DEVICES && !(u.keys && u.focus == DEVICES) { return; }
     const ROW: f32 = 26.0;
     let found = pages::devices(a);
-    let lines: Vec<(String, u32)> = found.into_iter().map(|d| if d.problem { (format!("{}: Connection Problem", d.name), BAD) } else { (d.name, ACCENT) }).collect();
+    let lines: Vec<(String, u32)> = found.into_iter().map(|d| if d.problem { (format!("{}: Connection Problem", d.name), BAD) } else if d.running { (d.name, ACCENT) } else { (format!("{}: Off", d.name), IDLE_DOT) }).collect();
     let widest = lines.iter().map(|l| u.c.measure(&l.0, Font::Normal, None).0).fold(0.0, f32::max);
     let h = lines.len() as f32 * ROW + 16.0;
     let r = rc(12.0, height - 12.0 - 32.0 - 6.0 - h, (widest + 52.0).max(SIDEBAR - 25.0), h);
@@ -615,13 +627,6 @@ pub fn hour_menu(owner: H, at: RECT, now: u32) -> Option<u32> {
         m.push(check(100 + h as usize, format!("{h:02}:00"), h == now));
     }
     match menu_at(owner, m, at) { 0 => None, n => Some((n - 100) as u32) }
-}
-
-/// How the pump or the fans run, for one of them alone.
-pub fn mode_menu(owner: H, at: RECT, now: SpeedMode) -> Option<SpeedMode> {
-    const MODES: [(SpeedMode, &str); 5] = [(SpeedMode::Quiet, "Silent"), (SpeedMode::Balanced, "Balanced"), (SpeedMode::Performance, "Performance"), (SpeedMode::Custom, "Custom"), (SpeedMode::Fixed, "Fixed Speed")];
-    let m = MODES.iter().enumerate().map(|(i, (m, n))| check(i + 1, *n, *m == now)).collect();
-    MODES.get(menu_at(owner, m, at).wrapping_sub(1)).map(|m| m.0)
 }
 
 /// What to add to the gallery: 1 for a file, 2 for a web page.

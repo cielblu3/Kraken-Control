@@ -31,23 +31,35 @@ pub fn ask(p: &mut dyn Reports, question: &[u8], ms: u64, answers: impl Fn(&[u8]
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Found { pub path: String, pub product: u32, pub usage: (u16, u16), pub name: String }
+pub struct Found { pub path: String, pub vendor: u32, pub product: u32, pub usage: (u16, u16), pub name: String }
 
 impl Found {
     /// The number of the USB interface, 0 when the device has only one.
     pub fn interface(&self) -> i32 { self.path.to_lowercase().split("mi_").nth(1).and_then(|n| i32::from_str_radix(n.get(..2)?, 16).ok()).unwrap_or(0) }
 }
 
+/// The vendor and product in the path of an interface. Over Bluetooth the vendor has two more digits in
+/// front, which say who gave out the number.
+pub fn ids(path: &str) -> Option<(u32, u32)> {
+    let low = path.to_lowercase();
+    let after = |tag: &str| { let t = low.split(tag).nth(1)?; Some(&t[..t.find(|c: char| !c.is_ascii_hexdigit()).unwrap_or(t.len())]) };
+    let vendor = after("vid_").or_else(|| after("vid&"))?;
+    let product = after("pid_").or_else(|| after("pid&"))?;
+    Some((u32::from_str_radix(vendor.get(vendor.len().checked_sub(4)?..)?, 16).ok()?, u32::from_str_radix(product.get(..4)?, 16).ok()?))
+}
+
 /// Every HID interface of a vendor: usage page and usage, and the name the device gives itself.
+pub fn find(vendor: u32) -> Vec<Found> { look(|v| v == vendor) }
+
+/// The same for every vendor.
+pub fn all() -> Vec<Found> { look(|_| true) }
+
 /// Asks without opening the device for reading, so it also works while another program uses it.
-pub fn find(vendor: u32) -> Vec<Found> {
+fn look(wanted: impl Fn(u32) -> bool) -> Vec<Found> {
     let mut hid = GUID::default();
     unsafe { HidD_GetHidGuid(&mut hid) };
-    let tag = format!("vid_{vendor:04x}");
     crate::usb::interface_paths(&hid).into_iter().filter_map(|path| {
-        let low = path.to_lowercase();
-        if !low.contains(&tag) { return None; }
-        let product = u32::from_str_radix(low.split("pid_").nth(1)?.get(..4)?, 16).ok()?;
+        let (vendor, product) = ids(&path).filter(|i| wanted(i.0))?;
         unsafe {
             let h = CreateFileW(wide(&path).as_ptr(), 0, SHARE_RW, std::ptr::null(), OPEN_EXISTING, 0, 0);
             if h == INVALID { return None; }
@@ -55,7 +67,7 @@ pub fn find(vendor: u32) -> Vec<Found> {
             let name = if HidD_GetProductString(h, text.as_mut_ptr(), 254) != 0 { narrow(&text).trim().to_string() } else { String::new() };
             let c = caps(h);
             CloseHandle(h);
-            c.map(|c| Found { path, product, usage: (c[1], c[0]), name })
+            c.map(|c| Found { path, vendor, product, usage: (c[1], c[0]), name })
         }
     }).collect()
 }

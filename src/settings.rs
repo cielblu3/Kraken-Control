@@ -64,8 +64,12 @@ pub struct Settings {
     pub screen_off: bool,
     /// Temperatures in the window and on the screens this app draws are in °F.
     pub fahrenheit: bool,
-    /// The groups of devices folded in Settings, one bit each. Not part of profiles.
+    /// The groups of devices folded on the Devices page, one bit each. Not part of profiles.
     pub folded: u32,
+    /// Devices the user turned on or decided to leave off, so they are not new any more.
+    pub met: Vec<String>,
+    /// A cooler was connected before, so it is worth a word when none is.
+    pub had_cooler: bool,
     pub check_updates: bool,
     /// Writes what happens to log.txt, for finding problems. On for a new install.
     pub log: bool,
@@ -157,7 +161,7 @@ impl Default for Settings {
             pump: Speed::default(), fan: Speed::default(), fan_hub: String::new(), lamps: vec![], audio: crate::audio::Options { on: false, back: true, microphone: false }, audio_before: [None, None], ring_light: Light::default(), fan_light: Light::default(), outer_light: None, lights_together: true,
             screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), pages: vec![], layout: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
-            overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, screen_off: false, fahrenheit: false, folded: 0, check_updates: true, log: true, service: true, update_skipped: String::new(),
+            overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, screen_off: false, fahrenheit: false, folded: 0, met: vec![], had_cooler: false, check_updates: true, log: true, service: true, update_skipped: String::new(),
         }
     }
 }
@@ -247,6 +251,8 @@ impl Settings {
         }
         if self.screen_off { s.push_str("  <ScreenOff>true</ScreenOff>\r\n"); }
         if self.folded != 0 { let _ = write!(s, "  <FoldedDevices>{}</FoldedDevices>\r\n", self.folded); }
+        for id in &self.met { let _ = write!(s, "  <KnownDevice>{}</KnownDevice>\r\n", escape(id)); }
+        if self.had_cooler { s.push_str("  <HadCooler>true</HadCooler>\r\n"); }
         if self.fahrenheit { s.push_str("  <Fahrenheit>true</Fahrenheit>\r\n"); }
         if !self.fan_hub.is_empty() { let _ = write!(s, "  <FanController>{}</FanController>\r\n", escape(&self.fan_hub)); }
         for (id, _, name) in NAMED { if let Some(o) = self.lamps.iter().find(|o| o.id == id) { let _ = write!(s, "  <{name}>{}</{name}>\r\n", o.on); } }
@@ -330,6 +336,8 @@ impl Settings {
                 "WebPages" => s.pages = n.children.iter().filter(|p| p.name == "Page" && !p.text.is_empty()).map(|p| p.text.clone()).take(MAX_SAVED).collect(),
                 "ScreenOff" => s.screen_off = n.text == "true",
                 "FoldedDevices" => s.folded = n.text.trim().parse().unwrap_or(0),
+                "KnownDevice" => if !n.text.is_empty() && s.met.len() < 100 { s.met.push(n.text.clone()); },
+                "HadCooler" => s.had_cooler = n.text == "true",
                 "Fahrenheit" => s.fahrenheit = n.text == "true",
                 "Layout" => s.layout = n.text.clone(),
                 "WebFrameRate" => s.web_fps = match n.text.parse().unwrap_or(15) { ..=22 => 15, 23..=45 => 30, _ => 60 },

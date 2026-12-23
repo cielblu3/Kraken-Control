@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 pub const VENDOR: u32 = 0x3633;
 pub const PRODUCT: u32 = 0x002E;
-pub const ABOUT: About = About { name: "DeepCool LT360 Vision", short: "LT360 Vision", family: "LT360", screen: Some(SCREEN), pump: false, fans: false };
+pub const ABOUT: About = About { name: "DeepCool LT360 Vision", short: "LT360 Vision", family: "LT360", screen: Some(SCREEN), pump: false, fans: false, trust: crate::devices::Trust::Reported };
 pub const NAME: &str = ABOUT.name;
 /// As it is seen: the panel lies on its side.
 pub const SCREEN: devices::Screen = devices::Screen { width: HEIGHT, height: WIDTH, round: false };

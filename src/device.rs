@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 pub const LCD_SIZE: usize = 640;
 pub const ABOUT: About = About {
     name: "NZXT Kraken Elite V2", short: "Kraken Elite V2", family: "Kraken",
-    screen: Some(Screen { width: LCD_SIZE, height: LCD_SIZE, round: true }), pump: true, fans: true,
+    screen: Some(Screen { width: LCD_SIZE, height: LCD_SIZE, round: true }), pump: true, fans: true, trust: crate::devices::Trust::Confirmed,
 };
 /// LCD memory in 1 KiB units.
 pub const LCD_UNITS: usize = 24320;
