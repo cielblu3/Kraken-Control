@@ -66,6 +66,7 @@ const UPDATES: u32 = 625;
 const LOG: u32 = 626;
 const SERVICE: u32 = 627;
 const UNIT: u32 = 628;
+const FOLD: u32 = 630; // one for each group of devices
 const USE_HUB: u32 = 640;
 const OFF_ASLEEP: u32 = 641;
 const USE_KEYS: u32 = 642;
@@ -1549,15 +1550,35 @@ fn devices_list(a: &mut App, w: &mut Win, at: Rc) -> f32 {
         w.ui.note(x, y + 18.0, iw, t, MUTED, Align::Left);
         return y + h;
     }
+    let groups: Vec<(Group, bool)> = found.iter().map(|d| (d.group, d.problem)).collect();
     let mut group = None;
     for d in found {
         let u = &mut w.ui;
         if group != Some(d.group) {
-            if group.is_some() { y += 8.0; }
+            if group.is_some() { y += 2.0; }
             group = Some(d.group);
-            u.label(rc(at.x + 2.0, y, at.w, 20.0), d.group.name(), Font::Medium, SOFT, Align::Left);
-            y += 28.0;
+            // The heading folds its devices away. The number stays, and turns red if one of them has a problem.
+            let (id, bit) = (FOLD + d.group as u32, 1 << d.group as u32);
+            let r = rc(at.x, y, at.w, 32.0);
+            if u.press(id, r) { a.settings.folded ^= bit; a.save_soon(); }
+            let folded = a.settings.folded & bit != 0;
+            if u.draws(r) {
+                let lit = u.hover(id, r);
+                if lit > 0.0 { u.c.round(r, 8.0, 0x171B20, lit); }
+                let color = mix(SOFT, TEXT, lit);
+                let (cx, cy) = (r.x + 13.0, r.y + 16.0);
+                let tip = if folded { [(cx - 2.0, cy - 4.0), (cx + 2.0, cy), (cx - 2.0, cy + 4.0)] } else { [(cx - 4.0, cy - 2.0), (cx, cy + 2.0), (cx + 4.0, cy - 2.0)] };
+                u.c.line(tip[0], tip[1], 1.5, color);
+                u.c.line(tip[1], tip[2], 1.5, color);
+                u.c.text(rc(r.x + 28.0, r.y, r.w - 80.0, r.h), d.group.name(), Font::Medium, color, Align::Left, false);
+                let n = groups.iter().filter(|g| g.0 == d.group).count();
+                let problem = groups.iter().any(|g| g.0 == d.group && g.1);
+                u.c.text(rc(r.right() - 52.0, r.y, 40.0, r.h), &n.to_string(), Font::Normal, if problem { BAD } else { MUTED }, Align::Right, false);
+                u.ring(id, r, 8.0);
+            }
+            y += if folded { 44.0 } else { 38.0 };
         }
+        if a.settings.folded & (1 << d.group as u32) != 0 { continue; }
         let option = matches!(d.kind, Kind::Hub | Kind::Keys | Kind::Card | Kind::Other(_));
         // Another maker's device: its number in the settings, whether its lights are run from here, and the channels somebody has to count.
         let one = if let Kind::Other(i) = d.kind { a.rgb.get(i).cloned() } else { None };

@@ -773,6 +773,7 @@ fn profiles_and_rules_round_trip() {
     s.night = Night { mode: NightMode::Dim, from: 23, to: 6 };
     s.idle_off = 30;
     s.check_updates = false;
+    s.folded = 5;
     s.update_skipped = "v2.6.0".into();
     let back = Settings::parse(&s.text()).unwrap();
     assert_eq!(back, s);
