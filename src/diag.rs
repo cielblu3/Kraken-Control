@@ -71,6 +71,8 @@ fn known_devices() -> Vec<String> {
     use crate::audio::barracuda;
     let mut v: Vec<String> = crate::rgb::plugged().into_iter().map(|d| d.id).collect();
     v.push(format!("{:04x}:{:04x}", crate::usb::VENDOR, crate::usb::PRODUCT));
+    v.extend(crate::devices::offers(&crate::hid::plugged()).into_iter().map(|o| o.id));
+    if crate::commander::plugged().is_some() { v.push("1b1c:0c2a".into()); }
     if crate::lianli::plugged().is_some() { v.extend(crate::lianli::products().iter().map(|p| format!("{:04x}:{p}", crate::lianli::VENDOR))); }
     if crate::keychron::plugged().is_some() { v.extend(crate::keychron::products().iter().filter_map(|p| p.split(' ').next().map(String::from))); }
     v.extend(crate::hid::find(barracuda::VENDOR).iter().filter(|f| barracuda::is_receiver(f)).map(|f| format!("{:04x}:{:04x}", f.vendor, f.product)));
@@ -81,9 +83,9 @@ pub fn report() -> String {
     let mut s = String::new();
     let ids: Vec<String> = nzxt_products().iter().map(|i| format!("1e71:{i}")).collect();
     let cpu = cpu::Reader::new(cpu::SHARED_NAME).read();
-    let _ = writeln!(s, "Kraken Control diagnostic report\nVersion: {}\nWindows: {}", crate::VERSION, windows_version());
+    let _ = writeln!(s, "Halcyon Control diagnostic report\nVersion: {}\nWindows: {}", crate::VERSION, windows_version());
     let _ = writeln!(s, "NZXT CAM running: {}", if cam_running() { "yes" } else { "no" });
-    let _ = writeln!(s, "NZXT USB devices: {}  (this app needs 1e71:3012)", if ids.is_empty() { "none".into() } else { ids.join(", ") });
+    let _ = writeln!(s, "NZXT USB devices: {}  (Kraken Elite V2 is 1e71:3012)", if ids.is_empty() { "none".into() } else { ids.join(", ") });
     let lian: Vec<String> = crate::lianli::products().iter().map(|i| format!("0cf2:{i}")).collect();
     let lconnect = processes().iter().any(|p| p.1.to_lowercase().starts_with("l-connect"));
     let _ = writeln!(s, "Lian Li USB devices: {}  (UNI HUB SL-INF is 0cf2:a102), L-Connect running: {}", if lian.is_empty() { "none".into() } else { lian.join(", ") }, if lconnect { "yes" } else { "no" });

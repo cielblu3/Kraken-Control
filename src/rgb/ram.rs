@@ -221,7 +221,7 @@ const AGAIN: Duration = Duration::from_secs(60);
 fn get<T: Copy>(v: &View, at: usize) -> T { assert!(at + std::mem::size_of::<T>() <= SIZE); unsafe { (v.p.add(at) as *const T).read_volatile() } }
 fn put<T: Copy>(v: &View, at: usize, x: T) { assert!(at + std::mem::size_of::<T>() <= SIZE); unsafe { (v.p.add(at) as *mut T).write_volatile(x) } }
 
-fn names(place: &str) -> [String; 3] { ["Wanted", "State", "Go"].map(|n| format!("{place}KrakenControl.Ram.{n}")) }
+fn names(place: &str) -> [String; 3] { ["Wanted", "State", "Go"].map(|n| format!("{place}HalcyonControl.Ram.{n}")) }
 
 /// The app's choice whether the lights go out while the PC sleeps. The service hears of it with the next word from the app.
 static DARK: AtomicBool = AtomicBool::new(false);
@@ -363,7 +363,7 @@ impl Ram {
     pub fn open_at(place: &str) -> Result<Ram, String> {
         const READ: u32 = 4;
         const READ_WRITE: u32 = 6;
-        const MISSING: &str = "Needs the Kraken Control Service of this version. Run the setup program, with the service checked.";
+        const MISSING: &str = "Needs the Halcyon Control Service of this version. Run the setup program, with the service checked.";
         let [wanted, state, go] = names(place);
         let (Ok(wanted), Ok(state), Some(go)) = (cpu::open(&wanted, READ_WRITE, SIZE), cpu::open(&state, READ, SIZE), cpu::open_event(&go)) else { return Err(MISSING.into()) };
         let look = get::<u32>(&state, state::LOOK).wrapping_add(1).max(1);
@@ -374,7 +374,7 @@ impl Ram {
         r.wake();
         let start = Instant::now();
         while get::<u32>(&r.state, state::LOOK) != look {
-            if start.elapsed() > Duration::from_secs(20) { return Err("The Kraken Control Service did not answer.".into()); }
+            if start.elapsed() > Duration::from_secs(20) { return Err("The Halcyon Control Service did not answer.".into()); }
             std::thread::sleep(Duration::from_millis(50));
         }
         let n = (get::<u32>(&r.state, state::STICKS) as usize).min(STICKS);
@@ -412,7 +412,7 @@ impl Leds for Ram {
 
     fn alive(&mut self) -> Result<(), String> {
         self.wake();
-        if cpu::age(get(&self.state, state::TICKS)) > 10.0 { return Err("The Kraken Control Service stopped answering.".into()); }
+        if cpu::age(get(&self.state, state::TICKS)) > 10.0 { return Err("The Halcyon Control Service stopped answering.".into()); }
         if get::<u32>(&self.state, state::STICKS) == 0 { return Err(self.text()); }
         if get::<u32>(&self.state, state::LOOK) != self.look { return Err("Another copy of the app runs these lights.".into()); }
         Ok(())

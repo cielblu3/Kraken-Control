@@ -1,7 +1,7 @@
 //! The designer's own controls: boxes to type in, drop-down lists with a search, a color picker, line icons.
 
 use super::*;
-use kraken_lcd::tiny_skia::{self, LineCap, LineJoin, Paint, PathBuilder, Stroke, Transform};
+use halcyon_lcd::tiny_skia::{self, LineCap, LineJoin, Paint, PathBuilder, Stroke, Transform};
 
 /// What typing in a box changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -159,7 +159,7 @@ impl Ed {
             _ if ctrl && (k == b'C' as u32 || k == b'X' as u32) => {
                 if lo != hi {
                     let s: String = e.text.chars().skip(lo).take(hi - lo).collect();
-                    kraken::diag::copy_to_clipboard(self.hwnd, &s);
+                    halcyon::diag::copy_to_clipboard(self.hwnd, &s);
                     if k == b'X' as u32 { let (ba, bb) = (byte_at(&e.text, lo), byte_at(&e.text, hi)); e.text.replace_range(ba..bb, ""); e.caret = lo; e.anchor = lo; typed = true; }
                 }
             }
@@ -605,7 +605,7 @@ impl Ed {
         let key = (markup.as_ptr() as usize ^ (fill as usize) << 60, w << 16 | h, (stroke * 10.0) as u32);
         if !self.icons.contains_key(&key) {
             let mut pm = tiny_skia::Pixmap::new(w, h).unwrap();
-            if let Some(p) = kraken_lcd::svg::icon_path(markup) {
+            if let Some(p) = halcyon_lcd::svg::icon_path(markup) {
                 let t = Transform::from_scale(w as f32 / grid.0, h as f32 / grid.1);
                 let mut paint = Paint::default();
                 paint.set_color_rgba8(255, 255, 255, 255);
@@ -684,7 +684,7 @@ fn line_bounds(text: &str, caret: usize) -> (usize, usize) {
 /// A line drawing as coverage, n pixels square.
 fn raster(markup: &str, n: u32, stroke: f32, grid: f32) -> Vec<u8> {
     let mut pm = tiny_skia::Pixmap::new(n, n).unwrap();
-    if let Some(p) = kraken_lcd::svg::icon_path(markup) {
+    if let Some(p) = halcyon_lcd::svg::icon_path(markup) {
         let k = n as f32 / grid;
         let mut paint = Paint::default();
         paint.set_color_rgba8(255, 255, 255, 255);

@@ -1,6 +1,6 @@
 [package]
-name = "kraken"
-version = "4.0.0-alpha.4"
+name = "halcyon"
+version = "4.0.0-beta.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
@@ -8,19 +8,19 @@ license = "GPL-3.0-or-later"
 path = "src/lib.rs"
 
 [[bin]]
-name = "KrakenControl"
+name = "HalcyonControl"
 path = "src/app/main.rs"
 
 [[bin]]
-name = "KrakenSensor"
+name = "HalcyonService"
 path = "src/sensor_main.rs"
 
 [[bin]]
-name = "KrakenControlSetup"
+name = "HalcyonControlSetup"
 path = "src/setup_main.rs"
 
 [dependencies]
-kraken-lcd = { path = "crates/lcd" }
+halcyon-lcd = { path = "crates/lcd" }
 
 [workspace]
 members = ["crates/lcd"]

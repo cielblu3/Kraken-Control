@@ -1,16 +1,16 @@
 //! The main window.
 
 use crate::{ask, perform, with_app, Act, App, Preview};
-use kraken::curve::{self, Channel, Editor, SpeedMode, TempSource};
-use kraken::device::LcdKind;
-use kraken::light::{self, Light, Mode};
-use kraken::rgb::{self, Group, Surface};
-use kraken::paint::{rc, Align, Font, Rc};
-use kraken::settings::NightMode;
-use kraken::ui::*;
-use kraken::util::{autostart, degrees, narrow, unit};
-use kraken::win::*;
-use kraken::worker::Link;
+use halcyon::curve::{self, Channel, Editor, SpeedMode, TempSource};
+use halcyon::device::LcdKind;
+use halcyon::light::{self, Light, Mode};
+use halcyon::rgb::{self, Group, Surface};
+use halcyon::paint::{rc, Align, Font, Rc};
+use halcyon::settings::NightMode;
+use halcyon::ui::*;
+use halcyon::util::{autostart, degrees, narrow, unit};
+use halcyon::win::*;
+use halcyon::worker::Link;
 use std::collections::HashMap;
 
 #[path = "pages.rs"]
@@ -114,7 +114,7 @@ impl Drop for Win { fn drop(&mut self) { for i in self.icons { if i != 0 { unsaf
 impl Win {
     pub fn new(place: Option<RECT>) -> Win {
         const ORDINARY: u32 = 0x00CF0000;
-        let hwnd = create_window("KrakenControlWindow", "Kraken Control", window_proc, ORDINARY, (1180.0, 744.0), 0);
+        let hwnd = create_window("HalcyonControlWindow", "Halcyon Control", window_proc, ORDINARY, (1180.0, 744.0), 0);
         let s = display_scale();
         let icons = unsafe { [app_icon(GetSystemMetrics(49)), app_icon(GetSystemMetrics(11))] };
         unsafe {
@@ -323,7 +323,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         Link::Failed => format!("{} Trying again every few seconds.", a.link_detail),
         _ => String::new(),
     };
-    if a.deep_link == Link::Failed { banner = format!("{}{}{}: {}", banner, if banner.is_empty() { "" } else { "\n" }, kraken::deepcool::ABOUT.short, a.deep_detail); }
+    if a.deep_link == Link::Failed { banner = format!("{}{}{}: {}", banner, if banner.is_empty() { "" } else { "\n" }, halcyon::deepcool::ABOUT.short, a.deep_detail); }
     if w.cam { banner = format!("NZXT CAM is running and will fight this app for the cooler. Quit it from its tray icon and turn off its Start with Windows option.{}{banner}", if banner.is_empty() { "" } else { "\n" }); }
     if !banner.is_empty() {
         top += 16.0;
@@ -337,7 +337,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         let r = rc(left, top, inner, 46.0);
         if u.draws(r) {
             u.c.round(r, 10.0, PICKED, 1.0);
-            u.c.text(rc(left + 16.0, top, inner - 260.0, 46.0), &format!("Kraken Control {} is out.", tag.trim_start_matches('v')), Font::Normal, TEXT, Align::Left, false);
+            u.c.text(rc(left + 16.0, top, inner - 260.0, 46.0), &format!("Halcyon Control {} is out.", tag.trim_start_matches('v')), Font::Normal, TEXT, Align::Left, false);
         }
         if u.button(GET_UPDATE, rc(r.right() - 214.0, top + 6.0, 110.0, 34.0), "Download", Some(PRIMARY)) { act = Act::GetUpdate; }
         if u.button(SKIP_UPDATE, rc(r.right() - 96.0, top + 6.0, 86.0, 34.0), "Not Now", Some(RAISED)) { act = Act::SkipUpdate; }
@@ -586,8 +586,8 @@ pub fn profile_menu(owner: H, at: RECT, names: &[String], active: &str) -> Optio
 pub enum RuleChoice { Remove(usize), Add(String), Browse }
 
 /// The apps that switch, each with a way to remove it, and the running apps to add.
-pub fn rules_menu(owner: H, at: RECT, rules: &[kraken::settings::Rule], running: &[String]) -> Option<RuleChoice> {
-    use kraken::settings::Target;
+pub fn rules_menu(owner: H, at: RECT, rules: &[halcyon::settings::Rule], running: &[String]) -> Option<RuleChoice> {
+    use halcyon::settings::Target;
     let mut m = vec![];
     for (i, r) in rules.iter().enumerate() {
         let to = match &r.target { Target::Profile(p) => p.clone(), Target::Picture(p) => p.rsplit(['\\', '/']).next().unwrap_or(p).to_string() };
@@ -607,8 +607,8 @@ pub fn rules_menu(owner: H, at: RECT, rules: &[kraken::settings::Rule], running:
 }
 
 /// What an app switches to: a profile or a saved picture.
-pub fn target_menu(owner: H, at: RECT, app: &str, profiles: &[String], saved: &[kraken::settings::Saved]) -> Option<kraken::settings::Target> {
-    use kraken::settings::Target;
+pub fn target_menu(owner: H, at: RECT, app: &str, profiles: &[String], saved: &[halcyon::settings::Saved]) -> Option<halcyon::settings::Target> {
+    use halcyon::settings::Target;
     let mut m = vec![gray(format!("While {app} runs, switch to:"))];
     m.extend(profiles.iter().enumerate().map(|(i, p)| item(100 + i, format!("Profile: {p}"))));
     if !profiles.is_empty() && !saved.is_empty() { m.push(Entry::Sep); }

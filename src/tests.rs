@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 fn dir() -> PathBuf {
-    let d = std::env::temp_dir().join("KrakenControlTests2");
+    let d = std::env::temp_dir().join("HalcyonControlTests2");
     let _ = std::fs::create_dir_all(&d);
     let _ = util::FOLDER.set(d.join("settings"));
     let _ = std::fs::create_dir_all(util::folder());
@@ -431,7 +431,7 @@ fn smoothing_and_shared_memory() {
     for _ in 0..5 { assert!(s.next(None).is_some()); }
     assert!(s.next(None).is_none());
 
-    let name = format!("KrakenControl.Test.{}", std::process::id());
+    let name = format!("HalcyonControl.Test.{}", std::process::id());
     let mut r = cpu::Reader::new(&name);
     assert!(r.read().detail.contains("not running"));
     let w = cpu::Writer::new(&name).unwrap();
@@ -651,13 +651,13 @@ fn installer() {
     for d in [&menu, &desktop] { std::fs::create_dir_all(d).unwrap(); }
     let setup = at.join("setup.exe");
     std::fs::write(&setup, "setup").unwrap();
-    let i = Installer { folder: at.join("Program Files").join("Kraken Control"), start_menu: menu.clone(), desktop: desktop.clone(), hive: HKCU, root: r"Software\KrakenControlTests2\".into() };
+    let i = Installer { folder: at.join("Program Files").join("Halcyon Control"), start_menu: menu.clone(), desktop: desktop.clone(), hive: HKCU, root: r"Software\HalcyonControlTests2\".into() };
     i.install(&[1, 2, 3], &[9], &setup, true).unwrap();
     i.install(&[1, 2, 3, 4], &[9, 9], &setup, true).unwrap(); // an update over the top
-    let key = r"Software\KrakenControlTests2\Software\Microsoft\Windows\CurrentVersion\Uninstall\KrakenControl";
+    let key = r"Software\HalcyonControlTests2\Software\Microsoft\Windows\CurrentVersion\Uninstall\HalcyonControl";
     assert_eq!(Key::open(HKCU, key).unwrap().text("DisplayVersion").as_deref(), Some(crate::VERSION));
     assert!(std::fs::read(i.exe()).unwrap().len() == 4 && i.folder.join("Uninstall.exe").is_file() && i.folder.join("LICENSE.txt").is_file());
-    assert!(menu.join("Kraken Control.lnk").is_file() && desktop.join("Kraken Control.lnk").is_file());
+    assert!(menu.join("Halcyon Control.lnk").is_file() && desktop.join("Halcyon Control.lnk").is_file());
     let s = i.folder.join("Sensor");
     std::fs::create_dir_all(&s).unwrap();
     std::fs::write(s.join("HidSharp.dll"), "old").unwrap();
@@ -668,9 +668,40 @@ fn installer() {
     i.uninstall().unwrap();
     i.remove_folder_later();
     for _ in 0..40 { if !i.folder.exists() { break; } sleep(250); }
-    assert!(!i.folder.exists() && Key::open(HKCU, key).is_none() && !menu.join("Kraken Control.lnk").exists() && !desktop.join("Kraken Control.lnk").exists());
-    delete_key(HKCU, r"Software\KrakenControlTests2");
+    assert!(!i.folder.exists() && Key::open(HKCU, key).is_none() && !menu.join("Halcyon Control.lnk").exists() && !desktop.join("Halcyon Control.lnk").exists());
+
+    // Kraken Control next to it goes, but not a file of somebody else.
+    let old = i.folder.with_file_name("Kraken Control");
+    std::fs::create_dir_all(old.join("Sensor")).unwrap();
+    for f in ["KrakenControl.exe", "LightDrivers.exe", "LICENSE.txt", "Uninstall.exe", "notes.txt", r"Sensor\KrakenSensor.exe", r"Sensor\THIRD-PARTY.txt", r"Sensor\stand-in-log.txt"] { std::fs::write(old.join(f), "old").unwrap(); }
+    for f in [&menu, &desktop] { std::fs::write(f.join("Kraken Control.lnk"), "old").unwrap(); }
+    let key = r"Software\HalcyonControlTests2\Software\Microsoft\Windows\CurrentVersion\Uninstall\KrakenControl";
+    Key::create(HKCU, key).unwrap().set_text("DisplayName", "Kraken Control").unwrap();
+    assert!(i.former_desktop_icon());
+    i.remove_former();
+    assert_eq!(std::fs::read_dir(&old).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>(), ["notes.txt"]);
+    assert!(!i.former_desktop_icon() && !menu.join("Kraken Control.lnk").exists() && Key::open(HKCU, key).is_none());
+    i.remove_former(); // nothing left to remove
+    delete_key(HKCU, r"Software\HalcyonControlTests2");
 }
+
+#[test]
+fn settings_come_along_from_kraken_control() {
+    let at = dir().join("former");
+    let _ = std::fs::remove_dir_all(&at);
+    let (old, new) = (at.join("KrakenControl"), at.join("HalcyonControl"));
+    assert!(!util::bring_over(&old, &new).unwrap() && !new.exists(), "nothing to bring");
+    std::fs::create_dir_all(old.join("Designer").join("images")).unwrap();
+    for (f, t) in [("settings.xml", "mine"), ("screen.bin", "picture"), ("log.txt", "log"), (r"Designer\layout.json", "{}"), (r"Designer\images\a.png", "a")] { std::fs::write(old.join(f), t).unwrap(); }
+    assert!(util::bring_over(&old, &new).unwrap());
+    let read = |f: &str| std::fs::read_to_string(new.join(f)).ok();
+    assert_eq!((read("settings.xml").as_deref(), read("screen.bin").as_deref(), read(r"Designer\images\a.png").as_deref(), read("log.txt")), (Some("mine"), Some("picture"), Some("a"), None));
+    std::fs::write(new.join("settings.xml"), "changed").unwrap();
+    assert!(!util::bring_over(&old, &new).unwrap());
+    assert_eq!(read("settings.xml").as_deref(), Some("changed"), "only once");
+    assert!(old.join("settings.xml").is_file(), "the old ones stay");
+}
+
 #[test]
 fn deepcool_screen() {
     use crate::deepcool::*;
@@ -1073,11 +1104,11 @@ fn empty_text_has_no_size() {
     assert_eq!(c.measure("", crate::paint::Font::Normal, Some(100.0)), (0.0, 0.0));
 }
 
-/// Reads a video given by KRAKEN_TEST_VIDEO with Windows' Media Foundation (run with --ignored).
+/// Reads a video given by HALCYON_TEST_VIDEO with Windows' Media Foundation (run with --ignored).
 #[test]
 #[ignore]
 fn video_from_env_reads() {
-    let Ok(p) = std::env::var("KRAKEN_TEST_VIDEO") else { return };
+    let Ok(p) = std::env::var("HALCYON_TEST_VIDEO") else { return };
     let m = MediaFile::open(std::path::Path::new(&p)).expect("the video should open");
     println!("video {}x{}, {} frames", m.width, m.height, m.frames());
     let mut px = vec![];
@@ -1686,7 +1717,7 @@ fn a_pc_without_a_cooler_shows_its_cpu() {
 /// A cooler of no maker in particular: a pump and fans, no screen and no lights.
 struct Plain(Arc<Mutex<Vec<(usize, i32)>>>);
 impl Cooler for Plain {
-    fn about(&self) -> About { About { name: "Some Plain Cooler", short: "Plain Cooler", family: "Plain", screen: None, pump: true, fans: true, trust: crate::devices::Trust::Untested } }
+    fn about(&self) -> About { About { name: "Some Plain Cooler", short: "Plain Cooler", family: "Plain", screen: None, pump: true, fans: true, keeps: true, trust: crate::devices::Trust::Untested } }
     fn detail(&self) -> String { "Firmware 7".into() }
     fn status(&mut self) -> Result<Status, String> { Ok(Status { liquid: 31.0, pump_rpm: 2000, ..Default::default() }) }
     fn set_curve(&mut self, ch: Channel, p: &[crate::curve::Point]) -> Result<(), String> { self.0.lock().unwrap().push((ch as usize, p[0].duty as i32)); Ok(()) }
@@ -1805,4 +1836,149 @@ fn backdrop_shows_through() {
     assert!(a(crate::ui::BACK) < 110 && a(crate::ui::CARD) > a(crate::ui::BACK) && a(crate::ui::TEXT) > 225 && a(0xFFFFFF) == 255);
     // Windows wants colors that are already multiplied by the opacity.
     for p in (0..0x1000000u32).step_by(4099) { let q = through(p); for s in [0, 8, 16] { assert!(q >> s & 255 <= q >> 24, "{p:06x} {q:08x}"); } }
+}
+
+#[test]
+fn standard_lights_of_any_maker() {
+    use crate::hid::Found;
+    use crate::rgb::{for_windows, lamparray::*, Device, Maker, SimLamp};
+    dir();
+    let f = |vendor, product, usage, name: &str| Found { path: String::new(), vendor, product, usage, name: name.into() };
+    let known = [Device { id: "1532:0221".into(), name: "Razer".into(), maker: Maker::LampArray }];
+    let list = for_windows(&[
+        f(0x1234, 1, USAGE, "Acme  Glow Pad"), f(0x1234, 1, USAGE, "Acme Glow Pad"), f(0x1234, 2, (1, 6), "Acme Keyboard"), f(0x1234, 3, USAGE, "Glow"),
+        f(0x1532, 0x221, USAGE, "Razer BlackWidow"), f(0x0B05, 0x19AF, USAGE, "AURA LED Controller"), f(0x1E71, 0x3012, USAGE, "NZXT Kraken"),
+    ], &known);
+    assert_eq!(list.iter().map(|d| (d.id.as_str(), d.name.as_str())).collect::<Vec<_>>(), [("1234:0001", "Acme Glow Pad"), ("1234:0003", "Glow Lights")]);
+
+    let sim = SimLamps::default();
+    let mut l = SimLamp::Lamps(sim.clone()).open(&list[0], &[]).unwrap();
+    assert_eq!(l.info().strips.iter().map(|s| s.1).collect::<Vec<_>>(), [6, 6, 6], "rows as they lie, not as they are numbered");
+    assert!(sim.state.lock().unwrap().hosted);
+    l.show(&Light { mode: Mode::Solid, ..Default::default() }, 0.0, None, true).unwrap();
+    assert_eq!(sim.state.lock().unwrap().shown, [0xFFFFFF; 18]);
+    let mut a = LampArray::new(Box::new(sim.clone())).unwrap();
+    crate::rgb::Leds::send(&mut a, &(0..18).map(|i| i * 0x010101).collect::<Vec<u32>>()).unwrap();
+    let s = sim.state.lock().unwrap();
+    assert_eq!((s.shown[0], s.shown[1], s.shown[3], s.updates), (0, 6 * 0x010101, 0x010101, 2), "all at once");
+    drop(s);
+    drop(a);
+    assert!(!sim.state.lock().unwrap().hosted, "the device has its own lighting back");
+    sim.state.lock().unwrap().gone = true;
+    assert!(l.alive().is_err());
+}
+
+#[test]
+fn coolers_that_are_turned_on() {
+    let o = crate::devices::offers(&[(0x1E71, 0x3012), (0x1B1C, 0x0C1C), (0x1E71, 0x2007), (0x1E71, 0x2007), (0x1E71, 0x170E), (0x1B1C, 0x0C2A), (0x1234, 0x2007)]);
+    assert_eq!(o.iter().map(|o| (o.id.as_str(), o.rival)).collect::<Vec<_>>(), [("1b1c:0c1c", "Corsair iCUE"), ("1e71:2007", "NZXT CAM"), ("1e71:170e", "NZXT CAM")]);
+    assert!(o.iter().all(|o| o.about.pump && o.about.trust == crate::devices::Trust::Untested));
+    let s = Settings { cooler: "1e71:2007".into(), ..Default::default() };
+    assert_eq!(Settings::parse(&s.text()).unwrap(), s);
+}
+
+#[test]
+fn older_krakens() {
+    dir();
+    for (product, header, fans) in [(0x2007, [0x72, 1, 0, 0], false), (0x3008, [0x72, 2, 0, 0], true), (0x300E, [0x72, 2, 1, 1], true)] {
+        let p = SimPipe::default();
+        { let mut s = p.sim.lock().unwrap(); (s.keep, s.fixed_temp, s.talks) = (true, Some(30.0), !fans); }
+        let mut d = Device::of(Box::new(p.clone()), crate::device::model(product).unwrap()).unwrap();
+        Cooler::set_curve(&mut d, Channel::Pump, &[c(20, 5)]).unwrap();
+        Cooler::set_curve(&mut d, Channel::Fan, &[c(20, 40)]).unwrap();
+        let sent = p.sim.lock().unwrap().sent.clone();
+        let last = sent.last().unwrap();
+        assert_eq!(last[..4], header);
+        assert_eq!((last.len(), last[43]), (64, 100), "full speed at 59 degrees");
+        assert!(sent.iter().any(|c| c[..2] == [0x72, 1] && c[4] == 20), "the pump never stops");
+        assert!(!sent.iter().any(|c| c[0] == 0x30 || c[0] == 0x20), "its screen and lights are left alone");
+        let s = Cooler::status(&mut d).unwrap();
+        assert_eq!((s.liquid, s.fan_duty), (30.0, if fans { 40 } else { 0 }));
+        assert!(matches!(Cooler::show_temperature(&mut d), Err(Error::Screen(_))));
+    }
+}
+
+#[test]
+fn kraken_x2() {
+    use crate::kraken_x2::Kraken;
+    struct Sim(Arc<Mutex<Vec<Vec<u8>>>>, u8);
+    impl crate::hid::Reports for Sim {
+        fn write(&mut self, r: &[u8]) -> Result<(), String> { self.0.lock().unwrap().push(r.to_vec()); Ok(()) }
+        fn read(&mut self, _: u32) -> Result<Option<Vec<u8>>, String> { let mut r = vec![0; 64]; r[..7].copy_from_slice(&[4, 31, 4, 3, 0x84, 8, 0x98]); r[0xB..0xF].copy_from_slice(&[self.1, 0, 1, 8]); Ok(Some(r)) }
+        fn flush(&mut self) {}
+    }
+    dir();
+    let sent = Arc::new(Mutex::new(vec![]));
+    assert!(Kraken::new(Box::new(Sim(sent.clone(), 2))).err().unwrap().contains("too old"));
+    let mut k = Kraken::new(Box::new(Sim(sent.clone(), 6))).unwrap();
+    k.set_curve(Channel::Pump, &[c(20, 30), c(40, 80)]).unwrap();
+    k.set_curve(Channel::Fan, &[c(20, 35)]).unwrap();
+    let s = k.status().unwrap();
+    assert_eq!((s.liquid, s.fan_rpm, s.pump_rpm, s.pump_duty, s.fan_duty), (31.4, 900, 2200, 58, 35));
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), 72);
+    assert_eq!((sent[0].clone(), sent[35].clone()), (vec![2, 0x4D, 0xC0, 20, 50], vec![2, 0x4D, 0xE3, 60, 100]));
+    assert_eq!((sent[36].clone(), sent[70].clone()), (vec![2, 0x4D, 0x80, 20, 35], vec![2, 0x4D, 0xA2, 58, 35]));
+}
+
+#[test]
+fn commander_core() {
+    use crate::commander::*;
+    dir();
+    let sim = SimCore::default();
+    let mut d = Core::new(Box::new(sim.clone()), cooler(0x0C1C).unwrap()).unwrap();
+    assert_eq!(d.detail(), "Firmware 2.10.219");
+    d.set_curve(Channel::Pump, &[c(20, 20)]).unwrap();
+    assert_eq!(sim.state.lock().unwrap().duties, [50, 100, 100, 100, 100, 100, 100], "no curve yet means full speed, and the pump has a least one");
+    d.set_curve(Channel::Fan, &[c(20, 30), c(40, 50)]).unwrap();
+    let s = d.status().unwrap();
+    assert_eq!((s.liquid, s.pump_rpm, s.pump_duty, s.fan_rpm, s.fan_duty), (31.5, 1400, 50, 756, 42));
+    // The driver for the lights gave the device its own curves back.
+    { let mut s = sim.state.lock().unwrap(); s.software = false; s.liquid = Some(59.0); }
+    assert_eq!(d.status().unwrap().pump_duty, 100);
+    assert!(sim.state.lock().unwrap().software);
+    // Without a temperature everything runs at full speed, and stays there.
+    d.set_curve(Channel::Fan, &[c(20, 30)]).unwrap();
+    { let mut s = sim.state.lock().unwrap(); s.liquid = None; s.duties = [1; 7]; }
+    assert!(d.status().unwrap_err().contains("full speed"));
+    drop(d);
+    { let mut s = sim.state.lock().unwrap(); assert!(s.software && s.duties == [100; 7]); s.liquid = Some(30.0); }
+    // Let go of, it runs its own curves.
+    drop(Core::new(Box::new(sim.clone()), cooler(0x0C32).unwrap()).unwrap());
+    assert!(!sim.state.lock().unwrap().software);
+
+    let mut f = Fans::new(Box::new(sim.clone())).unwrap();
+    f.set_duty(33).unwrap();
+    assert_eq!((sim.state.lock().unwrap().duties, f.duty()), ([33; 7], Some(33)));
+    f.release().unwrap();
+    assert!(!sim.state.lock().unwrap().software);
+    sim.state.lock().unwrap().gone = true;
+    assert!(f.set_duty(40).is_err());
+}
+
+#[test]
+fn worker_changes_coolers() {
+    use crate::commander::*;
+    dir();
+    let sim = SimCore::default();
+    let kraken = SimPipe::default();
+    let other = Arc::new(Mutex::new(false));
+    let (s, k, o) = (sim.clone(), kraken.clone(), other.clone());
+    let mut w = Worker::start(move || if *o.lock().unwrap() { Core::new(Box::new(s.clone()), cooler(0x0C1C).unwrap()).map(|d| Some(Box::new(d) as Box<dyn Cooler>)) } else { Device::new(Box::new(k.clone())).map(|d| Some(Box::new(d) as Box<dyn Cooler>)) },
+        |_| Ok(None), || Reading { temp: Some(40.0), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None), |_| {});
+    let cpu = Plan { chip: Some((TempSource::Cpu, vec![c(20, 66)])), liquid: vec![c(20, 77)] };
+    w.set_speed(Channel::Pump, cpu.clone());
+    w.set_speed(Channel::Fan, cpu);
+    sleep(700);
+    *other.lock().unwrap() = true;
+    w.change_cooler();
+    sleep(2500);
+    assert_eq!(sim.state.lock().unwrap().duties, [66; 7]);
+    kraken.sim.lock().unwrap().fixed_temp = Some(30.0);
+    assert_eq!(Device::new(Box::new(kraken.clone())).unwrap().status().unwrap().pump_duty, 77, "the one before follows its liquid now");
+    *other.lock().unwrap() = false;
+    w.change_cooler();
+    sleep(700);
+    assert!(!sim.state.lock().unwrap().software);
+    w.stop();
 }

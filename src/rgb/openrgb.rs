@@ -34,7 +34,7 @@ pub fn models() -> &'static [Model] {
 }
 
 /// Devices that parts of this app look after: the Lian Li hubs and the Kraken Elite V2.
-fn ours(vendor: u32, product: u32) -> bool { matches!((vendor, product), (crate::lianli::VENDOR, 0x7750 | 0xA100..=0xA105) | (crate::usb::VENDOR, crate::usb::PRODUCT)) }
+pub(super) fn ours(vendor: u32, product: u32) -> bool { matches!((vendor, product), (crate::lianli::VENDOR, 0x7750 | 0xA100..=0xA105) | (crate::usb::VENDOR, crate::usb::PRODUCT)) }
 
 /// The driver for a HID interface.
 pub fn model(f: &Found) -> Option<&'static Model> {

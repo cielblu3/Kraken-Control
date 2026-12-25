@@ -144,6 +144,17 @@ impl Reports for Hid {
     fn flush(&mut self) { unsafe { HidD_FlushQueue(self.file) }; }
 }
 
+/// Numbers in a feature report, as the device describes them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Field {
+    pub id: u8,
+    /// The usage of the group they are in, which says what the report is for.
+    pub report: u16,
+    pub usage: u16,
+    pub bits: usize,
+    pub count: usize,
+}
+
 /// A device that takes its commands as feature reports. Windows keeps mice and keyboards to itself, but lets
 /// everyone send them these, so it is opened for neither reading nor writing.
 pub struct Feature { file: H, length: usize }
@@ -158,6 +169,36 @@ impl Feature {
         f.length = caps(file).ok_or("The device did not describe its reports.")?[4] as usize;
         if f.length == 0 { return Err("The device takes no commands here.".into()); }
         Ok(f)
+    }
+
+    /// The feature report with an id, as it is now.
+    pub fn ask_for(&self, id: u8) -> Result<Vec<u8>, String> {
+        let mut b = vec![0; self.length];
+        b[0] = id;
+        if unsafe { HidD_GetFeature(self.file, b.as_mut_ptr(), b.len() as u32) } == 0 { Err(error_text(last_error())) } else { Ok(b) }
+    }
+
+    /// What is in the feature reports.
+    pub fn fields(&self) -> Vec<Field> {
+        const FEATURE: i32 = 2;
+        const SUCCESS: i32 = 0x0011_0000;
+        let (mut v, mut data) = (vec![], null_mut());
+        unsafe {
+            if HidD_GetPreparsedData(self.file, &mut data) == 0 { return v; }
+            let mut c: HIDP_CAPS = [0; 32];
+            HidP_GetCaps(data, &mut c);
+            let (mut buttons, mut values) = (c[29], c[30]);
+            let mut caps = vec![HIDP_FIELD_CAPS::default(); buttons.max(values).max(1) as usize];
+            if values > 0 && HidP_GetValueCaps(FEATURE, caps.as_mut_ptr(), &mut values, data) == SUCCESS {
+                v.extend(caps[..(values as usize).min(caps.len())].iter().map(|c| c.field(c.bits as usize, c.count as usize)));
+            }
+            // A number of one bit is listed as a button.
+            if buttons > 0 && HidP_GetButtonCaps(FEATURE, caps.as_mut_ptr(), &mut buttons, data) == SUCCESS {
+                v.extend(caps[..(buttons as usize).min(caps.len())].iter().map(|c| c.field(1, 1)));
+            }
+            HidD_FreePreparsedData(data);
+        }
+        v
     }
 }
 

@@ -1,14 +1,14 @@
-//! Designer layouts on the cooler's screen, drawn by the app itself (kraken-lcd), without a browser.
+//! Designer layouts on the cooler's screen, drawn by the app itself (halcyon-lcd), without a browser.
 //! One thread draws them while a layout is chosen; it stops when another screen mode is picked.
 
 use crate::web::{Canvas, CpuClock};
 use crate::{Msg, Tell};
-use kraken::layout;
-use kraken::media::{self, MediaFile};
-use kraken::util::log;
-use kraken::win::*;
-use kraken::worker::Frames;
-use kraken_lcd::{draw::Fit, model, Clock, Fonts, Layout, Media, Pixmap, Renderer};
+use halcyon::layout;
+use halcyon::media::{self, MediaFile};
+use halcyon::util::log;
+use halcyon::win::*;
+use halcyon::worker::Frames;
+use halcyon_lcd::{draw::Fit, model, Clock, Fonts, Layout, Media, Pixmap, Renderer};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -88,7 +88,7 @@ fn registry_fonts() -> Vec<PathBuf> {
     for root in [HKLM, HKCU] {
         unsafe {
             let mut k = 0;
-            if RegOpenKeyExW(root, kraken::util::wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts").as_ptr(), 0, KEY_READ, &mut k) != 0 { continue; }
+            if RegOpenKeyExW(root, halcyon::util::wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts").as_ptr(), 0, KEY_READ, &mut k) != 0 { continue; }
             for i in 0..4000 {
                 let (mut name, mut data) = ([0u16; 512], [0u16; 1024]);
                 let (mut nl, mut dl, mut kind) = (name.len() as u32, (data.len() * 2) as u32, 0u32);
@@ -129,7 +129,7 @@ pub(crate) fn local_time() -> Clock {
 }
 
 /// What the layout's readings come from: the processor's load and clock, memory and the graphics card read here.
-pub(crate) struct Gather { times: (u64, u64), load: f64, clock: Option<CpuClock>, gpu: Option<Option<kraken::gpu::Gpu>> }
+pub(crate) struct Gather { times: (u64, u64), load: f64, clock: Option<CpuClock>, gpu: Option<Option<halcyon::gpu::Gpu>> }
 
 impl Gather {
     pub(crate) fn new() -> Gather { Gather { times: (0, 0), load: 0.0, clock: None, gpu: None } }
@@ -144,12 +144,12 @@ impl Gather {
         unsafe { GlobalMemoryStatusEx(&mut m) };
         if self.clock.is_none() { self.clock = CpuClock::open(); }
         let clock = self.clock.as_mut().map(|c| c.read()).filter(|c| *c > 0.0);
-        let g = self.gpu.get_or_insert_with(kraken::gpu::Gpu::open).as_mut().map(|g| g.read());
+        let g = self.gpu.get_or_insert_with(halcyon::gpu::Gpu::open).as_mut().map(|g| g.read());
         let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
         let i = *INPUTS.lock().unwrap();
         let (used, total_ram) = (gib(m.total - m.free), gib(m.total));
         let ram_load = if total_ram > 0.0 { Some(used / total_ram * 100.0) } else { None };
-        // In the order of kraken_lcd::model::SENSORS.
+        // In the order of halcyon_lcd::model::SENSORS.
         [i.cpu, Some(self.load * 100.0), clock, i.power,
             g.as_ref().and_then(|g| g.temperature), g.as_ref().and_then(|g| g.load).map(|l| l * 100.0), g.as_ref().and_then(|g| g.frequency),
             g.as_ref().and_then(|g| g.power), g.as_ref().and_then(|g| g.fan),
@@ -242,7 +242,7 @@ impl Media for WinMedia {
         p.file.render_alpha(frame, w as usize, h as usize, f, &mut px);
         let mut data = Vec::with_capacity(px.len() * 4);
         for v in px { data.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8, (v >> 24) as u8]); }
-        let pm = Arc::new(Pixmap::from_vec(data, kraken_lcd::draw::size(w, h)?)?);
+        let pm = Arc::new(Pixmap::from_vec(data, halcyon_lcd::draw::size(w, h)?)?);
         // A GIF's frames are kept when the whole animation fits in 24 MB, so it plays without being read again;
         // longer ones and videos keep only the newest frame. At most 32 MB a file, so memory stays flat.
         let size = (w * h * 4) as usize;

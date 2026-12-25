@@ -32,7 +32,33 @@ pub fn last_error() -> u32 { std::io::Error::last_os_error().raw_os_error().unwr
 pub static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn folder() -> &'static PathBuf {
-    FOLDER.get_or_init(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("KrakenControl"))
+    FOLDER.get_or_init(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("HalcyonControl"))
+}
+
+/// What the app was called before 4.0, in the names of its folders, objects and registry values.
+pub const FORMER: &str = "KrakenControl";
+
+/// Copies the settings, the converted image and the designer's layouts from the folder of Kraken Control, unless there
+/// are settings here already. The old folder stays as it was, for going back. True when something was brought over.
+pub fn bring_over(old: &std::path::Path, new: &std::path::Path) -> std::io::Result<bool> {
+    const SETTINGS: &str = "settings.xml";
+    if new.join(SETTINGS).exists() || !old.join(SETTINGS).is_file() { return Ok(false); }
+    std::fs::create_dir_all(new)?;
+    if old.join("Designer").is_dir() { copy_folder(&old.join("Designer"), &new.join("Designer"))?; }
+    if old.join("screen.bin").is_file() { std::fs::copy(old.join("screen.bin"), new.join("screen.bin"))?; }
+    // Last, so that a copy that was cut short is made again.
+    std::fs::copy(old.join(SETTINGS), new.join("settings.xml.tmp"))?;
+    std::fs::rename(new.join("settings.xml.tmp"), new.join(SETTINGS))?;
+    Ok(true)
+}
+
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for f in std::fs::read_dir(from)? {
+        let f = f?;
+        if f.file_type()?.is_dir() { copy_folder(&f.path(), &to.join(f.file_name()))?; } else { std::fs::copy(f.path(), to.join(f.file_name()))?; }
+    }
+    Ok(())
 }
 
 /// Temperatures are shown in °F. Set from the settings.
@@ -151,7 +177,7 @@ pub fn delete_key(root: H, path: &str) { unsafe { RegDeleteTreeW(root, wide(path
 pub mod autostart {
     use super::*;
     const PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    const NAME: &str = "KrakenControl";
+    const NAME: &str = "HalcyonControl";
 
     fn command(exe: &str) -> String { format!("\"{exe}\" --minimized") }
 
@@ -160,7 +186,7 @@ pub mod autostart {
 
     /// Turns it on for this program file, or off for any.
     pub fn set(exe: &str, on: bool) {
-        let r = Key::create(HKCU, PATH).and_then(|k| if on { k.set_text(NAME, &command(exe)) } else { k.delete_value(NAME); Ok(()) });
+        let r = Key::create(HKCU, PATH).and_then(|k| { k.delete_value(FORMER); if on { k.set_text(NAME, &command(exe)) } else { k.delete_value(NAME); Ok(()) } });
         if let Err(e) = r { log(&format!("Start with Windows could not be changed: {e}")); }
     }
 }

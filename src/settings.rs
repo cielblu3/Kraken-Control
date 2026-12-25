@@ -14,6 +14,8 @@ pub struct Settings {
     pub fan: Speed,
     /// The hub the fans are on, by its driver, or empty for the cooler's own header. Not part of profiles.
     pub fan_hub: String,
+    /// The cooler that was turned on, by its USB ids, or empty for a Kraken Elite V2. Not part of profiles.
+    pub cooler: String,
     /// The devices besides the cooler whose lights this app has run. A device keeps its place here while the app runs.
     pub lamps: Vec<Lit>,
     /// Switching the sound to a headset. Not part of profiles.
@@ -158,7 +160,7 @@ pub const MAX_SAVED: usize = 12;
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            pump: Speed::default(), fan: Speed::default(), fan_hub: String::new(), lamps: vec![], audio: crate::audio::Options { on: false, back: true, microphone: false }, audio_before: [None, None], ring_light: Light::default(), fan_light: Light::default(), outer_light: None, lights_together: true,
+            pump: Speed::default(), fan: Speed::default(), fan_hub: String::new(), cooler: String::new(), lamps: vec![], audio: crate::audio::Options { on: false, back: true, microphone: false }, audio_before: [None, None], ring_light: Light::default(), fan_light: Light::default(), outer_light: None, lights_together: true,
             screen: LcdKind::None, media: String::new(), web: String::new(), web_custom: String::new(), pages: vec![], layout: String::new(), web_fps: 15, fill: true, area: None, brightness: -1, orientation: -1,
             keep_running: true, show_tray: true, tray_hint_shown: false, saved: vec![],
             overlay: false, profiles: vec![], profile: String::new(), rules: vec![], night: Night::default(), idle_off: 0, screen_off: false, fahrenheit: false, folded: 0, met: vec![], had_cooler: false, check_updates: true, log: true, service: true, update_skipped: String::new(),
@@ -255,6 +257,7 @@ impl Settings {
         if self.had_cooler { s.push_str("  <HadCooler>true</HadCooler>\r\n"); }
         if self.fahrenheit { s.push_str("  <Fahrenheit>true</Fahrenheit>\r\n"); }
         if !self.fan_hub.is_empty() { let _ = write!(s, "  <FanController>{}</FanController>\r\n", escape(&self.fan_hub)); }
+        if !self.cooler.is_empty() { let _ = write!(s, "  <Cooler>{}</Cooler>\r\n", escape(&self.cooler)); }
         for (id, _, name) in NAMED { if let Some(o) = self.lamps.iter().find(|o| o.id == id) { let _ = write!(s, "  <{name}>{}</{name}>\r\n", o.on); } }
         let _ = write!(s, "  <HeadsetSound On=\"{}\" Back=\"{}\" Microphone=\"{}\"", self.audio.on, self.audio.back, self.audio.microphone);
         for (k, v) in ["OutputBefore", "MicrophoneBefore"].iter().zip(&self.audio_before) { if let Some(v) = v { let _ = write!(s, " {k}=\"{}\"", attribute(v)); } }
@@ -317,6 +320,7 @@ impl Settings {
                 "FanLight" => s.fan_light = light(n),
                 "OuterLight" => s.outer_light = Some(light(n)),
                 "FanController" => s.fan_hub = n.text.trim().into(),
+                "Cooler" => s.cooler = n.text.trim().into(),
                 "OtherLight" => if let Some(i) = s.lamp(n.attribute("Id").unwrap_or("")) { s.lamps[i].light = light(n); },
                 "OtherLights" => if let Some(i) = s.lamp(n.attribute("Id").unwrap_or("")) {
                     s.lamps[i].on = n.attribute("On") == Some("true");

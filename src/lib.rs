@@ -1,8 +1,9 @@
-//! Kraken Control: pump, fan, light and screen control for the NZXT Kraken Elite V2.
+//! Halcyon Control, Kraken Control before 4.0: pumps, fans, lights and screens of PC coolers, and the lights of other devices.
 //! Uses nothing but Windows itself and the Rust standard library.
 
 pub mod area;
 pub mod audio;
+pub mod commander;
 pub mod cpu;
 pub mod curve;
 pub mod deepcool;
@@ -15,6 +16,7 @@ pub mod handoff;
 pub mod hid;
 pub mod install;
 pub mod keychron;
+pub mod kraken_x2;
 pub mod layout;
 pub mod lianli;
 pub mod light;

@@ -3,30 +3,37 @@
 //! opened the app last, and closes it as soon as the app opens again, so only one program talks to
 //! the cooler at a time.
 
-use crate::util::*;
+use crate::util::{FORMER as FORMER_FOLDER, *};
 use crate::win::*;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 /// Held by the app for as long as it runs. The service makes it, so ordinary accounts may open it.
-const APP_MUTEX: &str = "KrakenControl.App";
+const APP_MUTEX: &str = "HalcyonControl.App";
 /// Set while the stand-in is not running.
-const FREE_EVENT: &str = "KrakenControl.Free";
+const FREE_EVENT: &str = "HalcyonControl.Free";
+/// The same names before 4.0, for a PC that still has the service of Kraken Control.
+const FORMER: (&str, &str) = ("KrakenControl.App", "KrakenControl.Free");
 /// What the stand-in adds to the names of its single-instance objects.
 pub const HEADLESS: &str = ".Headless";
 const SYNCHRONIZE: u32 = 0x100000;
 
-/// For tests without administrator rights: KRAKEN_HANDOFF_TEST=folder keeps everything in this session.
-fn test_folder() -> Option<PathBuf> { std::env::var_os("KRAKEN_HANDOFF_TEST").map(PathBuf::from) }
+/// For tests without administrator rights: HALCYON_HANDOFF_TEST=folder keeps everything in this session.
+fn test_folder() -> Option<PathBuf> { std::env::var_os("HALCYON_HANDOFF_TEST").map(PathBuf::from) }
 fn name(n: &str) -> Vec<u16> { wide(&format!("{}\\{n}", if test_folder().is_some() { "Local" } else { "Global" })) }
 
 /// Shared by every account: says whose settings the stand-in uses.
 pub fn shared_folder() -> PathBuf {
     if let Some(f) = test_folder() { return f; }
+    program_data().join("HalcyonControl")
+}
+pub fn former_shared_folder() -> PathBuf { program_data().join(FORMER_FOLDER) }
+
+fn program_data() -> PathBuf {
     let mut p = [0u16; 260];
-    unsafe { SHGetFolderPathW(0, 0x23, 0, 0, p.as_mut_ptr()) }; // ProgramData
-    PathBuf::from(narrow(&p)).join("KrakenControl")
+    unsafe { SHGetFolderPathW(0, 0x23, 0, 0, p.as_mut_ptr()) };
+    PathBuf::from(narrow(&p))
 }
 fn owner_file() -> PathBuf { shared_folder().join("owner.txt") }
 
@@ -56,15 +63,17 @@ fn owner() -> Option<PathBuf> {
 
 /// For the app, before it touches the cooler: says it runs, and waits until the stand-in has let go.
 /// The app keeps the mutex until it ends; Windows lets go of it then, also after a crash.
-pub fn claim() {
+pub fn claim() { for (app, free) in [(APP_MUTEX, FREE_EVENT), FORMER] { claim_from(app, free); } }
+
+fn claim_from(app: &str, free: &str) {
     unsafe {
-        let m = OpenMutexW(SYNCHRONIZE, 0, name(APP_MUTEX).as_ptr());
+        let m = OpenMutexW(SYNCHRONIZE, 0, name(app).as_ptr());
         if m == 0 { return; } // no service, or one from before 3.2
         match WaitForSingleObject(m, 3000) {
             0 | 0x80 => {}
             _ => { CloseHandle(m); return; } // the app of another account that is signed in
         }
-        let free = OpenEventW(SYNCHRONIZE, 0, name(FREE_EVENT).as_ptr());
+        let free = OpenEventW(SYNCHRONIZE, 0, name(free).as_ptr());
         if free == 0 { return; }
         let t = Instant::now();
         if WaitForSingleObject(free, 10_000) != 0 { log("The service did not let go of the cooler in time"); }

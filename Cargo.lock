@@ -39,14 +39,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "kraken"
-version = "4.0.0-alpha.4"
+name = "halcyon"
+version = "4.0.0-beta.1"
 dependencies = [
- "kraken-lcd",
+ "halcyon-lcd",
 ]
 
 [[package]]
-name = "kraken-lcd"
+name = "halcyon-lcd"
 version = "0.1.0"
 dependencies = [
  "fontdb",

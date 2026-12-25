@@ -1,7 +1,7 @@
 //! The settings on the right: of what is selected, by tab, or of the background; lining up and exact numbers below.
 
 use super::*;
-use kraken_lcd::model::{Field, PV, T};
+use halcyon_lcd::model::{Field, PV, T};
 
 const HEAD: u32 = 5000;
 const TABS_ID: u32 = 5010;
@@ -18,7 +18,7 @@ const TIPS: [(&str, &str); 5] = [
     ("Sizes", "Size is how tall the digits are for every reading, whichever its style, and how tall the letters are in Text and Clock. Corners of the frame keep the proportions, the sides stretch one way; Shift keeps the proportions there too."),
     ("Clock Formats", "HH:mm is 14:05, h:mm a is 2:05 PM, ss adds seconds. dddd d MMMM is Monday 16 December, ddd and MMM are short names, yyyy the year. Text in single quotes stays as it is."),
     ("Readings in Text", "A Text element can show readings: {cpu.temp}, {gpu.temp}, {cpu.load}, {liquid}, {pump}, {fan} and any other reading by its name, with :1 or :2 for decimals, like \"CPU {cpu.temp:1}\"."),
-    ("Your Own Pages", "Pages shown with Web Integration get the same readings offline: window.krakenControl.data, and a \"krakencontrol-data\" event on window about once a second."),
+    ("Your Own Pages", "Pages shown with Web Integration get the same readings offline: window.halcyonControl.data, and a \"halcyoncontrol-data\" event on window about once a second."),
 ];
 
 const ALIGNS: [(&str, &str, &str); 8] = [

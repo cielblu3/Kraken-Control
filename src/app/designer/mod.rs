@@ -1,5 +1,5 @@
 //! The LCD Designer: the editor of layouts for the cooler's screen, drawn by the app itself like its other windows.
-//! The layout in the middle is drawn by kraken-lcd, exactly as the screen shows it. Saving, files and pictures go
+//! The layout in the middle is drawn by halcyon-lcd, exactly as the screen shows it. Saving, files and pictures go
 //! through the app (main.rs), by the same messages the web page of earlier versions sent.
 
 mod inspector;
@@ -10,16 +10,16 @@ mod stage;
 use crate::native::{self, Gather};
 use crate::web::Canvas;
 use crate::{Msg, Tell};
-use kraken::layout;
-use kraken::media::MediaFile;
-use kraken::paint::{rc, Align, Font, Rc};
-use kraken::ui::*;
-use kraken::util::{log, wide};
-use kraken::win::*;
-use kraken_lcd::draw::Fit;
-use kraken_lcd::json::Json;
-use kraken_lcd::model::{self, Element, Layout, V};
-use kraken_lcd::{Media, Pixmap, Renderer};
+use halcyon::layout;
+use halcyon::media::MediaFile;
+use halcyon::paint::{rc, Align, Font, Rc};
+use halcyon::ui::*;
+use halcyon::util::{log, wide};
+use halcyon::win::*;
+use halcyon_lcd::draw::Fit;
+use halcyon_lcd::json::Json;
+use halcyon_lcd::model::{self, Element, Layout, V};
+use halcyon_lcd::{Media, Pixmap, Renderer};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -175,7 +175,7 @@ pub fn open(canvas: Canvas, tell: Tell) {
     }
     if let Err(e) = layout::prepare() { log(&format!("Designer: the folder could not be made: {e}")); }
     const ORDINARY: u32 = 0x00CF0000;
-    let hwnd = create_window("KrakenControlDesigner2", "LCD Designer", proc, ORDINARY, (1320.0, 860.0), 0);
+    let hwnd = create_window("HalcyonControlDesigner2", "LCD Designer", proc, ORDINARY, (1320.0, 860.0), 0);
     let t = Instant::now();
     let mut ui = Ui::new(display_scale());
     ui.smooth = true;
@@ -326,7 +326,7 @@ impl Media for AsyncMedia {
         p.file.render_alpha(frame, w as usize, h as usize, f, &mut px);
         let mut data = Vec::with_capacity(px.len() * 4);
         for v in px { data.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8, (v >> 24) as u8]); }
-        let pm = Arc::new(Pixmap::from_vec(data, kraken_lcd::draw::size(w, h)?)?);
+        let pm = Arc::new(Pixmap::from_vec(data, halcyon_lcd::draw::size(w, h)?)?);
         // A GIF's frames are kept when the whole animation fits in 24 MB, so it plays without being read again;
         // longer ones and videos keep only the newest frame. At most 32 MB a file, so memory stays flat.
         let size = (w * h * 4) as usize;
@@ -769,7 +769,7 @@ impl Ed {
         let now = self.stage.is_empty() || self.drag.as_ref().is_some_and(|d| d.draft() || d.sizing());
         if !now { self.render_later(w, h, f); return; }
         let mut px = match self.canvas_px.take() {
-            Some(mut p) if p.width() == w && p.height() == h => { p.fill(kraken_lcd::tiny_skia::Color::TRANSPARENT); p }
+            Some(mut p) if p.width() == w && p.height() == h => { p.fill(halcyon_lcd::tiny_skia::Color::TRANSPARENT); p }
             _ => { let Some(p) = Pixmap::new(w, h) else { return }; p }
         };
         self.r.unit = f;
@@ -1215,7 +1215,7 @@ fn start_worker(hwnd: H) -> (Sender<ToWorker>, Receiver<Picture>) {
             }
             let Some(ToWorker::Draw { l, w, h, unit, try_anim }) = job else { continue };
             let mut p = match px.take() {
-                Some(mut p) if p.width() == w && p.height() == h => { p.fill(kraken_lcd::tiny_skia::Color::TRANSPARENT); p }
+                Some(mut p) if p.width() == w && p.height() == h => { p.fill(halcyon_lcd::tiny_skia::Color::TRANSPARENT); p }
                 _ => match Pixmap::new(w, h) { Some(p) => p, None => continue },
             };
             r.unit = unit;

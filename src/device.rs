@@ -1,8 +1,8 @@
-//! NZXT Kraken Elite V2 (sold as Kraken Elite 2024, USB 1e71:3012).
+//! NZXT Kraken Elite V2 (sold as Kraken Elite 2024, USB 1e71:3012), and the pump and fans of others that speak the same way.
 //! The protocol facts come from the liquidctl, OpenKraken and sanshoku projects; see README.
 
 use crate::curve::{self, Channel, Point};
-use crate::devices::{About, Cooler, Screen};
+use crate::devices::{About, Cooler, Screen, Trust};
 use crate::light::Zone;
 use crate::util::log;
 use std::io::Read;
@@ -11,8 +11,30 @@ use std::time::{Duration, Instant};
 pub const LCD_SIZE: usize = 640;
 pub const ABOUT: About = About {
     name: "NZXT Kraken Elite V2", short: "Kraken Elite V2", family: "Kraken",
-    screen: Some(Screen { width: LCD_SIZE, height: LCD_SIZE, round: true }), pump: true, fans: true, trust: crate::devices::Trust::Confirmed,
+    screen: Some(Screen { width: LCD_SIZE, height: LCD_SIZE, round: true }), pump: true, fans: true, keeps: true, trust: Trust::Confirmed,
 };
+
+/// A cooler that takes these commands.
+#[derive(Debug)]
+pub struct Model {
+    pub product: u32,
+    pub about: About,
+    /// Its speed commands name the channel once more. The first ones have zeros there.
+    newer: bool,
+    /// It answers when it is asked for its state. The X53 family only sends it now and then.
+    answers: bool,
+}
+pub static ELITE_V2: Model = Model { product: crate::usb::PRODUCT, about: ABOUT, newer: true, answers: true };
+const fn other(product: u32, name: &'static str, short: &'static str, fans: bool, newer: bool, answers: bool) -> Model {
+    Model { product, about: About { name, short, family: "Kraken", screen: None, pump: true, fans, keeps: true, trust: Trust::Untested }, newer, answers }
+}
+/// Without their screens and lights: those need testing on the coolers themselves.
+static OTHERS: [Model; 6] = [
+    other(0x2007, "NZXT Kraken X53 / X63 / X73", "Kraken X3", false, false, false), other(0x2014, "NZXT Kraken X53 / X63 / X73 RGB", "Kraken X3 RGB", false, false, false),
+    other(0x3008, "NZXT Kraken Z53 / Z63 / Z73", "Kraken Z3", true, false, true), other(0x300E, "NZXT Kraken 2023", "Kraken 2023", true, true, true),
+    other(0x300C, "NZXT Kraken Elite 2023", "Kraken Elite", true, true, true), other(0x3014, "NZXT Kraken Plus 2024", "Kraken Plus", true, true, true),
+];
+pub fn model(product: u32) -> Option<&'static Model> { OTHERS.iter().chain([&ELITE_V2]).find(|m| m.product == product) }
 /// LCD memory in 1 KiB units.
 pub const LCD_UNITS: usize = 24320;
 
@@ -55,6 +77,7 @@ impl From<String> for Error { fn from(s: String) -> Self { Error::Link(s) } }
 fn screen<T>(s: &str) -> Result<T, Error> { Err(Error::Screen(s.into())) }
 
 pub struct Device {
+    model: &'static Model,
     pipe: Box<dyn Pipe>,
     pub firmware: String,
     pub brightness: i32,
@@ -70,15 +93,21 @@ pub struct Device {
 }
 
 impl Device {
-    pub fn new(pipe: Box<dyn Pipe>) -> Result<Device, String> {
+    pub fn new(pipe: Box<dyn Pipe>) -> Result<Device, String> { Self::of(pipe, &ELITE_V2) }
+
+    pub fn of(pipe: Box<dyn Pipe>, model: &'static Model) -> Result<Device, String> {
         let mut d = Device {
-            pipe, firmware: String::new(), brightness: 0, orientation: 0, rings: [vec![], vec![]],
+            model, pipe, firmware: String::new(), brightness: 0, orientation: 0, rings: [vec![], vec![]],
             old_lights: false, lights_checked: false, light_answer: Duration::ZERO, switch_pauses: vec![1000, 1500],
         };
         d.send(&[0x70, 0x02, 0x01, 0xB8, 0x01])?; // status interval: 0.5 s
         d.send(&[0x70, 0x01])?;
         let fw = d.require("firmware", &[0x10, 0x01])?;
         d.firmware = format!("{}.{}.{}", fw[0x11], fw[0x12], fw[0x13]);
+        if model.about.screen.is_none() {
+            log(&format!("Cooler ready: {}, firmware {}", model.about.name, d.firmware));
+            return Ok(d);
+        }
         let lcd = d.require("screen info", &[0x30, 0x01])?;
         d.brightness = lcd[0x18] as i32;
         d.orientation = (lcd[0x1A] & 3) as i32;
@@ -127,14 +156,19 @@ impl Device {
     }
 
     pub fn status(&mut self) -> Result<Status, String> {
-        let m = self.require("status", &[0x74, 0x01])?;
+        let m = if self.model.answers { self.require("status", &[0x74, 0x01])? } else {
+            self.pipe.flush();
+            self.wait(3000, |r| r[0] == 0x75)?.ok_or("The cooler does not report its state.")?
+        };
         if m[15] == 0xFF && m[16] == 0xFF { return Err("The cooler reports an invalid temperature.".into()); }
         Ok(Status {
             liquid: m[15] as f64 + m[16] as f64 / 10.0,
             pump_rpm: u16::from_le_bytes([m[17], m[18]]) as i32,
             pump_duty: m[19] as i32,
+            ..if self.model.about.fans { Status {
             fan_rpm: u16::from_le_bytes([m[23], m[24]]) as i32,
             fan_duty: m[25] as i32,
+            ..Default::default() } } else { Status::default() }
         })
     }
 
@@ -142,7 +176,8 @@ impl Device {
     /// follows it by itself, also when this program is closed.
     pub fn set_curve(&mut self, ch: Channel, points: &[Point]) -> Result<(), String> {
         let i = ch as u8;
-        let mut c = vec![0x72, i + 1, 1, i];
+        if ch == Channel::Fan && !self.model.about.fans { return Ok(()); }
+        let mut c = if self.model.newer { vec![0x72, i + 1, 1, i] } else { vec![0x72, i + 1, 0, 0] };
         c.extend((curve::MIN_TEMP as i32..=curve::CRITICAL as i32).map(|t| curve::duty_at(points, t as f64, ch.min_duty(), curve::CRITICAL) as u8));
         self.send(&c)
     }
@@ -209,6 +244,7 @@ impl Device {
     // ---- screen ----------------------------------------------------------
 
     pub fn set_screen(&mut self, brightness: i32, orientation: i32) -> Result<(), String> {
+        if self.model.about.screen.is_none() { return Ok(()); }
         self.brightness = brightness.clamp(0, 100);
         self.orientation = orientation & 3;
         self.send(&[0x30, 0x02, 0x01, self.brightness as u8, 0, 0, 1, self.orientation as u8])
@@ -216,6 +252,7 @@ impl Device {
 
     /// Shows the cooler's built-in liquid temperature screen.
     pub fn show_temperature(&mut self) -> Result<(), Error> {
+        if self.model.about.screen.is_none() { return screen("The screen of this cooler is not run from here yet."); }
         if self.switch(2)? { Ok(()) } else { screen("The screen did not switch to the temperature view.") }
     }
 
@@ -288,8 +325,8 @@ impl Device {
 }
 
 impl Cooler for Device {
-    fn about(&self) -> About { ABOUT }
-    fn detail(&self) -> String { format!("Firmware {}{}", self.firmware, if self.screen_available() { "" } else { ", screen upload unavailable" }) }
+    fn about(&self) -> About { self.model.about.clone() }
+    fn detail(&self) -> String { format!("Firmware {}{}", self.firmware, if self.model.about.screen.is_none() || self.screen_available() { "" } else { ", screen upload unavailable" }) }
     fn status(&mut self) -> Result<Status, String> { self.status() }
     fn set_curve(&mut self, ch: Channel, points: &[Point]) -> Result<(), String> { self.set_curve(ch, points) }
     fn rings(&self, z: Zone) -> &[usize] { self.rings(z) }

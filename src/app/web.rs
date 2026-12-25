@@ -4,13 +4,13 @@
 //! It is loaded the way OpenWebView2Loader does, so no extra DLL has to come along.
 
 use crate::{Msg, Tell};
-use kraken::layout;
-use kraken::paint::{rc, Align, Rc};
-use kraken::sensor::cpu_name;
-use kraken::ui::*;
-use kraken::util::*;
-use kraken::win::*;
-use kraken::worker::Frames;
+use halcyon::layout;
+use halcyon::paint::{rc, Align, Rc};
+use halcyon::sensor::cpu_name;
+use halcyon::ui::*;
+use halcyon::util::*;
+use halcyon::win::*;
+use halcyon::worker::Frames;
 use std::cell::{Cell, RefCell};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -190,7 +190,7 @@ struct State {
     clock: Option<CpuClock>,
     power: Option<f64>,
     /// The graphics card, once looked for; None inside when there is none.
-    gpu: Option<Option<kraken::gpu::Gpu>>,
+    gpu: Option<Option<halcyon::gpu::Gpu>>,
 }
 
 /// The processor's clock as Task Manager shows it: its performance in percent of the base clock.
@@ -450,7 +450,11 @@ fn runtime_dll() -> Option<Vec<u16>> {
 fn data_folder() -> Vec<u16> {
     let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
     let demo = folder().starts_with(std::env::temp_dir());
-    let f = match local { Some(l) if !demo => l.join(r"KrakenControl\WebView"), _ => folder().join("WebView") };
+    let f = match local {
+        // Kraken Control's stays in use where there is one, so nobody has to sign in to their pages again.
+        Some(l) if !demo => [halcyon::util::FORMER, "HalcyonControl"].map(|n| l.join(n).join("WebView")).into_iter().find(|f| f.is_dir()).unwrap_or_else(|| l.join(r"HalcyonControl\WebView")),
+        _ => folder().join("WebView"),
+    };
     wide_path(&f)
 }
 
@@ -557,7 +561,7 @@ fn made(kind: Kind, host: H, controller: Option<Com>, hr: u32) {
             // Animations driven by script are slowed to that pace, which saves drawing work.
             let script = wide(&concat!(
                 "window.nzxt=window.nzxt||{};window.nzxt.v1=Object.assign(window.nzxt.v1||{},{width:WIDTH,height:HEIGHT,shape:'NZXTSHAPE',targetFps:FPS});",
-                "window.krakenControl=Object.assign(window.krakenControl||{},{version:1,width:WIDTH,height:HEIGHT,shape:'SHAPE'});",
+                "window.halcyonControl=window.krakenControl=Object.assign(window.krakenControl||{},{version:1,width:WIDTH,height:HEIGHT,shape:'SHAPE'});",
                 "(function(){var ids=0,wait={};",
                 "window.requestAnimationFrame=function(cb){var id=++ids,gap=1000/((window.nzxt.v1&&window.nzxt.v1.targetFps)||15);",
                 "wait[id]=setTimeout(function(){delete wait[id];cb(performance.now());},gap-performance.now()%gap);return id;};",
@@ -665,14 +669,14 @@ fn close_setup() {
 // ---- the hidden window and the pictures --------------------------------------------------------
 
 fn screen_host(c: Canvas) -> H {
-    let class = wide("KrakenControlWebScreen");
+    let class = wide("HalcyonControlWebScreen");
     unsafe {
         let inst = GetModuleHandleW(null());
         RegisterClassW(&WNDCLASSW { style: 0, proc: screen_proc, cls_extra: 0, wnd_extra: 0, instance: inst, icon: 0, cursor: 0, background: 0, menu: null(), name: class.as_ptr() });
         const TOOL_NO_ACTIVATE: u32 = 0x80 | 0x0800_0000;
         const POPUP: u32 = 0x8000_0000;
         // Far outside every display. It counts as shown, so the browser keeps drawing.
-        let h = CreateWindowExW(TOOL_NO_ACTIVATE, class.as_ptr(), wide("Kraken Control web page").as_ptr(), POPUP, -24000, -24000, c.0 as i32, c.1 as i32, 0, 0, inst, null_mut());
+        let h = CreateWindowExW(TOOL_NO_ACTIVATE, class.as_ptr(), wide("Halcyon Control web page").as_ptr(), POPUP, -24000, -24000, c.0 as i32, c.1 as i32, 0, 0, inst, null_mut());
         ShowWindow(h, 4);
         h
     }
@@ -861,8 +865,8 @@ fn send_readings() {
         unsafe { GlobalMemoryStatusEx(&mut m) };
         if s.clock.is_none() { s.clock = CpuClock::open(); }
         let clock = s.clock.as_mut().map_or((0.0, 0.0, 0.0), |c| (c.read(), c.base, c.max));
-        let g = s.gpu.get_or_insert_with(kraken::gpu::Gpu::open).as_mut().map(|g| g.read());
-        let gpu = g.as_ref().map(kraken::gpu::json);
+        let g = s.gpu.get_or_insert_with(halcyon::gpu::Gpu::open).as_mut().map(|g| g.read());
+        let gpu = g.as_ref().map(halcyon::gpu::json);
         let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
         let flat = layout::Readings {
             cpu_temp: s.cpu, cpu_load: Some(s.load * 100.0), cpu_clock: Some(clock.0).filter(|c| *c > 0.0), cpu_power: s.power,
@@ -870,9 +874,9 @@ fn send_readings() {
             gpu_clock: g.as_ref().and_then(|g| g.frequency), gpu_power: g.as_ref().and_then(|g| g.power), gpu_fan: g.as_ref().and_then(|g| g.fan),
             liquid: s.liquid, pump: s.pump, fan: s.fan, ram_used: Some(gib(m.total - m.free)), ram_total: Some(gib(m.total)),
         };
-        // Pages made for NZXT CAM get its form; any page gets window.krakenControl.data and an event.
+        // Pages made for NZXT CAM get its form; any page gets window.halcyonControl.data and an event, also under the names from before 4.0.
         Some(format!(concat!("(function(d,f){{var v=window.nzxt&&window.nzxt.v1;if(v&&typeof v.onMonitoringDataUpdate=='function')v.onMonitoringDataUpdate(d);",
-            "var k=window.krakenControl=window.krakenControl||{{}};k.data=f;try{{window.dispatchEvent(new CustomEvent('krakencontrol-data',{{detail:f}}));}}catch(e){{}}}})({},{})"),
+            "var k=window.halcyonControl=window.krakenControl=window.krakenControl||{{}};k.data=f;try{{['halcyoncontrol-data','krakencontrol-data'].forEach(function(n){{window.dispatchEvent(new CustomEvent(n,{{detail:f}}));}});}}catch(e){{}}}})({},{})"),
             readings_json(s.load, clock, s.cpu, s.power, s.liquid, m.total, m.total - m.free, gpu.as_deref()), layout::json(&flat)))
     });
     let Some(script) = script else { return };
@@ -912,7 +916,7 @@ const BOX: Rc = rc(16.0, 14.0, 0.0, 36.0);
 impl SetupWindow {
     fn new(url: &str) -> SetupWindow {
         const ORDINARY: u32 = 0x00CF0000;
-        let hwnd = create_window("KrakenControlWebSetup", "Web page for the cooler's screen", setup_proc, ORDINARY, (1000.0, 780.0), 0);
+        let hwnd = create_window("HalcyonControlWebSetup", "Web page for the cooler's screen", setup_proc, ORDINARY, (1000.0, 780.0), 0);
         let s = display_scale();
         let mut ui = Ui::new(s);
         unsafe {

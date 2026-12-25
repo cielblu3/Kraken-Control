@@ -50,6 +50,8 @@ struct Wants {
     todo: u8,
     stop: bool,
     reconnect: bool,
+    /// Another cooler is to be run, so this one gets its curves back.
+    let_go: bool,
     /// The window is open and wants to see readings.
     watched: bool,
     refresh: bool,
@@ -154,6 +156,8 @@ impl Worker {
     pub fn show(&self, kind: LcdKind) { self.want(MEDIA, |w| w.screen = Some(kind)); }
     /// For waking from sleep: the cooler may have lost its settings.
     pub fn reconnect(&self) { self.want(0, |w| w.reconnect = true); }
+    /// Lets go of the cooler and opens the one that is chosen now.
+    pub fn change_cooler(&self) { self.want(0, |w| (w.let_go, w.reconnect) = (true, true)); }
     /// Hands over a picture of the web page for the screen.
     pub fn frames(&self) -> Frames { Frames(self.shared.clone(), None) }
     pub fn watch(&self, on: bool) { self.want(0, |w| { w.watched = on; w.refresh = on; }); }
@@ -282,7 +286,16 @@ impl Run {
             let busy = {
                 let mut w = self.shared.0.lock().unwrap();
                 if w.stop { break; }
-                if std::mem::take(&mut w.reconnect) { dev = None; look = Instant::now(); }
+                if std::mem::take(&mut w.reconnect) {
+                    let old = dev.take();
+                    look = Instant::now();
+                    if std::mem::take(&mut w.let_go) {
+                        drop(w);
+                        if let Some(mut d) = old { self.hand_back(d.as_mut()); }
+                        self.liquid = None;
+                        continue;
+                    }
+                }
                 // The window shows the CPU without a cooler too.
                 w.watched || !w.hub.is_empty()
             };
@@ -319,6 +332,11 @@ impl Run {
         // A brightness asked for just before stopping, such as lighting the screen again after the night.
         let (todo, b, o) = { let w = self.shared.0.lock().unwrap(); (w.todo, w.brightness, w.orientation) };
         if todo & PANEL != 0 && (b >= 0 || o >= 0) { let now = d.panel(); let _ = d.set_screen(if b >= 0 { b } else { now.0 }, if o >= 0 { o } else { now.1 }); }
+        self.hand_back(d.as_mut());
+    }
+
+    /// Has the cooler follow its liquid where it was held at a speed.
+    fn hand_back(&mut self, d: &mut dyn Cooler) {
         for ch in [Channel::Pump, Channel::Fan] {
             if !matches!(self.held[ch as usize], Some(Held::Duty(_))) { continue; }
             let plan = self.shared.0.lock().unwrap().plans[ch as usize].clone();
@@ -423,7 +441,7 @@ impl Run {
         if let Some((_, t)) = self.hub_heat.filter(|_| self.hub.is_some()) { until = until.min(t); }
         if let Some(d) = dev.as_deref_mut() {
             if Instant::now() >= self.next_status {
-                self.next_status = Instant::now() + if watched { SECOND } else if use_hub || follows_liquid { HUB_CHECK } else { IDLE_CHECK };
+                self.next_status = Instant::now() + if watched { SECOND } else if use_hub || follows_liquid || !d.about().keeps { HUB_CHECK } else { IDLE_CHECK };
                 let mut s = d.status()?;
                 self.liquid = Some(s.liquid);
                 if use_hub {
@@ -576,6 +594,7 @@ impl Run {
         let Some(plan) = self.shared.0.lock().unwrap().plans[Channel::Fan as usize].clone() else { return };
         let chip = self.chip(&plan);
         let Some(h) = self.hub.as_mut() else { return };
+        if let Err(e) = h.keep() { return self.hub_lost(e); }
         let hot = self.liquid.is_some_and(|t| t >= curve::CRITICAL);
         let duty = match chip {
             Some((c, t)) => if hot { 100 } else { curve::duty_at(c, t, 0, curve::MAX_CPU) },

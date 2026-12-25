@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::History;
-use kraken::devices::Trust;
+use halcyon::devices::Trust;
 
 const PUMP_COLOR: u32 = ACCENT;
 const FAN_COLOR: u32 = LIVE;
@@ -68,6 +68,7 @@ const SERVICE: u32 = 627;
 const UNIT: u32 = 628;
 const FOLD: u32 = 630; // one for each group of devices
 const USE_HUB: u32 = 640; // one for each hub
+const USE_COOLER: u32 = 646; // one for each cooler that has to be turned on
 const USE_LAMP: u32 = 650; // one for each device with lights
 const OFF_ASLEEP: u32 = 690;
 const USE_HEADSET: u32 = 691;
@@ -87,7 +88,7 @@ fn source_name(s: TempSource) -> &'static str { match s { TempSource::Cpu => "CP
 
 /// What a device is to the pages. A hub and a device with lights by their places in `App::hubs` and `App::rgb`.
 #[derive(PartialEq, Clone, Copy)]
-enum Kind { Cooler, Hub(usize), Panel, Lamp(usize), Headset }
+enum Kind { Cooler, Offer(usize), Hub(usize), Panel, Lamp(usize), Headset }
 
 pub struct Device {
     /// What the settings know it by.
@@ -108,7 +109,7 @@ pub struct Device {
 /// The devices connected now, and only those: one that is not found gives no entry here, so it is
 /// on no page. They come group by group.
 pub fn devices(a: &App) -> Vec<Device> {
-    let mut v: Vec<Device> = cooler(a).into_iter().chain((0..a.hubs.len()).filter_map(|i| hub(a, i))).chain(panel(a)).chain((0..a.rgb.len()).filter_map(|i| lamp(a, i))).chain(headset(a)).collect();
+    let mut v: Vec<Device> = cooler(a).into_iter().chain((0..a.offers.len()).filter_map(|i| offer(a, i))).chain((0..a.hubs.len()).filter_map(|i| hub(a, i))).chain(panel(a)).chain((0..a.rgb.len()).filter_map(|i| lamp(a, i))).chain(headset(a)).collect();
     v.sort_by_key(|d| d.group as u8);
     v
 }
@@ -124,15 +125,27 @@ fn link_state(a: &App, l: Link) -> Option<(bool, &'static str)> {
 fn cooler(a: &App) -> Option<Device> {
     let (connected, state) = link_state(a, a.link)?;
     let c = &a.cooler;
+    let id = a.offer_used().map_or("cooler".into(), |i| offer_id(&a.offers[i]));
     let own_fans = c.fans && a.settings.fan_hub.is_empty();
     let has = |i: usize| a.lights.as_ref().is_some_and(|l| !if i == 0 { &l.0 } else { &l.1 }.is_empty());
     let mut caps = vec![];
     if let Some(s) = c.screen { caps.push(format!("{} Screen {} × {}", if s.round { "Round" } else { "Wide" }, s.width, s.height)); }
     if c.pump { caps.push("Pump".into()); }
     if own_fans { caps.push("Fan Header".into()); }
-    if a.lights.is_none() || has(0) { caps.push("Pump Ring Lighting".into()); }
+    if (a.lights.is_none() && a.offer_used().is_none()) || has(0) { caps.push("Pump Ring Lighting".into()); }
     if own_fans && has(1) { caps.push("Fan Lighting".into()); }
-    Some(Device { id: "cooler".into(), kind: Kind::Cooler, group: Group::Cooling, name: c.name.into(), connected, running: connected, trust: c.trust, problem: !connected, state, detail: if connected { String::new() } else { a.link_detail.clone() }, caps })
+    Some(Device { id, kind: Kind::Cooler, group: Group::Cooling, name: c.name.into(), connected, running: connected, trust: c.trust, problem: !connected, state, detail: if connected { String::new() } else { a.link_detail.clone() }, caps })
+}
+
+/// Its lights can be a device of their own with the same ids.
+fn offer_id(o: &halcyon::devices::Offer) -> String { format!("cooler {}", o.id) }
+
+/// A cooler that is left alone until it is turned on here.
+fn offer(a: &App, i: usize) -> Option<Device> {
+    let o = a.offers.get(i)?;
+    if a.offer_used() == Some(i) && link_state(a, a.link).is_some() { return None; } // the running one is `cooler`
+    let caps = [(o.about.pump, "Pump"), (o.about.fans, "Fan Header")].into_iter().filter(|c| c.0).map(|c| c.1.to_string()).collect();
+    Some(Device { id: offer_id(o), kind: Kind::Offer(i), group: Group::Cooling, name: o.about.name.into(), connected: true, running: false, trust: o.about.trust, problem: false, state: "Off", detail: String::new(), caps })
 }
 
 /// A hub shows while it is plugged in, used or not, as this is where it is switched on.
@@ -142,13 +155,13 @@ fn hub(a: &App, i: usize) -> Option<Device> {
     let connected = detail.is_empty();
     let (_, state) = link_state(a, if connected { Link::Connected } else { Link::Failed })?;
     let running = connected && a.settings.fan_hub == h.id;
-    Some(Device { id: h.id.into(), kind: Kind::Hub(i), group: Group::Cooling, name: h.name.clone(), connected, running, trust: h.trust, problem: !connected, state, detail, caps: vec!["Fans".into(), "Fan Lighting".into()] })
+    Some(Device { id: h.id.into(), kind: Kind::Hub(i), group: Group::Cooling, name: h.name.clone(), connected, running, trust: h.trust, problem: !connected, state, detail, caps: if h.rings.0 > 0 { vec!["Fans".into(), "Fan Lighting".into()] } else { vec!["Fans".into()] } })
 }
 
 /// A screen that is all this app can reach of its cooler.
 fn panel(a: &App) -> Option<Device> {
     let (connected, state) = link_state(a, a.deep_link)?;
-    let (c, s) = (kraken::deepcool::ABOUT, kraken::deepcool::SCREEN);
+    let (c, s) = (halcyon::deepcool::ABOUT, halcyon::deepcool::SCREEN);
     Some(Device { id: "panel".into(), kind: Kind::Panel, group: Group::Cooling, name: c.name.into(), connected, running: connected, trust: c.trust, problem: !connected, state, detail: if connected { String::new() } else { a.deep_detail.clone() }, caps: vec![format!("Wide Screen {} × {}", s.width, s.height)] })
 }
 
@@ -189,7 +202,7 @@ fn runs(a: &App, d: &rgb::Device) -> bool { known(a, &d.id).is_some_and(|n| a.se
 fn problem(a: &App, n: usize) -> String { match a.glow_state.get(n) { Some(Some(Err(e))) if a.settings.lamps[n].on => e.clone(), _ => String::new() } }
 
 /// What one of them has, while this app runs its lights.
-fn glowing(a: &App, n: usize) -> Option<&kraken::glow::Info> {
+fn glowing(a: &App, n: usize) -> Option<&halcyon::glow::Info> {
     if !a.settings.lamps.get(n)?.on { return None; }
     a.glow_state.get(n)?.as_ref()?.as_ref().ok()
 }
@@ -228,14 +241,14 @@ fn on_screen(a: &App) -> (String, &'static str) {
         LcdKind::None => ("Nothing Chosen Yet".into(), "The cooler shows what it had before"),
         LcdKind::Temperature => (Tile::Temperature.name(a), "Live stats"),
         LcdKind::Stats => (Tile::Stats.name(a), "Live stats"),
-        LcdKind::Web if kraken::layout::is_designer(&s.web) => (if a.layout_now.is_empty() { "LCD Designer".into() } else { a.layout_now.clone() }, "Designer layout"),
+        LcdKind::Web if halcyon::layout::is_designer(&s.web) => (if a.layout_now.is_empty() { "LCD Designer".into() } else { a.layout_now.clone() }, "Designer layout"),
         LcdKind::Web => (crate::web::address_shown(&s.web), "Web page"),
         _ => (file_name(&s.media).to_string(), if is_video(&s.media) { "Video" } else { "GIF or image" }),
     }
 }
 
 fn file_name(p: &str) -> &str { p.rsplit(['\\', '/']).next().unwrap_or(p) }
-fn is_video(p: &str) -> bool { kraken::video::is_video(std::path::Path::new(p)) }
+fn is_video(p: &str) -> bool { halcyon::video::is_video(std::path::Path::new(p)) }
 
 /// The preview of the cooler's screen, in the middle of a width. Returns its height.
 fn lcd(a: &App, w: &mut Win, x: f32, y: f32, width: f32) -> f32 {
@@ -273,7 +286,7 @@ fn lcd(a: &App, w: &mut Win, x: f32, y: f32, width: f32) -> f32 {
                 w.ui.c.text(rc(d.x, mid + 26.0, dw, 20.0), &small, Font::Normal, 0xC9CFD5, Align::Center, false);
             }
             k => {
-                let icon = match k { LcdKind::Web if kraken::layout::is_designer(&a.settings.web) => Icon::Layout, LcdKind::Web => Icon::Globe, _ => Icon::Picture };
+                let icon = match k { LcdKind::Web if halcyon::layout::is_designer(&a.settings.web) => Icon::Layout, LcdKind::Web => Icon::Globe, _ => Icon::Picture };
                 w.ui.icon(icon, rc(d.x + dw / 2.0 - 18.0, mid - 18.0, 36.0, 36.0), IDLE_DOT);
             }
         }
@@ -421,7 +434,7 @@ fn screen_card(a: &App, w: &mut Win, at: Rc) -> Rc {
     w.ui.card(card);
     let (x, iw) = (card.x + 22.0, at.w - 44.0);
     w.ui.label(rc(x, y + 20.0, 100.0, 20.0), if w.dark || !a.any_screen() { "Screen" } else { "Screen, live" }, Font::Normal, MUTED, Align::Left);
-    w.ui.label(rc(x + 100.0, y + 20.0, iw - 100.0, 20.0), if !a.any_screen() { "" } else if w.wide { kraken::deepcool::ABOUT.short } else { a.cooler.short }, Font::Normal, MUTED, Align::Right);
+    w.ui.label(rc(x + 100.0, y + 20.0, iw - 100.0, 20.0), if !a.any_screen() { "" } else if w.wide { halcyon::deepcool::ABOUT.short } else { a.cooler.short }, Font::Normal, MUTED, Align::Right);
     let drop = if w.wide { (236.0 - WIDE.1 - 14.0) / 2.0 } else { 0.0 };
     lcd(a, w, x, y + 56.0 + drop, iw);
     let (name, kind) = on_screen(a);
@@ -519,7 +532,7 @@ impl Tile {
         match self {
             Tile::Temperature => s.screen == LcdKind::Temperature || (s.screen == LcdKind::Stats && a.deep_only()),
             Tile::Stats => s.screen == LcdKind::Stats,
-            Tile::Layout(n) => s.screen == LcdKind::Web && kraken::layout::is_designer(&s.web) && *n == a.layout_now,
+            Tile::Layout(n) => s.screen == LcdKind::Web && halcyon::layout::is_designer(&s.web) && *n == a.layout_now,
             Tile::Picture(p) => matches!(s.screen, LcdKind::Gif | LcdKind::Static) && p.eq_ignore_ascii_case(&s.media),
             Tile::Page(u) => s.screen == LcdKind::Web && *u == s.web,
         }
@@ -643,10 +656,10 @@ fn screen_panel(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let s = &a.settings;
     let picture = matches!(s.screen, LcdKind::Gif | LcdKind::Static);
     let web = s.screen == LcdKind::Web;
-    let designer = web && kraken::layout::is_designer(&s.web);
+    let designer = web && halcyon::layout::is_designer(&s.web);
     let info = a.info.0.clone();
     let ih = if info.is_empty() { 0.0 } else { w.ui.c.measure(&info, Font::Normal, Some(iw)).1 + 6.0 };
-    let chips: Vec<(String, bool, bool)> = devices(a).into_iter().filter(|d| d.connected && match d.kind { Kind::Cooler => a.cooler.screen.is_some(), k => k == Kind::Panel }).map(|d| { let deep = d.kind == Kind::Panel; (if deep { kraken::deepcool::ABOUT.short } else { a.cooler.short }.to_string(), w.wide == deep, deep) }).collect();
+    let chips: Vec<(String, bool, bool)> = devices(a).into_iter().filter(|d| d.connected && match d.kind { Kind::Cooler => a.cooler.screen.is_some(), k => k == Kind::Panel }).map(|d| { let deep = d.kind == Kind::Panel; (if deep { halcyon::deepcool::ABOUT.short } else { a.cooler.short }.to_string(), w.wide == deep, deep) }).collect();
     let both = chips.len() > 1;
     let overlay = picture && !w.wide;
     let lh = if w.wide { WIDE.1 + 14.0 } else { 236.0 };
@@ -730,7 +743,7 @@ fn screen_panel(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
 
 /// What a page says when nothing connected has a pump, fans or lights for this app to run.
 fn nothing_to_run(a: &App, u: &mut Ui, at: Rc, what: &str) -> f32 {
-    let t = if a.deep_link == Link::Connected { format!("The {}'s pump, fans and lights are run by the motherboard, so there is nothing to set here. Set them in the BIOS or the motherboard's app.", kraken::deepcool::ABOUT.short) }
+    let t = if a.deep_link == Link::Connected { format!("The {}'s pump, fans and lights are run by the motherboard, so there is nothing to set here. Set them in the BIOS or the motherboard's app.", halcyon::deepcool::ABOUT.short) }
         else { format!("No device with {what} is connected. It appears here once it is, with the settings you had.") };
     let h = u.c.measure(&t, Font::Normal, Some(at.w - 36.0)).1 + 36.0;
     u.card(rc(at.x, at.y, at.w, h));
@@ -794,7 +807,7 @@ pub fn cooling(a: &mut App, w: &mut Win, at: Rc) -> f32 {
         let u = &mut w.ui;
         u.card(r);
         let header = a.has_cooler() && a.cooler.fans;
-        u.note(r.x + 18.0, r.y + 18.0, half - 36.0 - if header { 172.0 } else { 0.0 }, &format!("The fans are set to run from a {} hub, which is not connected.", kraken::devices::hub_maker(&a.settings.fan_hub)), WARN, Align::Left);
+        u.note(r.x + 18.0, r.y + 18.0, half - 36.0 - if header { 172.0 } else { 0.0 }, &format!("The fans are set to run from a {} hub, which is not connected.", halcyon::devices::hub_maker(&a.settings.fan_hub)), WARN, Align::Left);
         if header && u.quiet_button(HEADER, rc(r.right() - 178.0, r.y + 24.0, 160.0, 36.0), &format!("Use {} Header", a.cooler.family)) { a.run_fans_from(""); }
     }
     y += 84.0 + 14.0;
@@ -980,7 +993,7 @@ fn zones(a: &App) -> Vec<Zoned> {
     let ring = if cooler { a.lights.as_ref().map_or(24, |l| l.0.iter().sum()) } else { 0 };
     if ring > 0 { v.push(Zoned::cooler("Pump Ring", format!("{} · {ring} LEDs", a.cooler.short), Place::Ring, [vec![ring], vec![]])); }
     if !a.settings.fan_hub.is_empty() {
-        if let Some(h) = hub_used(a).map(|i| &a.hubs[i]) {
+        if let Some(h) = hub_used(a).map(|i| &a.hubs[i]).filter(|h| h.rings.0 > 0) {
             let (inner, outer) = h.rings;
             let about = format!("{}{}", h.name, if outer > 0 { " · Inner + Outer Rings" } else { "" });
             let rings = [vec![inner; h.fans], if outer > 0 { vec![outer; h.fans] } else { vec![] }];
@@ -994,7 +1007,7 @@ fn zones(a: &App) -> Vec<Zoned> {
         let Some(i) = glowing(a, n) else { continue };
         let maker = i.name.split(' ').next().unwrap_or("");
         let (name, about, rings, strips) = match d.surface() {
-            Surface::Keys => ("Keyboard".to_string(), i.name.clone(), vec![kraken::keychron::KEYS.len()], vec![]),
+            Surface::Keys => ("Keyboard".to_string(), i.name.clone(), vec![halcyon::keychron::KEYS.len()], vec![]),
             Surface::Bar => (d.short(), i.name.clone(), vec![18], vec!["Light Bar".into()]),
             Surface::Strips if i.leds == 0 => continue,
             Surface::Strips => (i.name[maker.len()..].trim().into(), format!("{maker} · {} LEDs", i.leds), i.strips.iter().map(|s| s.1.min(rgb::DRAWN)).collect(), i.strips.iter().map(|s| s.0.clone()).collect()),
@@ -1069,13 +1082,13 @@ fn strips_at(z: &Zoned, b: Rc) -> (f32, f32, f32) {
 fn named(z: &Zoned, b: Rc) -> bool { z.strips.iter().any(|s| !s.is_empty()) && b.h / z.strips.len() as f32 >= 44.0 }
 
 /// How wide a key is in the preview.
-fn key_size(b: Rc) -> f32 { (b.w / kraken::keychron::BOARD.0).min(b.h / kraken::keychron::BOARD.1) }
+fn key_size(b: Rc) -> f32 { (b.w / halcyon::keychron::BOARD.0).min(b.h / halcyon::keychron::BOARD.1) }
 
 /// Where the lights of a zone are in the preview. LEDs run clockwise from the top.
 fn dots(z: &Zoned, b: Rc) -> Vec<Dot> {
     let mut v = vec![];
     if z.keys() {
-        use kraken::keychron::{BOARD, KEYS};
+        use halcyon::keychron::{BOARD, KEYS};
         let unit = key_size(b);
         let (left, top) = (b.x + (b.w - unit * BOARD.0) / 2.0, b.y + (b.h - unit * BOARD.1) / 2.0);
         for (k, &(x, y, w)) in KEYS.iter().enumerate() {
@@ -1299,7 +1312,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
         if u.draws(w.light_at) {
             let (cx, cy) = (picture.x + side / 2.0, picture.y + tall / 2.0);
             if z.keys() {
-                let b = kraken::keychron::BOARD;
+                let b = halcyon::keychron::BOARD;
                 let unit = key_size(picture);
                 u.c.round(rc(cx - unit * b.0 / 2.0, cy - unit * b.1 / 2.0, unit * b.0, unit * b.1).grow(7.0), 9.0, 0x111418, 1.0);
             } else if !z.strips.is_empty() {
@@ -1320,7 +1333,7 @@ pub fn lighting(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
                     let l = Light { brightness: 35 + l.brightness * 65 / 100, ..l.clone() };
                     let temp = temp_now(a, l.source);
                     if l.mode == Mode::Paint && !z.paint { vec![l.color_at(0); z.rings[o].iter().sum()] }
-                    else if z.keys() { l.keys(&kraken::keychron::middles(), seconds, temp).into_iter().map(|c| if c == 0 && l.mode == Mode::Paint { 0xFFFFFF } else { c }).collect() }
+                    else if z.keys() { l.keys(&halcyon::keychron::middles(), seconds, temp).into_iter().map(|c| if c == 0 && l.mode == Mode::Paint { 0xFFFFFF } else { c }).collect() }
                     else { l.picture(&z.rings[o], seconds, temp) }
                 }
             });
@@ -1521,14 +1534,14 @@ pub fn audio(a: &mut App, w: &mut Win, at: Rc) -> f32 {
         y += ROW;
     }
     y = card.bottom() + 16.0;
-    if u.quiet_button(SOUND_NOW, rc(at.x, y, 190.0, 38.0), "Use the Headset Now") { a.tell_audio(kraken::audio::Order::UseHeadset); }
+    if u.quiet_button(SOUND_NOW, rc(at.x, y, 190.0, 38.0), "Use the Headset Now") { a.tell_audio(halcyon::audio::Order::UseHeadset); }
     y += 38.0;
     if o != a.settings.audio { a.settings.audio = o; a.audio_changed(); }
     let mut notes = vec![];
     if old { notes.push("Barracuda Switch is still running and does the same job. Exit it from its tray icon, and turn off its Start with Windows option.".to_string()); }
     notes.extend(s.problem);
     for n in notes { y += 14.0; y += u.note(at.x + 2.0, y, cw - 4.0, &n, WARN, Align::Left); }
-    y + 14.0 + u.note(at.x + 2.0, y + 14.0, cw - 4.0, "Works while Kraken Control runs, also in the tray. If the headset is not noticed, close Razer Synapse.", MUTED, Align::Left)
+    y + 14.0 + u.note(at.x + 2.0, y + 14.0, cw - 4.0, "Works while Halcyon Control runs, also in the tray. If the headset is not noticed, close Razer Synapse.", MUTED, Align::Left)
 }
 
 // ---- Settings ---------------------------------------------------------------------
@@ -1546,8 +1559,8 @@ pub fn settings(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     let mut y = left;
     let bw = 190.0;
     if w.ui.quiet_button(REPORT, rc(at.x, y, bw, 38.0), w.report_label) { *act = Act::CopyReport; }
-    if w.ui.quiet_button(QUIT, rc(at.x + bw + 10.0, y, 180.0, 38.0), "Quit Kraken Control") { *act = Act::Quit; }
-    w.ui.label(rc(at.x + bw + 206.0, y, 200.0, 38.0), &format!("Version {}", kraken::VERSION), Font::Fine, DIM, Align::Left);
+    if w.ui.quiet_button(QUIT, rc(at.x + bw + 10.0, y, 180.0, 38.0), "Quit Halcyon Control") { *act = Act::Quit; }
+    w.ui.label(rc(at.x + bw + 206.0, y, 200.0, 38.0), &format!("Version {}", halcyon::VERSION), Font::Fine, DIM, Align::Left);
     y += 38.0;
     y
 }
@@ -1571,14 +1584,14 @@ fn general_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     if u.setting(KEEP, rc(x, y, iw, ROW), "Close to Tray", "The window closes, cooling keeps running", &mut a.settings.keep_running) { a.save_soon(); }
     y += ROW;
     line(u, y);
-    let about = if a.demo || kraken::handoff::available() { "Cooling, lights and screen run from startup, also while this app is closed" } else { "Needs the service: run the setup again and check its service option" };
+    let about = if a.demo || halcyon::handoff::available() { "Your devices run from startup, also with the app closed" } else { "Needs the service: run the setup again and check its service option" };
     if u.setting(SERVICE, rc(x, y, iw, ROW), "Run as a Service", about, &mut a.settings.service) {
         a.save_soon();
-        if !a.demo { kraken::handoff::tell_owner(kraken::util::folder(), a.settings.service); }
+        if !a.demo { halcyon::handoff::tell_owner(halcyon::util::folder(), a.settings.service); }
     }
     y += ROW;
     line(u, y);
-    let about = if a.settings.show_tray { "Click it for temperatures, profiles and presets" } else { "Hidden. Start Kraken Control again to open this window" };
+    let about = if a.settings.show_tray { "Click it for temperatures, profiles and presets" } else { "Hidden. Start Halcyon Control again to open this window" };
     if u.setting(TRAY, rc(x, y, iw, ROW), "Show Tray Icon", about, &mut a.settings.show_tray) { a.save_soon(); *act = Act::Tray; }
     y += ROW;
     line(u, y);
@@ -1587,15 +1600,15 @@ fn general_card(a: &mut App, w: &mut Win, act: &mut Act, at: Rc) -> f32 {
     line(u, y);
     if u.setting(LOG, rc(x, y, iw, ROW), "Keep a Diagnostic Log", "For bug reports. Turning it off deletes the log", &mut a.settings.log) {
         a.save_soon();
-        kraken::util::LOGGING.store(a.settings.log, std::sync::atomic::Ordering::Relaxed);
-        if a.settings.log { kraken::util::log("Diagnostic log turned on"); } else { let _ = std::fs::remove_file(kraken::util::log_path()); }
+        halcyon::util::LOGGING.store(a.settings.log, std::sync::atomic::Ordering::Relaxed);
+        if a.settings.log { halcyon::util::log("Diagnostic log turned on"); } else { let _ = std::fs::remove_file(halcyon::util::log_path()); }
     }
     y += ROW;
     line(u, y);
     u.label(rc(x, y, 200.0, 58.0), "Temperature Unit", Font::Medium, TEXT, Align::Left);
     if let Some(i) = u.segments_in(UNIT, rc(x + iw - 102.0, y + 12.0, 102.0, 34.0), &["°C", "°F"], Some(a.settings.fahrenheit as usize)) {
         a.settings.fahrenheit = i == 1;
-        kraken::util::FAHRENHEIT.store(i == 1, std::sync::atomic::Ordering::Relaxed);
+        halcyon::util::FAHRENHEIT.store(i == 1, std::sync::atomic::Ordering::Relaxed);
         a.save_soon();
     }
     card.bottom()
@@ -1731,16 +1744,26 @@ fn device_card(a: &mut App, w: &mut Win, at: Rc, d: &Device, place: usize) -> f3
     let info = n.and_then(|n| glowing(a, n)).filter(|_| on);
     let still = info.is_some_and(|i| i.still);
     let mut counted: Vec<(String, usize)> = info.map_or(vec![], |i| i.counted.iter().take(COUNTED as usize).map(|c| (c.name.clone(), c.most)).collect());
-    if on { counted.extend((0..one.as_ref().map_or(0, |o| o.counted())).map(|c| (format!("Channel {}", c + 1), kraken::rgb::corsair::MOST))); }
+    if on { counted.extend((0..one.as_ref().map_or(0, |o| o.counted())).map(|c| (format!("Channel {}", c + 1), halcyon::rgb::corsair::MOST))); }
     let channels = counted.len();
     let sleeps = on && one.as_ref().is_some_and(|o| o.sleeps());
-    let option = !matches!(d.kind, Kind::Cooler | Kind::Panel);
+    // The cooler that was turned on here, or could be.
+    let offer = match d.kind { Kind::Offer(i) => Some(i), Kind::Cooler => a.offer_used(), _ => None };
+    let option = offer.is_some() || !matches!(d.kind, Kind::Cooler | Kind::Panel);
     let about = match d.kind {
+        Kind::Cooler | Kind::Offer(_) if offer.is_some() => {
+            let o = &a.offers[offer.unwrap()];
+            let screen = if o.about.name.contains("Kraken") && !o.about.short.contains("X") { " Its screen stays as it is." } else { "" };
+            let keeps = if o.about.keeps { "" } else { " While neither this app nor its service runs, it follows the curves iCUE stored in it." };
+            if d.kind == Kind::Cooler { format!("Please report how it goes, with the diagnostic report.{screen}{keeps}") }
+            else { format!("The pump and the fans follow the curves on the Cooling page. Close {} first.{}{screen}{keeps}", o.rival, if a.link == Link::Connected { format!(" It takes the place of the {}, as this app runs one cooler.", a.cooler.short) } else { String::new() }) }
+        }
         Kind::Hub(i) => {
             let h = &a.hubs[i];
-            if a.settings.fan_hub == h.id { format!("The fans on this hub follow the fan curve and the fans' lighting while this app runs. Close {} first.", h.rival) }
-            else if a.has_cooler() { format!("The hub can follow the fan curve and the fans' lighting in place of the {0}'s fan header. The pump stays on the {0}. Close {1} first.", a.cooler.family, h.rival) }
-            else { format!("The hub can follow the fan curve and the fans' lighting. Close {} first.", h.rival) }
+            let what = if h.rings.0 > 0 { "the fan curve and the fans' lighting" } else { "the fan curve" };
+            if a.settings.fan_hub == h.id { format!("The fans on this hub follow {what} while this app runs. Close {} first.", h.rival) }
+            else if a.has_cooler() { format!("The hub can follow {what} in place of the {0}'s fan header. The pump stays on the {0}. Close {1} first.", a.cooler.family, h.rival) }
+            else { format!("The hub can follow {what}. Close {} first.", h.rival) }
         }
         Kind::Panel if d.connected => "Screen only. The motherboard runs its pump, fans and lights.".into(),
         Kind::Lamp(_) => one.as_ref().map_or(String::new(), |o| {
@@ -1784,6 +1807,12 @@ fn device_card(a: &mut App, w: &mut Win, at: Rc, d: &Device, place: usize) -> f3
     iy += 32.0;
     if option {
         let changed = match d.kind {
+            Kind::Cooler | Kind::Offer(_) => {
+                let mut on = a.offer_used() == offer;
+                let c = u.checkbox(USE_COOLER + offer.unwrap_or(0) as u32, x, iy, "Run This Cooler", &mut on).0;
+                if c { let id = offer.filter(|_| on).map_or(String::new(), |i| a.offers[i].id.clone()); a.run_cooler(&id); }
+                c
+            }
             Kind::Hub(i) => {
                 let id = a.hubs[i].id;
                 let mut on = a.settings.fan_hub == id;

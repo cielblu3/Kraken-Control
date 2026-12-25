@@ -1,7 +1,7 @@
 //! A small Windows dialog that asks for one line of text, such as a profile's name.
 
-use kraken::util::{narrow, wide};
-use kraken::win::*;
+use halcyon::util::{narrow, wide};
+use halcyon::win::*;
 use std::cell::RefCell;
 
 thread_local! { static TEXT: RefCell<String> = const { RefCell::new(String::new()) }; }

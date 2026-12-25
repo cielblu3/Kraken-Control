@@ -341,7 +341,7 @@ impl Ed {
         if !self.thumbs.contains_key(&key) {
             let Some(mut pm) = Pixmap::new(w, h) else { return };
             self.r.unit = w as f32 / self.sw.max(1.0);
-            self.r.picture_of(l, &mut pm, &mut self.media, kraken_lcd::Clock { year: 2026, month: 1, day: 5, weekday: 1, hour: 14, minute: 5, second: 0 });
+            self.r.picture_of(l, &mut pm, &mut self.media, halcyon_lcd::Clock { year: 2026, month: 1, day: 5, weekday: 1, hour: 14, minute: 5, second: 0 });
             let px = pm.data().chunks_exact(4).map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect();
             if self.thumbs.len() > 80 { self.thumbs.clear(); }
             self.thumbs.insert(key.clone(), (px, w as usize, h as usize));

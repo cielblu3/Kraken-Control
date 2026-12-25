@@ -366,11 +366,28 @@ on_demand! { "setupapi.dll";
 /// HIDP_CAPS: usage, usage page, input, output and feature report length, then counts.
 pub type HIDP_CAPS = [u16; 32];
 
+/// HIDP_VALUE_CAPS, and HIDP_BUTTON_CAPS, which only leaves out some of it.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct HIDP_FIELD_CAPS {
+    pub page: u16, pub report: u8, alias: u8, bit_field: u16, link: u16, pub link_usage: u16, link_page: u16, flags: [u8; 6],
+    pub bits: u16, pub count: u16, reserved: [u16; 5], units: [u32; 2], limits: [i32; 4],
+    /// The usage, or the first of a range.
+    pub usage: u16, more: [u16; 7],
+}
+const _: () = assert!(std::mem::size_of::<HIDP_FIELD_CAPS>() == 72);
+
+impl HIDP_FIELD_CAPS {
+    pub fn field(&self, bits: usize, count: usize) -> crate::hid::Field { crate::hid::Field { id: self.report, report: self.link_usage, usage: self.usage, bits, count } }
+}
+
 on_demand! { "hid.dll";
     fn HidD_GetHidGuid(g: *mut GUID) -> ();
     fn HidD_FlushQueue(h: H) -> u8;
     fn HidD_GetPreparsedData(h: H, data: *mut Ptr) -> u8;
     fn HidD_FreePreparsedData(data: Ptr) -> u8;
+    fn HidP_GetValueCaps(kind: i32, caps: *mut HIDP_FIELD_CAPS, count: *mut u16, data: Ptr) -> i32;
+    fn HidP_GetButtonCaps(kind: i32, caps: *mut HIDP_FIELD_CAPS, count: *mut u16, data: Ptr) -> i32;
     fn HidP_GetCaps(data: Ptr, caps: *mut HIDP_CAPS) -> i32;
     fn HidD_SetFeature(h: H, buf: *mut u8, len: u32) -> u8;
     fn HidD_GetFeature(h: H, buf: *mut u8, len: u32) -> u8;

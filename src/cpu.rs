@@ -5,7 +5,7 @@
 use crate::util::*;
 use crate::win::*;
 
-pub const SHARED_NAME: &str = r"Global\KrakenControl.CpuSensor";
+pub const SHARED_NAME: &str = r"Global\HalcyonControl.CpuSensor";
 const SIZE: usize = 512;
 const MAX_AGE: f64 = 5.0;
 /// Where the power is kept, after the text. Version 2.2 and older leave it at 0.

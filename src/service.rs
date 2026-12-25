@@ -5,7 +5,9 @@ use crate::win::*;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
-pub const NAME: &str = "KrakenControlSensor";
+pub const NAME: &str = "HalcyonControlService";
+/// Its name before 4.0.
+pub const FORMER: &str = "KrakenControlSensor";
 const ALL_ACCESS: u32 = 0xF01FF;
 const STOPPED: u32 = 1;
 const RUNNING: u32 = 4;
@@ -21,9 +23,9 @@ fn manager() -> Result<Sc, String> {
     Ok(Sc(m))
 }
 
-fn open(m: &Sc) -> Result<Option<Sc>, String> {
+fn open(m: &Sc, name: &str) -> Result<Option<Sc>, String> {
     const DOES_NOT_EXIST: u32 = 1060;
-    let s = unsafe { OpenServiceW(m.0, wide(NAME).as_ptr(), ALL_ACCESS) };
+    let s = unsafe { OpenServiceW(m.0, wide(name).as_ptr(), ALL_ACCESS) };
     if s != 0 { return Ok(Some(Sc(s))); }
     let e = last_error();
     if e == DOES_NOT_EXIST { Ok(None) } else { Err(error_text(e)) }
@@ -44,8 +46,8 @@ fn wait(s: &Sc, wanted: u32) -> Result<(), String> {
     Ok(())
 }
 
-pub fn stop() -> Result<(), String> {
-    let Some(s) = open(&manager()?)? else { return Ok(()) };
+pub fn stop(name: &str) -> Result<(), String> {
+    let Some(s) = open(&manager()?, name)? else { return Ok(()) };
     if state(&s) == STOPPED { return Ok(()); }
     let mut st: SERVICE_STATUS = unsafe { std::mem::zeroed() };
     unsafe { ControlService(s.0, 1, &mut st) };
@@ -59,8 +61,8 @@ pub fn install(exe: &std::path::Path) -> Result<(), String> {
     const NORMAL_ERRORS: u32 = 1;
     let m = manager()?;
     let path = wide(&format!("\"{}\"", exe.display())); // quoted, because the folder has spaces
-    let title = wide("Kraken Control Service");
-    let s = match open(&m)? {
+    let title = wide("Halcyon Control Service");
+    let s = match open(&m, NAME)? {
         Some(s) => {
             check(unsafe { ChangeServiceConfigW(s.0, OWN_PROCESS, AUTOMATIC, NORMAL_ERRORS, path.as_ptr(), null(), null_mut(), null(), null(), null(), title.as_ptr()) } != 0)?;
             s
@@ -73,7 +75,7 @@ pub fn install(exe: &std::path::Path) -> Result<(), String> {
     };
     const DESCRIPTION: u32 = 1;
     const FAILURE: u32 = 2;
-    let text = wide("Reads the CPU temperature for Kraken Control, and runs the cooler while the app is closed.");
+    let text = wide("Reads the CPU temperature for Halcyon Control, and runs the cooler while the app is closed.");
     let restart = [SC_ACTION { kind: 1, delay: 5000 }, SC_ACTION { kind: 1, delay: 30000 }, SC_ACTION { kind: 1, delay: 60000 }];
     let failure = SERVICE_FAILURE_ACTIONSW { reset: 86400, reboot: null(), command: null(), count: 3, actions: restart.as_ptr() };
     unsafe {
@@ -84,8 +86,8 @@ pub fn install(exe: &std::path::Path) -> Result<(), String> {
     wait(&s, RUNNING)
 }
 
-pub fn remove() -> Result<(), String> {
-    stop()?;
-    if let Some(s) = open(&manager()?)? { check(unsafe { DeleteService(s.0) } != 0)?; }
+pub fn remove(name: &str) -> Result<(), String> {
+    stop(name)?;
+    if let Some(s) = open(&manager()?, name)? { check(unsafe { DeleteService(s.0) } != 0)?; }
     Ok(())
 }

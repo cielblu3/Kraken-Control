@@ -1,4 +1,4 @@
-# Builds KrakenControl.exe and KrakenControlSetup.exe. Needs Rust (target x86_64-pc-windows-gnu); the first build downloads three small crates.
+# Builds HalcyonControl.exe and HalcyonControlSetup.exe. Needs Rust (target x86_64-pc-windows-gnu); the first build downloads three small crates.
 #   .\build.ps1         build the app and its setup program
 #   .\build.ps1 -Test   run the tests only
 param([switch]$Test)
@@ -6,7 +6,7 @@ param([switch]$Test)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (Test-Path "$env:USERPROFILE\rust-toolchain\bin") { $env:PATH = "$env:USERPROFILE\rust-toolchain\bin;$env:PATH" }
-if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'KrakenControlBuild' }
+if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'HalcyonControlBuild' }
 $what = if ($Test) { 'test --lib' } else { 'build --release' }
 # The few libraries the LCD renderer uses (crates/lcd) are downloaded once; later builds work offline.
 $f = Start-Process cargo "fetch" -WorkingDirectory $root -NoNewWindow -PassThru -Wait
@@ -51,7 +51,7 @@ public static class Res {
         foreach (uint x in new uint[] { 0xFEEF04BD, 0x10000 }) w.Write(x);
         for (int i = 0; i < 2; i++) { w.Write(uint.Parse(p[0]) << 16 | uint.Parse(p[1])); w.Write(uint.Parse(p[2]) << 16); }
         foreach (uint x in new uint[] { 0x3F, 0, 0x40004, 1, 0, 0, 0 }) w.Write(x);
-        byte[] text = Join(Text("FileDescription", title), Text("FileVersion", v), Text("ProductName", "Kraken Control"), Text("ProductVersion", v));
+        byte[] text = Join(Text("FileDescription", title), Text("FileVersion", v), Text("ProductName", "Halcyon Control"), Text("ProductVersion", v));
         return Block("VS_VERSION_INFO", 0, f.ToArray(), f.ToArray().Length, Join(
             Block("StringFileInfo", 1, new byte[0], 0, Block("040904B0", 1, new byte[0], 0, text)),
             Block("VarFileInfo", 1, new byte[0], 0, Block("Translation", 0, new byte[] { 9, 4, 0xB0, 4 }, 4, new byte[0]))));
@@ -76,8 +76,8 @@ function Add-Parts($name, $title, $files = @()) {
     Copy-Item "$env:CARGO_TARGET_DIR\release\$name.exe" "$out\$name.exe" -Force
     [Res]::Add("$out\$name.exe", "$root\assets\app.ico", "$root\assets\app.manifest", $version, $title, $files)
 }
-Add-Parts KrakenControl 'Kraken Control' @("$root\assets\fonts\YujiSyuku-Regular.ttf") # the fonts in layout::FONTS, in order
-Add-Parts KrakenSensor 'Kraken Control CPU sensor'
-Add-Parts KrakenControlSetup 'Kraken Control Setup' @("$out\KrakenControl.exe", "$out\KrakenSensor.exe", "$root\pawnio\PawnIO_setup.exe", "$root\pawnio\THIRD-PARTY.txt", "$root\openrgb\LightDrivers.exe")
-Copy-Item "$out\KrakenControl.exe", "$out\KrakenControlSetup.exe", "$root\openrgb\LightDrivers.exe" $dist -Force
-Write-Output "Built KrakenControl.exe and KrakenControlSetup.exe $version in $dist"
+Add-Parts HalcyonControl 'Halcyon Control' @("$root\assets\fonts\YujiSyuku-Regular.ttf") # the fonts in layout::FONTS, in order
+Add-Parts HalcyonService 'Halcyon Control CPU sensor'
+Add-Parts HalcyonControlSetup 'Halcyon Control Setup' @("$out\HalcyonControl.exe", "$out\HalcyonService.exe", "$root\pawnio\PawnIO_setup.exe", "$root\pawnio\THIRD-PARTY.txt", "$root\openrgb\LightDrivers.exe")
+Copy-Item "$out\HalcyonControl.exe", "$out\HalcyonControlSetup.exe", "$root\openrgb\LightDrivers.exe" $dist -Force
+Write-Output "Built HalcyonControl.exe and HalcyonControlSetup.exe $version in $dist"

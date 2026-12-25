@@ -1,4 +1,4 @@
-Third-party parts of the Kraken Control Service, unmodified, and of LightDrivers.exe.
+Third-party parts of the Halcyon Control Service, unmodified, and of LightDrivers.exe.
 
 PawnIO 2.2.0 driver setup (PawnIO_setup.exe), (C) 2026 namazso, GPL-2.0 or later with the exceptions in its README
   Release  https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0
@@ -11,7 +11,7 @@ PawnIO modules IntelMSR.bin and AMDFamily17.bin, LGPL-2.1
 PawnIO module SmbusPIIX4.bin, LGPL-2.1
   Source   https://github.com/namazso/PawnIO.Modules/tree/0.2.9
 
-Copies of these sources are attached to Kraken Control's release on GitHub as pawnio-source.zip.
+Copies of these sources are attached to Halcyon Control's release on GitHub as pawnio-source.zip.
 
 LightDrivers.exe holds the drivers for lights on USB of OpenRGB, (C) Adam Honse and the OpenRGB contributors, GPL-2.0 or later,
 used here under version 3, see LICENSE.txt. It has a few changes, and also holds hidapi 0.14.0, (C) Alan Ott and the libusb/hidapi
@@ -19,7 +19,7 @@ team, under the GPL-3.0, and libusb 1.0.27, LGPL-2.1 or later.
   Source   https://gitlab.com/CalcProgrammer1/OpenRGB/-/tree/a4d6ce27d8c031390cefa133e18d0257e3b898f2
            https://github.com/libusb/hidapi/tree/hidapi-0.14.0
            https://github.com/libusb/libusb/tree/v1.0.27
-           The changes and how it is built are in the folder openrgb of Kraken Control's own source.
+           The changes and how it is built are in the folder openrgb of Halcyon Control's own source.
 
 The full license texts follow.
 

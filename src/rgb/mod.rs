@@ -3,11 +3,13 @@
 //! (https://openrgb.org, GPL-2.0-or-later), by Adam Honse and the OpenRGB contributors; see each file.
 //! Another maker's driver needs a list of its devices, and a `Leds` that sends them their colors.
 //! `openrgb` runs OpenRGB's own drivers, for all the devices that none here knows.
+//! `lamparray` runs whatever is left and follows the standard behind Windows' Dynamic Lighting.
 //! A device that runs effects itself, such as those of `keychron` and `sapphire`, is a `Lamp` of its own.
 //!
 //! Finding devices only reads the list Windows keeps. A device is opened once its lights are run from here.
 
 pub mod corsair;
+pub mod lamparray;
 pub mod nzxt;
 pub mod openrgb;
 pub mod ram;
@@ -15,7 +17,7 @@ pub mod razer;
 
 use crate::devices::Trust;
 use crate::glow::{Info, Lamp};
-use crate::hid::{Found, Hid, Reports};
+use crate::hid::{Feature, Found, Hid, Reports};
 use crate::light::{Light, Mode};
 use crate::util::*;
 use crate::win::*;
@@ -25,7 +27,7 @@ use std::sync::Mutex;
 pub const DRAWN: usize = 24;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Maker { Keychron, Sapphire, Razer(&'static razer::Model), Corsair(&'static corsair::Model), Nzxt(&'static nzxt::Model), Memory, OpenRgb(&'static openrgb::Model) }
+pub enum Maker { Keychron, Sapphire, Razer(&'static razer::Model), Corsair(&'static corsair::Model), Nzxt(&'static nzxt::Model), Memory, OpenRgb(&'static openrgb::Model), LampArray }
 
 /// A device that is plugged in.
 #[derive(Clone, PartialEq, Debug)]
@@ -59,7 +61,7 @@ impl Device {
     fn new(id: &str, name: String, maker: Maker) -> Device { Device { id: id.into(), name, maker } }
 
     pub fn group(&self) -> Group {
-        match self.maker { Maker::Keychron | Maker::Razer(_) => Group::Desk, Maker::OpenRgb(m) if !m.inside() => Group::Desk, _ => Group::Inside }
+        match self.maker { Maker::Keychron | Maker::Razer(_) | Maker::LampArray => Group::Desk, Maker::OpenRgb(m) if !m.inside() => Group::Desk, _ => Group::Inside }
     }
     pub fn surface(&self) -> Surface { match self.maker { Maker::Keychron => Surface::Keys, Maker::Sapphire => Surface::Bar, _ => Surface::Strips } }
 
@@ -71,7 +73,7 @@ impl Device {
     pub fn called(&self) -> &str { match self.maker { Maker::Keychron => "keyboard", Maker::Sapphire => "graphics card", _ => &self.name } }
     /// What it can do, as tags.
     pub fn tags(&self) -> Vec<&'static str> {
-        match self.maker { Maker::Keychron => vec!["Key Lighting"], Maker::Sapphire => vec!["Card Lighting"], Maker::OpenRgb(_) => vec!["LED Lighting", "OpenRGB Driver"], _ => vec!["LED Lighting"] }
+        match self.maker { Maker::Keychron => vec!["Key Lighting"], Maker::Sapphire => vec!["Card Lighting"], Maker::OpenRgb(_) => vec!["LED Lighting", "OpenRGB Driver"], Maker::LampArray => vec!["LED Lighting", "Dynamic Lighting"], _ => vec!["LED Lighting"] }
     }
     pub fn trust(&self) -> Trust {
         // Of the memory and the keyboards, one of each has been tried.
@@ -101,7 +103,7 @@ impl Device {
     pub fn counted(&self) -> usize { if let Maker::Corsair(m) = self.maker { m.channels } else { 0 } }
 
     /// The maker's program, which has to be closed.
-    pub fn rival(&self) -> &'static str { match self.maker { Maker::Keychron => "Keychron Launcher", Maker::Sapphire => "Sapphire TriXX", Maker::Razer(_) => "Razer Synapse", Maker::Corsair(_) | Maker::Memory => "Corsair iCUE", Maker::Nzxt(_) => "NZXT CAM", Maker::OpenRgb(m) => m.rival() } }
+    pub fn rival(&self) -> &'static str { match self.maker { Maker::Keychron => "Keychron Launcher", Maker::Sapphire => "Sapphire TriXX", Maker::Razer(_) => "Razer Synapse", Maker::Corsair(_) | Maker::Memory => "Corsair iCUE", Maker::Nzxt(_) => "NZXT CAM", Maker::OpenRgb(m) => m.rival(), Maker::LampArray => "the maker's lighting program" } }
 
     /// What to know before running its lights from here, or while they are.
     pub fn advice(&self, on: bool) -> String {
@@ -114,7 +116,10 @@ impl Device {
         }
         if self.maker == Maker::Memory {
             return "Close Corsair iCUE and other lighting programs first. The lights share a bus with the chips that hold the memory's settings. \
-                The app never uses those chips' addresses, but some PCs had trouble starting after other lighting programs used that bus. Goes through the Kraken Control Service, and saves nothing in the memory.".into();
+                The app never uses those chips' addresses, but some PCs had trouble starting after other lighting programs used that bus. Goes through the Halcyon Control Service, and saves nothing in the memory.".into();
+        }
+        if let (Maker::LampArray, false) = (self.maker, on) {
+            return "Follows the standard behind Windows' Dynamic Lighting. First turn off Use Dynamic Lighting on My Devices in Windows Settings > Personalization > Dynamic Lighting, and close the maker's lighting program. Unchecked, the device goes back to its own lighting.".into();
         }
         if let (Maker::OpenRgb(m), false) = (self.maker, on) {
             let maybe = if m.product.is_none() { " Not every device of this kind has lights, and only turning it on tells." } else { "" };
@@ -147,6 +152,17 @@ pub fn for_openrgb(hid: &[Found], usb: &[(u32, u32)]) -> Vec<Device> {
     v
 }
 
+/// The devices with standard lights that no other driver knows.
+pub fn for_windows(hid: &[Found], known: &[Device]) -> Vec<Device> {
+    let mut v: Vec<Device> = vec![];
+    for f in hid {
+        let Some(name) = lamparray::name(f) else { continue };
+        let id = usb_id(f.vendor, f.product);
+        if !known.iter().chain(&v).any(|o| o.id == id) { v.push(Device { id, name, maker: Maker::LampArray }); }
+    }
+    v
+}
+
 /// A device is still plugged in.
 fn there(vendor: u32, product: u32) -> bool { crate::usb::plugged().contains(&(vendor, product)) || crate::hid::plugged().contains(&(vendor, product)) }
 
@@ -159,11 +175,12 @@ pub fn plugged() -> Vec<Device> {
     let mut v: Vec<Device> = vec![];
     for (d, _) in interfaces() { if !v.contains(&d) { v.push(d); } }
     let keyboard = crate::keychron::plugged();
+    let hid = crate::hid::all();
     if openrgb::exe().is_some() {
-        let vendors: std::collections::HashSet<u32> = openrgb::models().iter().map(|m| m.vendor).collect();
-        let others = for_openrgb(&crate::hid::look(|v| vendors.contains(&v)), &crate::usb::plugged());
-        for d in others { if !v.iter().any(|o| o.id == d.id) && !(keyboard.is_some() && d.id.starts_with("3434:")) { v.push(d); } }
+        for d in for_openrgb(&hid, &crate::usb::plugged()) { if !v.iter().any(|o| o.id == d.id) { v.push(d); } }
     }
+    v.extend(for_windows(&hid, &v));
+    if keyboard.is_some() { v.retain(|d| !d.id.starts_with("3434:")); }
     v.extend(ram::plugged().map(|name| Device { id: ram::ID.into(), name, maker: Maker::Memory }));
     v.sort_by(|a, b| a.name.cmp(&b.name));
     first(keyboard, crate::sapphire::plugged()).chain(v).collect()
@@ -186,10 +203,14 @@ pub fn open(id: &str, leds: &[usize]) -> Result<Option<Box<dyn Lamp>>, String> {
         let Some((v, p)) = id.split_once(':').and_then(|(v, p)| Some((u32::from_str_radix(v, 16).ok()?, u32::from_str_radix(p, 16).ok()?))) else { return Ok(None) };
         return match openrgb::open(v, p, leds, Box::new(move || there(v, p))) { Ok(r) => Ok(Some(Drawn::boxed(&d, Box::new(r)))), Err(e) => { note(id, &e); Err(e) } };
     }
+    if let Some(d) = plugged().into_iter().find(|d| d.id == id && d.maker == Maker::LampArray) {
+        let Some(f) = crate::hid::all().into_iter().find(|f| f.usage == lamparray::USAGE && usb_id(f.vendor, f.product) == id) else { return Ok(None) };
+        return match Feature::open(&f.path).and_then(|p| lamparray::LampArray::new(Box::new(p))) { Ok(l) => Ok(Some(Drawn::boxed(&d, Box::new(l)))), Err(e) => { note(id, &e); Err(e) } };
+    }
     let mut problem = None;
     for (d, path) in interfaces().into_iter().filter(|d| d.0.id == id) {
         let pipe: Result<Box<dyn Reports>, String> = match d.maker {
-            Maker::Razer(_) => crate::hid::Feature::open(&path).map(|f| Box::new(f) as _),
+            Maker::Razer(_) => Feature::open(&path).map(|f| Box::new(f) as _),
             _ => Hid::open(&path).map(|h| Box::new(h) as _),
         };
         match pipe.and_then(|p| start(&d, p, leds)) { Ok(l) => return Ok(Some(l)), Err(e) => problem = Some(e) }
@@ -203,7 +224,7 @@ pub fn start(d: &Device, pipe: Box<dyn Reports>, leds: &[usize]) -> Result<Box<d
         Maker::Razer(m) => razer::Razer::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
         Maker::Corsair(m) => corsair::Node::new(pipe, m, leds).map(|x| Drawn::boxed(d, Box::new(x))),
         Maker::Nzxt(m) => nzxt::Hue::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
-        Maker::Memory | Maker::Keychron | Maker::Sapphire | Maker::OpenRgb(_) => return Err("These lights are not reached this way.".into()),
+        Maker::Memory | Maker::Keychron | Maker::Sapphire | Maker::OpenRgb(_) | Maker::LampArray => return Err("These lights are not reached this way.".into()),
     };
     if let Err(e) = &r { note(&d.id, e); }
     r
@@ -281,12 +302,12 @@ pub fn colors(l: &Light, strips: &[usize], seconds: f64, temp: Option<f64>) -> V
 fn parts(c: u32) -> [u8; 3] { [(c >> 16) as u8, (c >> 8) as u8, c as u8] }
 
 /// Programs that talk to the same maker's devices take turns by holding a mutex with an agreed name.
-struct Turns(H);
+pub(crate) struct Turns(H);
 unsafe impl Send for Turns {}
 impl Turns {
-    fn new(name: &str) -> Turns { Turns(unsafe { CreateMutexW(std::ptr::null(), 0, wide(name).as_ptr()) }) }
+    pub(crate) fn new(name: &str) -> Turns { Turns(unsafe { CreateMutexW(std::ptr::null(), 0, wide(name).as_ptr()) }) }
     /// Runs `f` when it is this program's turn, or anyway once the other one took too long.
-    fn during<T>(&self, f: impl FnOnce() -> T) -> T {
+    pub(crate) fn during<T>(&self, f: impl FnOnce() -> T) -> T {
         const ABANDONED: u32 = 0x80;
         let mine = self.0 != 0 && matches!(unsafe { WaitForSingleObject(self.0, 500) }, 0 | ABANDONED);
         let r = f();
@@ -322,7 +343,7 @@ pub struct SimLedsState {
 
 /// What stands in for a device in the demo.
 #[derive(Clone)]
-pub enum SimLamp { Leds(SimLeds), Keys(crate::keychron::SimKeys), Card(crate::sapphire::SimCard), Driver }
+pub enum SimLamp { Leds(SimLeds), Keys(crate::keychron::SimKeys), Card(crate::sapphire::SimCard), Driver, Lamps(lamparray::SimLamps) }
 
 impl SimLamp {
     pub fn open(&self, d: &Device, leds: &[usize]) -> Result<Box<dyn Lamp>, String> {
@@ -330,15 +351,17 @@ impl SimLamp {
             SimLamp::Leds(s) => start(d, Box::new(s.clone()), leds)?,
             SimLamp::Keys(k) => Box::new(crate::keychron::Keyboard::new(Box::new(k.clone()), d.name.clone(), 0x0913)?),
             SimLamp::Card(c) => Box::new(crate::sapphire::Card::new(Box::new(c.clone()), d.name.clone())?),
+            SimLamp::Lamps(s) => Drawn::boxed(d, Box::new(lamparray::LampArray::new(Box::new(s.clone()))?)),
             SimLamp::Driver => Drawn::boxed(d, Box::new(openrgb::open(0, 0, leds, Box::new(|| true))?)),
         })
     }
 }
 
-/// The demo's devices: a keyboard, a graphics card, the three of `simulated`, and one for OpenRGB's drivers where they are.
+/// The demo's devices: a keyboard, a graphics card, the three of `simulated`, one with standard lights, and one for OpenRGB's drivers where they are.
 pub fn demo() -> Vec<(Device, SimLamp)> {
     let sims = [SimLamp::Keys(Default::default()), SimLamp::Card(Default::default())];
     first(Some("Keychron V1 Max".into()), Some("Sapphire NITRO+ RX 9070 XT".into())).zip(sims).chain(simulated().into_iter().map(|(d, s)| (d, SimLamp::Leds(s))))
+        .chain([(Device::new("0000:0059", "Sample Mini Keyboard".into(), Maker::LampArray), SimLamp::Lamps(Default::default()))])
         .chain(openrgb::exe().map(|_| (Device::new("0000:0000", openrgb::SIMULATED.name.into(), Maker::OpenRgb(&openrgb::SIMULATED)), SimLamp::Driver))).collect()
 }
 

@@ -2,10 +2,10 @@
 //! the screen's switch. Its window exists only while it is open, and closes when anything else is clicked.
 
 use crate::{ask, perform, with_app, Act, App};
-use kraken::paint::{rc, Align, Font, Rc};
-use kraken::ui::*;
-use kraken::util::{degrees, wide};
-use kraken::win::*;
+use halcyon::paint::{rc, Align, Font, Rc};
+use halcyon::ui::*;
+use halcyon::util::{degrees, wide};
+use halcyon::win::*;
 
 const WIDTH: f32 = 340.0;
 const BACKGROUND: u32 = 0x121519;
@@ -27,14 +27,14 @@ pub fn open(a: &mut App) {
     let mut ui = Ui::new(s);
     ui.c.resize((WIDTH * s).round() as i32, 1);
     let hwnd = unsafe {
-        let class = wide("KrakenControlPanel");
+        let class = wide("HalcyonControlPanel");
         let inst = GetModuleHandleW(std::ptr::null());
         const DROP_SHADOW: u32 = 0x20000;
         RegisterClassW(&WNDCLASSW { style: DROP_SHADOW, proc: panel_proc, cls_extra: 0, wnd_extra: 0, instance: inst, icon: 0, cursor: 0, background: 0, menu: std::ptr::null(), name: class.as_ptr() });
         const POPUP: u32 = 0x8000_0000;
         const TOOL: u32 = 0x80;
         const TOPMOST: u32 = 8;
-        CreateWindowExW(TOOL | TOPMOST, class.as_ptr(), wide("Kraken Control").as_ptr(), POPUP, 0, 0, 1, 1, 0, 0, inst, std::ptr::null_mut())
+        CreateWindowExW(TOOL | TOPMOST, class.as_ptr(), wide("Halcyon Control").as_ptr(), POPUP, 0, 0, 1, 1, 0, 0, inst, std::ptr::null_mut())
     };
     if hwnd == 0 { return; }
     a.panel_window = Some(Panel { hwnd, ui, live: Rc::default(), tracking: false });
@@ -76,7 +76,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> (Act, f32) {
     let (x, iw) = (18.0, WIDTH - 36.0);
     let mut y = 16.0;
 
-    u.label(rc(x, y, 160.0, 22.0), "Kraken Control", Font::Bold, TEXT, Align::Left);
+    u.label(rc(x, y, 160.0, 22.0), "Halcyon Control", Font::Bold, TEXT, Align::Left);
     let (text, dot) = crate::window::connected_line(a);
     let tw = u.c.measure(&text, Font::Fine, None).0 + 2.0;
     u.label(rc(x + iw - tw, y, tw, 22.0), &text, Font::Fine, MUTED, Align::Left);
@@ -132,7 +132,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> (Act, f32) {
     let r = rc(x + 2.0, y, iw - 4.0, 30.0);
     if u.switch(LCD, r, "LCD Screen On", &mut on) { a.set_screen_on(on); }
     y += 30.0 + 18.0;
-    if u.button(OPEN, rc(x, y, iw - 52.0, 40.0), "Open Kraken Control", Some(PRIMARY)) { act = Act::OpenWindow; }
+    if u.button(OPEN, rc(x, y, iw - 52.0, 40.0), "Open Halcyon Control", Some(PRIMARY)) { act = Act::OpenWindow; }
     let q = rc(x + iw - 44.0, y, 44.0, 40.0);
     if u.quiet_button(QUIT, q, "") { act = Act::Quit; }
     u.icon(Icon::Power, rc(q.x + 14.0, q.y + 12.0, 16.0, 16.0), 0xC9CFD5);

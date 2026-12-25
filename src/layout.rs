@@ -146,7 +146,7 @@ pub struct Readings {
     pub ram_total: Option<f64>,
 }
 
-/// The readings as `window.krakenControl.data`:
+/// The readings as `window.halcyonControl.data`:
 /// {"cpu":{temp,load,clock,power},"gpu":{temp,load,clock,power,fan},"liquid","pump","fan","ram":{used,total,load}}.
 pub fn json(r: &Readings) -> String {
     let n = |v: Option<f64>| v.filter(|v| v.is_finite()).map_or("null".to_string(), |v| format!("{:.2}", v).trim_end_matches('0').trim_end_matches('.').to_string());
@@ -222,7 +222,7 @@ pub fn unzip(z: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         let name = String::from_utf8_lossy(z.get(at + 46..at + 46 + nlen).ok_or_else(bad)?).replace('\\', "/");
         at += 46 + nlen + xlen + clen;
         if name.ends_with('/') { continue; }
-        if method != 0 { return Err("This zip is packed. Use Export ▸ Layout With Its Pictures in Kraken Control to make one it can open.".into()); }
+        if method != 0 { return Err("This zip is packed. Use Export ▸ Layout With Its Pictures in Halcyon Control to make one it can open.".into()); }
         total += size;
         if total > MAX_BUNDLE { return Err("The bundle is too big.".into()); }
         if u32at(local)? != 0x0403_4b50 { return Err(bad()); }

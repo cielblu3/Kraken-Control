@@ -2,13 +2,13 @@
 //! While it is on, the picture is sent to the screen live, a few times a second, like a web page.
 //! Nothing of this runs or stays in memory while it is off.
 
-use kraken::area::Area;
-use kraken::device::LCD_SIZE;
-use kraken::gpu::{self, Monitor};
-use kraken::media::MediaFile;
-use kraken::paint::{rc, Align, Canvas, Font};
-use kraken::util::{degrees, log};
-use kraken::worker::Frames;
+use halcyon::area::Area;
+use halcyon::device::LCD_SIZE;
+use halcyon::gpu::{self, Monitor};
+use halcyon::media::MediaFile;
+use halcyon::paint::{rc, Align, Canvas, Font};
+use halcyon::util::{degrees, log};
+use halcyon::worker::Frames;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

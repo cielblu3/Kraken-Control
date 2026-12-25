@@ -33,6 +33,8 @@ pub struct Sim {
     pub lights: [[u8; 120]; 2],
     /// False for a firmware without the 0x26 light commands.
     pub live_lights: bool,
+    /// It sends its state without being asked, as the X53 family does.
+    pub talks: bool,
     /// A command Windows refuses.
     pub refused: u8,
     /// Live frames received, and the newest one.
@@ -51,7 +53,7 @@ impl Default for Sim {
         Sim {
             replies: VecDeque::new(), buckets: Default::default(), duties: [[60; 40], [40; 40]], incoming: vec![], receiving: None,
             start: Instant::now(), switch_ready: Instant::now(), settle_ms: 900, fixed_temp: None, mode: 2, bucket: 0, brightness: 50,
-            orientation: 0, keep: false, sent: vec![], stored: [[0; 120]; 2], lights: [[0; 120]; 2], live_lights: true, refused: 0, frames: 0, live: None, unasked_frames: 0, streaming: None,
+            orientation: 0, keep: false, sent: vec![], stored: [[0; 120]; 2], lights: [[0; 120]; 2], live_lights: true, talks: false, refused: 0, frames: 0, live: None, unasked_frames: 0, streaming: None,
             save_live: None, saved_at: None,
         }
     }
@@ -181,7 +183,7 @@ pub struct SimPipe { pub sim: Arc<Mutex<Sim>>, pub no_screen: bool }
 
 impl Pipe for SimPipe {
     fn write(&mut self, c: &[u8]) -> Result<(), String> { self.sim.lock().unwrap().command(c) }
-    fn read(&mut self, _ms: u32) -> Result<Option<Report>, String> { Ok(self.sim.lock().unwrap().replies.pop_front()) }
+    fn read(&mut self, _ms: u32) -> Result<Option<Report>, String> { let mut s = self.sim.lock().unwrap(); let r = s.replies.pop_front(); Ok(if s.talks { r.or_else(|| Some(s.status())) } else { r }) }
     fn flush(&mut self) { self.sim.lock().unwrap().replies.clear(); }
     fn screen_problem(&self) -> Option<String> { self.no_screen.then(|| "test".into()) }
     fn send_bulk(&mut self, data: &[u8]) -> Result<(), String> {

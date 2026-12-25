@@ -8,13 +8,20 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-pub const NAME: &str = "Kraken Control";
-pub const QUIT_EVENT: &str = "KrakenControl.Quit";
-const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\KrakenControl";
+pub const NAME: &str = "Halcyon Control";
+pub const QUIT_EVENT: &str = "HalcyonControl.Quit";
+const EXE: &str = "HalcyonControl.exe";
+// The same before 4.0.
+const FORMER_NAME: &str = "Kraken Control";
+const FORMER_QUIT_EVENT: &str = "KrakenControl.Quit";
+const FORMER_EXE: &str = "KrakenControl.exe";
+const FORMER_SENSOR_EXE: &str = "KrakenSensor.exe";
+const FORMER_UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\KrakenControl";
+const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\HalcyonControl";
 const DRIVER_VERSION: [u32; 3] = [2, 2, 0];
 const NO_WINDOW: u32 = 0x0800_0000;
 
-pub const SENSOR_EXE: &str = "KrakenSensor.exe";
+pub const SENSOR_EXE: &str = "HalcyonService.exe";
 pub const NOTICE: &str = "THIRD-PARTY.txt";
 /// The GPL goes along with the app.
 const LICENSE: (&str, &[u8]) = ("LICENSE.txt", include_bytes!("../LICENSE"));
@@ -48,7 +55,7 @@ impl Default for Installer {
 }
 
 impl Installer {
-    pub fn exe(&self) -> PathBuf { self.folder.join("KrakenControl.exe") }
+    pub fn exe(&self) -> PathBuf { self.folder.join(EXE) }
     fn drivers(&self) -> PathBuf { self.folder.join(crate::rgb::openrgb::EXE) }
     fn uninstaller(&self) -> PathBuf { self.folder.join("Uninstall.exe") }
     fn sensor_folder(&self) -> PathBuf { self.folder.join("Sensor") }
@@ -89,6 +96,23 @@ impl Installer {
         Ok(())
     }
 
+    /// Kraken Control had an icon on the desktop.
+    pub fn former_desktop_icon(&self) -> bool { self.desktop.join(format!("{FORMER_NAME}.lnk")).is_file() }
+
+    /// Removes the files of Kraken Control, as this app was called before 4.0, from the folder next to this one. Files that
+    /// are not its own stay. What cannot be removed does no harm, so it is only logged.
+    pub fn remove_former(&self) {
+        let folder = self.folder.with_file_name(FORMER_NAME);
+        let sensor = folder.join("Sensor");
+        let mut files: Vec<PathBuf> = [FORMER_EXE, crate::rgb::openrgb::EXE, LICENSE.0, "Uninstall.exe"].iter().map(|f| folder.join(f)).collect();
+        files.extend(OLD_SENSOR_FILES.iter().chain(&[FORMER_SENSOR_EXE, NOTICE, "log.txt", "stand-in-log.txt"]).map(|f| sensor.join(f)));
+        files.extend([&self.start_menu, &self.desktop].map(|d| d.join(format!("{FORMER_NAME}.lnk"))));
+        for f in files { if let Err(e) = remove(&f) { log(&format!("Not removed: {e}")); } }
+        for d in [&sensor, &folder] { let _ = std::fs::remove_dir(d); } // only works when it is empty
+        delete_key(self.hive, &format!("{}{FORMER_UNINSTALL}", self.root));
+        if self.root.is_empty() { remove_shared(&crate::handoff::former_shared_folder()); }
+    }
+
     /// Deletes the uninstaller and its folder. The running uninstaller cannot delete itself, so whatever
     /// is still there goes at the next restart, by Windows. The folder goes only if it is empty.
     pub fn remove_folder_later(&self) {
@@ -109,7 +133,7 @@ impl Installer {
     /// Everything runs from Program Files, which only administrators can change.
     /// True when Windows has to restart first.
     pub fn install_sensor(&self, sensor: &[u8], notice: &[u8], driver: &[u8]) -> Result<bool, String> {
-        service::stop()?;
+        service::stop(service::NAME)?;
         self.write_sensor(sensor, notice)?;
         let mut restart = false;
         if installed_driver().is_none_or(|v| v < DRIVER_VERSION) {
@@ -133,7 +157,7 @@ impl Installer {
     }
 
     /// Removes the service. The PawnIO driver stays, because other programs may use it.
-    pub fn remove_sensor(&self) -> Result<(), String> { service::remove()?; self.remove_sensor_files() }
+    pub fn remove_sensor(&self) -> Result<(), String> { service::remove(service::NAME)?; self.remove_sensor_files() }
 
     pub fn remove_sensor_files(&self) -> Result<(), String> {
         let f = self.sensor_folder();
@@ -141,12 +165,12 @@ impl Installer {
         let _ = std::fs::remove_file(f.join("log.txt"));
         let _ = std::fs::remove_file(f.join("stand-in-log.txt"));
         let _ = std::fs::remove_dir(&f); // only works when that leaves it empty
-        let shared = crate::handoff::shared_folder();
-        let _ = std::fs::remove_file(shared.join("owner.txt"));
-        let _ = std::fs::remove_dir(&shared);
+        remove_shared(&crate::handoff::shared_folder());
         Ok(())
     }
 }
+
+fn remove_shared(folder: &Path) { let _ = std::fs::remove_file(folder.join("owner.txt")); let _ = std::fs::remove_dir(folder); }
 
 fn same(a: &Path, b: &Path) -> bool { matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b) }
 
@@ -199,7 +223,7 @@ fn shortcut(link: &Path, target: &Path) -> Result<(), String> {
         let set = |i: usize, t: &[u16]| std::mem::transmute::<usize, Text>(method(l, i))(l, t.as_ptr());
         set(20, &wide_path(target));
         set(9, &wide_path(target.parent().unwrap_or(target)));
-        set(7, &wide("Pump, fan and screen control for the Kraken Elite V2"));
+        set(7, &wide("Pumps, fans, lights and screens"));
         let mut f = std::ptr::null_mut();
         let mut r = ok(std::mem::transmute::<usize, Query>(method(l, 0))(l, &persist, &mut f));
         if r.is_ok() {
@@ -216,12 +240,14 @@ pub fn close_running_app() -> bool {
     const MAY_SIGNAL: u32 = 2;
     const SYNC_QUERY_END: u32 = 0x100000 | 0x1000 | 1;
     unsafe {
-        let quit = OpenEventW(MAY_SIGNAL, 0, wide(QUIT_EVENT).as_ptr());
-        if quit != 0 { SetEvent(quit); CloseHandle(quit); }
+        for event in [QUIT_EVENT, FORMER_QUIT_EVENT] {
+            let quit = OpenEventW(MAY_SIGNAL, 0, wide(event).as_ptr());
+            if quit != 0 { SetEvent(quit); CloseHandle(quit); }
+        }
         let mut clear = true;
         for (pid, name) in diag::processes() {
             // Exactly the app's name, so this setup and its copies are left alone.
-            if pid == std::process::id() || !name.eq_ignore_ascii_case("KrakenControl.exe") { continue; }
+            if pid == std::process::id() || ![EXE, FORMER_EXE].iter().any(|e| name.eq_ignore_ascii_case(e)) { continue; }
             let h = OpenProcess(SYNC_QUERY_END, 0, pid);
             if h == 0 { const GONE: u32 = 87; clear &= last_error() == GONE; continue; }
             if WaitForSingleObject(h, 6000) != 0 {

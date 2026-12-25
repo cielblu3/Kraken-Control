@@ -2,16 +2,16 @@
 //! While the app is closed it also runs the app without a window, so the cooler keeps its curves,
 //! lights and screen from startup on (see handoff.rs). It also reaches the lights on Corsair memory (see rgb/ram.rs).
 
-use kraken::cpu::{Writer, SHARED_NAME};
-use kraken::sensor::Sensor;
-use kraken::service::NAME;
-use kraken::util::wide;
-use kraken::win::*;
+use halcyon::cpu::{Writer, SHARED_NAME};
+use halcyon::sensor::Sensor;
+use halcyon::service::NAME;
+use halcyon::util::wide;
+use halcyon::win::*;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 static STOP: AtomicIsize = AtomicIsize::new(0);
 /// Tells the memory's lights about sleep.
-static POWER: std::sync::OnceLock<&kraken::rgb::ram::Power> = std::sync::OnceLock::new();
+static POWER: std::sync::OnceLock<&halcyon::rgb::ram::Power> = std::sync::OnceLock::new();
 static STATUS: AtomicIsize = AtomicIsize::new(0);
 
 fn main() {
@@ -24,11 +24,11 @@ fn main() {
         println!("{}{}{}", r.temp.map_or("no temperature, ".into(), |t| format!("{t:.1} C, ")), r.detail, r.power.map_or(String::new(), |w| format!(", {w:.1} W")));
         std::process::exit(r.temp.is_none() as i32);
     }
-    if let (Some(app), Some(_)) = (std::env::args().skip_while(|a| a != "--stand-in-test").nth(1), std::env::var_os("KRAKEN_HANDOFF_TEST")) {
-        // Runs only the stand-in part, in this session, until KrakenStandInTestStop is set.
-        let stop = unsafe { CreateEventW(std::ptr::null(), 1, 0, wide("KrakenStandInTestStop").as_ptr()) };
-        let _ = kraken::util::FOLDER.set(std::env::temp_dir().join("KrakenStandInTest"));
-        return kraken::handoff::serve(stop, app.into());
+    if let (Some(app), Some(_)) = (std::env::args().skip_while(|a| a != "--stand-in-test").nth(1), std::env::var_os("HALCYON_HANDOFF_TEST")) {
+        // Runs only the stand-in part, in this session, until HalcyonStandInTestStop is set.
+        let stop = unsafe { CreateEventW(std::ptr::null(), 1, 0, wide("HalcyonStandInTestStop").as_ptr()) };
+        let _ = halcyon::util::FOLDER.set(std::env::temp_dir().join("HalcyonStandInTest"));
+        return halcyon::handoff::serve(stop, app.into());
     }
     let name = wide(NAME);
     let table = [SERVICE_TABLE_ENTRYW { name: name.as_ptr(), main: Some(service) }, SERVICE_TABLE_ENTRYW { name: std::ptr::null(), main: None }];
@@ -69,11 +69,11 @@ unsafe extern "system" fn service(_: u32, _: *const *const u16) {
     tell(RUNNING, 0);
     // The service's log goes next to it, in Program Files, where only administrators can write.
     let exe = std::env::current_exe().unwrap_or_default();
-    if let Some(dir) = exe.parent() { let _ = kraken::util::FOLDER.set(dir.to_path_buf()); }
-    let app = exe.parent().and_then(|d| d.parent()).map(|d| d.join("KrakenControl.exe")).filter(|p| p.is_file());
-    let stand_in = app.map(|app| { let stop = stop as usize; std::thread::spawn(move || kraken::handoff::serve(stop as isize, app)) });
-    let power = *POWER.get_or_init(kraken::rgb::ram::Power::get);
-    let lights = { let stop = stop as usize; std::thread::spawn(move || kraken::rgb::ram::serve(stop as isize, power)) };
+    if let Some(dir) = exe.parent() { let _ = halcyon::util::FOLDER.set(dir.to_path_buf()); }
+    let app = exe.parent().and_then(|d| d.parent()).map(|d| d.join("HalcyonControl.exe")).filter(|p| p.is_file());
+    let stand_in = app.map(|app| { let stop = stop as usize; std::thread::spawn(move || halcyon::handoff::serve(stop as isize, app)) });
+    let power = *POWER.get_or_init(halcyon::rgb::ram::Power::get);
+    let lights = { let stop = stop as usize; std::thread::spawn(move || halcyon::rgb::ram::serve(stop as isize, power)) };
     // An existing name is never taken over, as someone else may have made it. Until it is free the
     // service keeps trying, instead of stopping for good.
     let Some(shared) = Writer::new_when_free(SHARED_NAME, || WaitForSingleObject(stop, 1000) != 0) else {

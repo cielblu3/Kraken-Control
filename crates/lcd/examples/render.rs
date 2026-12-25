@@ -1,7 +1,7 @@
 //! For looking at layouts without the app.
 //!   render dump W H DIR            writes every starter layout as DIR/<key>.json
 //!   render draw W H OUTDIR FILE... draws each layout file to OUTDIR/<name>.png-ready .ppm, with fixed readings
-use kraken_lcd::*;
+use halcyon_lcd::*;
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let (w, h): (u32, u32) = (a[1].parse().unwrap(), a[2].parse().unwrap());

@@ -1,4 +1,4 @@
-//! Kraken Control. While its window is closed, this program is one thread that talks to the cooler
+//! Halcyon Control. While its window is closed, this program is one thread that talks to the cooler
 //! and one that waits for the tray icon. The window and everything it needs exist only while it is open.
 #![windows_subsystem = "windows"]
 
@@ -15,21 +15,21 @@ mod update;
 mod web;
 mod window;
 
-use kraken::area::Area;
-use kraken::audio::{self, Audio};
-use kraken::cpu::{self, Reading};
-use kraken::curve::{Channel, Speed, SpeedMode, TempSource};
-use kraken::device::{Device, LcdKind, Status};
-use kraken::devices::{self, About};
-use kraken::glow::{self, Glow};
-use kraken::light::Mode;
-use kraken::media::{self, MediaFile};
-use kraken::paint;
-use kraken::settings::{media_cache, Look, NightMode, Settings, Target};
-use kraken::util::*;
-use kraken::win::*;
-use kraken::worker::{Event, Link, Worker, MEDIA_FILE};
-use kraken::{deepcool, diag, gpu, layout, rgb, sim, ui};
+use halcyon::area::Area;
+use halcyon::audio::{self, Audio};
+use halcyon::cpu::{self, Reading};
+use halcyon::curve::{Channel, Speed, SpeedMode, TempSource};
+use halcyon::device::{Device, LcdKind, Status};
+use halcyon::devices::{self, About};
+use halcyon::glow::{self, Glow};
+use halcyon::light::Mode;
+use halcyon::media::{self, MediaFile};
+use halcyon::paint;
+use halcyon::settings::{media_cache, Look, NightMode, Settings, Target};
+use halcyon::util::*;
+use halcyon::win::*;
+use halcyon::worker::{Event, Link, Worker, MEDIA_FILE};
+use halcyon::{deepcool, diag, gpu, layout, rgb, sim, ui};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -64,7 +64,7 @@ pub enum Msg {
     /// From the DeepCool LT360 Vision's screen.
     Deep(deepcool::Event),
     /// From the devices with lights.
-    Glow(kraken::glow::Event),
+    Glow(halcyon::glow::Event),
     /// From the thread that switches the sound to the headset.
     Sound(audio::State),
     /// A newer version is out, by its tag.
@@ -190,6 +190,8 @@ pub struct App {
     pub sound: audio::State,
     /// The devices with lights that are plugged in, used or not.
     pub rgb: Vec<rgb::Device>,
+    /// The coolers besides the Kraken Elite V2 that are plugged in, turned on or not.
+    pub offers: Vec<devices::Offer>,
     /// What each has or why it does not work while this app runs it, by its number in the settings.
     pub glow_state: Vec<Option<Result<glow::Info, String>>>,
     /// The LEDs somebody counted, for the threads that open the devices.
@@ -291,35 +293,38 @@ fn main() {
         let Some(f) = args.get(1) else { return };
         let _ = FOLDER.set(PathBuf::from(f));
         let exe = std::env::current_exe().unwrap_or_default();
-        let _ = kraken::util::HEADLESS_LOG.set(exe.with_file_name("Sensor").join("stand-in-log.txt"));
+        let _ = halcyon::util::HEADLESS_LOG.set(exe.with_file_name("Sensor").join("stand-in-log.txt"));
     }
-    // KRAKEN_DEMO_NAME=x runs a second demo beside the first, with its own folder and without taking the focus (for testing).
-    let other = std::env::var("KRAKEN_DEMO_NAME").ok().filter(|n| demo && !n.is_empty() && n.len() <= 16 && n.chars().all(|c| c.is_ascii_alphanumeric()));
-    let suffix = match &other { Some(n) => format!(".Demo.{n}"), None if demo => ".Demo".to_string(), None if headless => kraken::handoff::HEADLESS.to_string(), None => String::new() };
-    if demo { let _ = FOLDER.set(std::env::temp_dir().join(format!("KrakenControlDemo{}", other.as_deref().unwrap_or("")))); }
+    // HALCYON_DEMO_NAME=x runs a second demo beside the first, with its own folder and without taking the focus (for testing).
+    let other = std::env::var("HALCYON_DEMO_NAME").ok().filter(|n| demo && !n.is_empty() && n.len() <= 16 && n.chars().all(|c| c.is_ascii_alphanumeric()));
+    let suffix = match &other { Some(n) => format!(".Demo.{n}"), None if demo => ".Demo".to_string(), None if headless => halcyon::handoff::HEADLESS.to_string(), None => String::new() };
+    if demo { let _ = FOLDER.set(std::env::temp_dir().join(format!("HalcyonControlDemo{}", other.as_deref().unwrap_or("")))); }
     std::panic::set_hook(Box::new(|e| {
         log(&format!("Crash: {e}"));
-        if kraken::util::headless() { return; } // nobody to tell
-        let details = if kraken::util::LOGGING.load(std::sync::atomic::Ordering::Relaxed) { format!("\n\nDetails: {}", log_path().display()) } else { String::new() };
-        message(0, &format!("Kraken Control ran into a problem and has to close.{details}"), "Kraken Control", 0x10);
+        if halcyon::util::headless() { return; } // nobody to tell
+        let details = if halcyon::util::LOGGING.load(std::sync::atomic::Ordering::Relaxed) { format!("\n\nDetails: {}", log_path().display()) } else { String::new() };
+        message(0, &format!("Halcyon Control ran into a problem and has to close.{details}"), "Halcyon Control", 0x10);
     }));
     unsafe {
-        let show = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("KrakenControl.Show{suffix}")).as_ptr());
-        CreateMutexW(std::ptr::null(), 0, wide(&format!("KrakenControl.Single{suffix}")).as_ptr());
+        let show = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("HalcyonControl.Show{suffix}")).as_ptr());
+        CreateMutexW(std::ptr::null(), 0, wide(&format!("HalcyonControl.Single{suffix}")).as_ptr());
         const ALREADY_EXISTS: u32 = 183;
         if last_error() == ALREADY_EXISTS {
             // Already running: bring that window up. It may have no tray icon to click.
             if !has("--minimized") { AllowSetForegroundWindow(u32::MAX); SetEvent(show); }
             return;
         }
-        let quit = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("{}{suffix}", kraken::install::QUIT_EVENT)).as_ptr());
+        let quit = CreateEventW(std::ptr::null(), 0, 0, wide(&format!("{}{suffix}", halcyon::install::QUIT_EVENT)).as_ptr());
+        let former = std::env::var_os("APPDATA").map(|f| PathBuf::from(f).join(halcyon::util::FORMER));
+        let brought = if demo || headless { Ok(false) } else { former.map_or(Ok(false), |f| halcyon::util::bring_over(&f, folder())) };
         let settings = Settings::load();
-        kraken::util::LOGGING.store(settings.log, std::sync::atomic::Ordering::Relaxed);
-        log(&format!("Started, version {}, Windows {}{}", kraken::VERSION, diag::windows_version(), if demo { ", demo" } else if headless { ", for the service" } else { "" }));
+        halcyon::util::LOGGING.store(settings.log, std::sync::atomic::Ordering::Relaxed);
+        log(&format!("Started, version {}, Windows {}{}", halcyon::VERSION, diag::windows_version(), if demo { ", demo" } else if headless { ", for the service" } else { "" }));
+        match brought { Ok(true) => log("Settings brought over from Kraken Control"), Err(e) => log(&format!("Settings could not be brought over from Kraken Control: {e}")), _ => {} }
         if !demo && !headless {
             // The service may be running the cooler for us: it lets go first.
-            kraken::handoff::claim();
-            kraken::handoff::tell_owner(folder(), settings.service);
+            halcyon::handoff::claim();
+            halcyon::handoff::tell_owner(folder(), settings.service);
         }
         start(demo, demo && has("--lt360"), demo && has("--no-kraken"));
         if demo && has("--update-test") { with_app(|a| { a.tell.send(Msg::Update("v9.9.9".into())); Act::None }); }
@@ -349,11 +354,11 @@ const DEMO_HUB: u32 = 0xA102;
 
 fn start(demo: bool, lt360: bool, no_kraken: bool) {
     let host = unsafe {
-        let class = wide("KrakenControlHost");
+        let class = wide("HalcyonControlHost");
         let inst = GetModuleHandleW(std::ptr::null());
         RegisterClassW(&WNDCLASSW { style: 0, proc: host_proc, cls_extra: 0, wnd_extra: 0, instance: inst, icon: 0, cursor: 0, background: 0, menu: std::ptr::null(), name: class.as_ptr() });
         // An ordinary window that is never shown: Windows tells it about sleep, sign-out and a restarted taskbar.
-        CreateWindowExW(0, class.as_ptr(), wide("Kraken Control").as_ptr(), 0, 0, 0, 0, 0, 0, 0, inst, std::ptr::null_mut())
+        CreateWindowExW(0, class.as_ptr(), wide("Halcyon Control").as_ptr(), 0, 0, 0, 0, 0, 0, 0, inst, std::ptr::null_mut())
     };
     let (tx, rx) = channel();
     let tell = Tell { tx, host };
@@ -373,9 +378,11 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
     let worker = if demo {
         let pipe = sim::SimPipe::default();
         pipe.sim.lock().unwrap().save_live = Some(folder().join("live.jpg"));
-        let hub = kraken::lianli::SimHub::default();
-        Worker::start(move || if no_kraken { Ok(None) } else { Device::new(Box::new(pipe.clone())).map(|d| Some(Box::new(d) as Box<dyn devices::Cooler>)) },
-            move |_| kraken::lianli::Hub::new(Box::new(hub.clone()), DEMO_HUB).map(|h| Some(Box::new(h) as Box<dyn devices::FanHub>)), sim::cpu, monitor.clone(), tell_worker)
+        let hub = halcyon::lianli::SimHub::default();
+        let core = halcyon::commander::SimCore::default();
+        Worker::start(move || if let Some(about) = devices::demo_cooler() { halcyon::commander::Core::new(Box::new(core.clone()), about).map(|d| Some(Box::new(d) as Box<dyn devices::Cooler>)) }
+            else if no_kraken { Ok(None) } else { Device::new(Box::new(pipe.clone())).map(|d| Some(Box::new(d) as Box<dyn devices::Cooler>)) },
+            move |_| halcyon::lianli::Hub::new(Box::new(hub.clone()), DEMO_HUB).map(|h| Some(Box::new(h) as Box<dyn devices::FanHub>)), sim::cpu, monitor.clone(), tell_worker)
     } else {
         let mut sensor = cpu::Reader::new(cpu::SHARED_NAME);
         Worker::start(devices::open_cooler, devices::open_hub, move || sensor.read(), monitor.clone(), tell_worker)
@@ -387,6 +394,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
         Glow::start(move || sensor.read(), monitor.clone(), tell_glow)
     };
     let mut settings = Settings::load();
+    devices::choose_cooler(&settings.cooler);
     // Web pages need a browser, which the service cannot run: it shows the liquid temperature instead.
     if headless() && settings.screen == LcdKind::Web && !layout::is_designer(&settings.web) { settings.screen = LcdKind::Temperature; }
     let t = tell.clone();
@@ -398,7 +406,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
         Some(Audio::start(Box::new(sim.clone()), Box::new(sim), [None, None], tell_sound))
     } else { Some(Audio::start(Box::new(audio::Usb::default()), Box::new(audio::sounds::Windows), before, tell_sound)) };
     let mut app = App {
-        audio, sound: audio::State::default(), host, worker, deep, deep_link: Link::Searching, cooler: kraken::device::ABOUT, hubs: vec![], deep_detail: String::new(), glow, rgb: vec![], glow_state: vec![], counted: vec![], simulated: if demo { rgb::demo() } else { vec![] }, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
+        audio, sound: audio::State::default(), host, worker, deep, deep_link: Link::Searching, cooler: halcyon::device::ABOUT, offers: vec![], hubs: vec![], deep_detail: String::new(), glow, rgb: vec![], glow_state: vec![], counted: vec![], simulated: if demo { rgb::demo() } else { vec![] }, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, gpu: monitor, gpu_now: None, gpu_missing: 0, cpu_name: String::new(), cpu_load: None, memory: (0.0, 0), hub_fans: None, headset: false, cpu_times: (0, 0), history: History::default(),
         layouts: vec![], layout_now: String::new(), thumb_due: None, preview_deep: false, panel_window: None, panel_closed: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
@@ -445,7 +453,7 @@ fn open_window() {
         a.progress = None;
         a.win = Some(Win::new(a.place));
         let wide = a.preview_wide();
-        let on = !a.demo && kraken::util::autostart::is_on(&a.exe);
+        let on = !a.demo && halcyon::util::autostart::is_on(&a.exe);
         a.layouts = layout::kept();
         a.layout_now = std::fs::read_to_string(layout::layout_path()).map(|t| layout::shown_name(&t)).unwrap_or_default();
         a.thumb_due = Some(Instant::now() + SETTLE);
@@ -491,7 +499,7 @@ pub fn perform(act: Act) {
                 else if a.settings.show_tray && !a.settings.tray_hint_shown {
                     a.settings.tray_hint_shown = true;
                     a.settings.save();
-                    a.tray(1, Some(("Kraken Control is still running", "Click the tray icon for temperatures and profiles, right-click it to quit.")));
+                    a.tray(1, Some(("Halcyon Control is still running", "Click the tray icon for temperatures and profiles, right-click it to quit.")));
                 }
                 Act::None
             });
@@ -547,7 +555,7 @@ pub fn perform(act: Act) {
             if let Tile::Layout(n) = &t {
                 const YES_NO: u32 = 4 | 0x30;
                 const YES: i32 = 6;
-                if message(owner, &format!("Delete the layout \"{n}\"? This cannot be undone."), "Kraken Control", YES_NO) != YES { return; }
+                if message(owner, &format!("Delete the layout \"{n}\"? This cannot be undone."), "Halcyon Control", YES_NO) != YES { return; }
             }
             with_app(|a| { a.forget_tile(&t); Act::None });
         }
@@ -619,14 +627,14 @@ pub fn perform(act: Act) {
             match choice {
                 window::ProfileChoice::Use(i) => with_app(|a| { a.use_profile(i); Act::None }),
                 window::ProfileChoice::New => {
-                    if names.len() >= kraken::settings::MAX_PROFILES { message(owner, "There can be up to 10 profiles. Delete one to make room.", "Kraken Control", 0x40); return; }
+                    if names.len() >= halcyon::settings::MAX_PROFILES { message(owner, "There can be up to 10 profiles. Delete one to make room.", "Halcyon Control", 0x40); return; }
                     let Some(name) = prompt::ask(owner, "Save Profile", "Name for the fans, pump, lighting and screen as they are now:", &unused) else { return };
                     with_app(|a| { a.save_profile(&name); Act::None });
                 }
                 window::ProfileChoice::Update => with_app(|a| { a.save_profile(&active); Act::None }),
                 window::ProfileChoice::Rename => {
                     let Some(name) = prompt::ask(owner, "Rename Profile", "New name:", &active) else { return };
-                    if name != active && names.contains(&name) { message(owner, "A profile already has that name.", "Kraken Control", 0x30); return; }
+                    if name != active && names.contains(&name) { message(owner, "A profile already has that name.", "Halcyon Control", 0x30); return; }
                     with_app(|a| {
                         let s = &mut a.settings;
                         if let Some(i) = s.profile_index(&active) { s.profiles[i].name = name.clone(); }
@@ -642,7 +650,7 @@ pub fn perform(act: Act) {
                     const YES: i32 = 6;
                     let used = APP.with(|a| a.borrow().as_ref().map(|a| a.settings.rules.iter().filter(|r| r.target == Target::Profile(active.clone())).count())).unwrap_or(0);
                     let also = if used > 0 { format!("\n\nThe {used} app {} that switch to it will be removed too.", if used == 1 { "rule" } else { "rules" }) } else { String::new() };
-                    if message(owner, &format!("Delete the profile \"{active}\"?{also}"), "Kraken Control", YES_NO) != YES { return; }
+                    if message(owner, &format!("Delete the profile \"{active}\"?{also}"), "Halcyon Control", YES_NO) != YES { return; }
                     with_app(|a| {
                         let s = &mut a.settings;
                         s.profiles.retain(|p| p.name != active);
@@ -677,12 +685,12 @@ pub fn perform(act: Act) {
         }
         Act::RuleTarget(app) => {
             let Some((owner, at, profiles, saved)) = APP.with(|a| a.borrow().as_ref().and_then(|a| a.win.as_ref().map(|w| (w.hwnd, w.rules_button(), a.settings.profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), a.settings.saved.clone())))) else { return };
-            if profiles.is_empty() && saved.is_empty() { message(owner, "Save a profile, or show a GIF, image or video, to have something to switch to.", "Kraken Control", 0x40); return; }
+            if profiles.is_empty() && saved.is_empty() { message(owner, "Save a profile, or show a GIF, image or video, to have something to switch to.", "Halcyon Control", 0x40); return; }
             let Some(target) = window::target_menu(owner, at, &app, &profiles, &saved) else { return };
             with_app(|a| {
                 let s = &mut a.settings;
                 s.rules.retain(|r| !r.app.eq_ignore_ascii_case(&app));
-                if s.rules.len() < kraken::settings::MAX_RULES { s.rules.push(kraken::settings::Rule { app, target }); }
+                if s.rules.len() < halcyon::settings::MAX_RULES { s.rules.push(halcyon::settings::Rule { app, target }); }
                 a.save_soon();
                 a.arm_timers();
                 a.check_apps();
@@ -696,7 +704,7 @@ pub fn perform(act: Act) {
 /// Shows a window and gives it the focus, except in a second demo, which runs beside somebody's work.
 fn bring(h: H, how: i32) {
     const WITHOUT_FOCUS: i32 = 4;
-    let quiet = std::env::var_os("KRAKEN_DEMO_NAME").is_some() && std::env::args().any(|a| a == "--demo");
+    let quiet = std::env::var_os("HALCYON_DEMO_NAME").is_some() && std::env::args().any(|a| a == "--demo");
     unsafe { if quiet { ShowWindow(h, WITHOUT_FOCUS); } else { ShowWindow(h, how); SetForegroundWindow(h); } }
 }
 
@@ -760,7 +768,7 @@ impl App {
             let (all, rest) = (total.wrapping_sub(self.cpu_times.1), idle.wrapping_sub(self.cpu_times.0));
             if self.cpu_times.1 != 0 && all > 0 { self.cpu_load = Some((all.saturating_sub(rest) as f64 / all as f64).clamp(0.0, 1.0)); }
             self.cpu_times = (idle, total);
-            if self.cpu_name.is_empty() { self.cpu_name = short_chip(&kraken::sensor::cpu_name().1); }
+            if self.cpu_name.is_empty() { self.cpu_name = short_chip(&halcyon::sensor::cpu_name().1); }
             // A page that stands still sent its only picture before it was due.
             if self.settings.screen == LcdKind::Web && self.win.is_some() && self.thumb_due.is_some_and(|t| Instant::now() >= t) { web::picture_again(); }
             let note = self.cpu_note().is_some();
@@ -898,9 +906,27 @@ impl App {
 
     fn look_for_devices(&mut self) {
         // A file in the demo's folder stands for pulling the simulated hub's plug.
-        self.hubs = if !self.demo { devices::hubs() } else if folder().join("unplug-hub").exists() { vec![] } else { kraken::lianli::about(DEMO_HUB).into_iter().collect() };
+        self.hubs = if !self.demo { devices::hubs() } else if folder().join("unplug-hub").exists() { vec![] } else { halcyon::lianli::about(DEMO_HUB).into_iter().collect() };
+        // And another one for plugging in a cooler that has to be turned on.
+        self.offers = if !self.demo { devices::offers(&halcyon::hid::plugged()) } else if folder().join("other-cooler").exists() { devices::offers(&[(0x1B1C, 0x0C1C)]) } else { vec![] };
+        if let Some(o) = self.offer_used().filter(|_| self.link != Link::Connected) { self.cooler = self.offers[o].about.clone(); }
         self.rgb = if self.demo { self.simulated.iter().map(|s| s.0.clone()).collect() } else { rgb::plugged() };
-        self.headset = self.demo || kraken::hid::find(audio::barracuda::VENDOR).iter().any(audio::barracuda::is_receiver);
+        self.headset = self.demo || halcyon::hid::find(audio::barracuda::VENDOR).iter().any(audio::barracuda::is_receiver);
+    }
+
+    /// The cooler that was turned on, by its place in `offers`, if it is plugged in.
+    pub fn offer_used(&self) -> Option<usize> { self.offers.iter().position(|o| o.id == self.settings.cooler) }
+
+    /// Runs another cooler, by its USB ids, or a Kraken Elite V2 when that is empty.
+    pub fn run_cooler(&mut self, id: &str) {
+        log(&format!("Cooler: {}", if id.is_empty() { "Kraken Elite V2" } else { id }));
+        self.settings.cooler = id.into();
+        devices::choose_cooler(id);
+        self.cooler = self.offer_used().map_or(halcyon::device::ABOUT, |i| self.offers[i].about.clone());
+        (self.link, self.link_detail, self.status, self.lights) = (Link::Searching, String::new(), None, None);
+        self.worker.change_cooler();
+        self.save_soon();
+        self.redraw();
     }
 
     /// The LT360 Vision is connected and the Kraken is not.
@@ -916,7 +942,7 @@ impl App {
     }
 
     /// Pictures of the web page go to both screens.
-    fn frames(&self) -> kraken::worker::Frames { self.worker.frames().with(self.deep.pages()) }
+    fn frames(&self) -> halcyon::worker::Frames { self.worker.frames().with(self.deep.pages()) }
 
     pub fn brightness(&self) -> i32 { if self.settings.brightness >= 0 { self.settings.brightness } else { self.panel.0 } }
     pub fn turns(&self) -> i32 { if self.settings.orientation >= 0 { self.settings.orientation } else { self.panel.1 } }
@@ -997,7 +1023,7 @@ impl App {
         let s = &mut self.settings;
         match s.profile_index(name) {
             Some(i) => s.profiles[i].look = look,
-            None if s.profiles.len() < kraken::settings::MAX_PROFILES => s.profiles.push(kraken::settings::Profile { name: name.to_string(), look }),
+            None if s.profiles.len() < halcyon::settings::MAX_PROFILES => s.profiles.push(halcyon::settings::Profile { name: name.to_string(), look }),
             None => return,
         }
         s.profile = name.to_string();
@@ -1131,7 +1157,7 @@ impl App {
         let mut t = [0u16; 8];
         unsafe { GetLocalTime(&mut t) };
         if !s.night.covers(t[4] as u32) { return None; }
-        Some(if s.night.mode == NightMode::Dim { kraken::settings::DIM.min(self.brightness()) } else { 0 })
+        Some(if s.night.mode == NightMode::Dim { halcyon::settings::DIM.min(self.brightness()) } else { 0 })
     }
 
     pub fn check_schedule(&mut self) {
@@ -1190,7 +1216,7 @@ impl App {
         d.callback = TRAY;
         d.icon = self.tray_icon;
         let put = |to: &mut [u16], s: &str| for (a, b) in to.iter_mut().zip(wide(s)) { *a = b; };
-        put(&mut d.tip, "Kraken Control");
+        put(&mut d.tip, "Halcyon Control");
         if let Some((title, text)) = hint {
             put(&mut d.title, title);
             put(&mut d.info, text);
@@ -1338,7 +1364,7 @@ impl App {
                     self.switching = false;
                     (self.settings.screen, self.settings.media, self.settings.area) = (kind, path.clone(), area);
                     let fill = self.settings.fill;
-                    self.settings.remember(kraken::settings::Saved { path, fill, area });
+                    self.settings.remember(halcyon::settings::Saved { path, fill, area });
                     self.settings.save();
                     self.show_stored();
                     self.deep_sync();
@@ -1378,7 +1404,7 @@ impl App {
                 Msg::Update(tag) => if tag != self.settings.update_skipped && self.settings.check_updates {
                     if self.win.is_none() && self.settings.show_tray && !self.update_told {
                         self.update_told = true;
-                        self.tray(1, Some((&format!("Kraken Control {} is out", tag.trim_start_matches('v')), "Open Kraken Control to get it.")));
+                        self.tray(1, Some((&format!("Halcyon Control {} is out", tag.trim_start_matches('v')), "Open Halcyon Control to get it.")));
                     }
                     self.update = Some(tag);
                     self.redraw();

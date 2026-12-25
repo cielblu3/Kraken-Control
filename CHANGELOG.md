@@ -2,6 +2,11 @@
 
 ## 4.0.0
 
+- **Kraken Control is now Halcyon Control**, with a new icon, as it no longer belongs to one maker's cooler. The setup replaces Kraken Control and its service. Your settings, profiles and layouts are copied when the new app first starts, and the old ones stay where they were. Pin the app to the taskbar again if you had it there.
+- **More coolers, not tested on real ones yet:** Corsair Commander Core and ST, and the pump and fans of the NZXT Kraken X42 to X73, Z53 to Z73, 2023, Elite 2023 and Plus 2024. Each is left alone until you check **Run This Cooler** on the **Devices** page.
+- **The Corsair Commander Core XT** can run the fans, as a Lian Li hub does. Not tested yet either.
+- **Windows Dynamic Lighting devices:** lights of any maker that follow the HID LampArray standard. Not tested yet.
+- Your own web pages get the readings as `window.halcyonControl.data` and `halcyoncontrol-data`. The old names still work.
 - **The app no longer goes by the maker of a device:** every driver now says what its device can do, and the worker, the settings and the pages follow that.
 - **The sidebar only shows pages your devices have something for:** no Screen page without a screen, no Cooling page without a pump or fans.
 - **Devices has a page of its own.** A new device is marked, and left alone until you turn it on there or choose **Leave Off**. Each one says whether its driver is Confirmed, Reported Working or Not Tested Yet.

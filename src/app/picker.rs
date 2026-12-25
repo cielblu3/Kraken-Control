@@ -1,11 +1,11 @@
 //! The "Position and Size" window: the screen stays put, and the picture moves and resizes behind it.
 
 use crate::{Msg, Tell};
-use kraken::area::{Area, Placement};
-use kraken::media::MediaFile;
-use kraken::paint::{rc, Align, Rc};
-use kraken::ui::*;
-use kraken::win::*;
+use halcyon::area::{Area, Placement};
+use halcyon::media::MediaFile;
+use halcyon::paint::{rc, Align, Rc};
+use halcyon::ui::*;
+use halcyon::win::*;
 use std::cell::RefCell;
 
 struct Picker {
@@ -43,7 +43,7 @@ const USE: u32 = 7;
 
 pub fn open(owner: H, media: MediaFile, start: Area, shape: Option<(usize, usize)>, tell: Tell) {
     const DIALOG: u32 = 0x80C80000;
-    let hwnd = create_window("KrakenControlArea", "Position and Size", picker_proc, DIALOG, SIZE, owner);
+    let hwnd = create_window("HalcyonControlArea", "Position and Size", picker_proc, DIALOG, SIZE, owner);
     let mut ui = Ui::new(display_scale());
     let mut r = RECT::default();
     unsafe { GetClientRect(hwnd, &mut r) };
@@ -114,10 +114,10 @@ impl Picker {
         }
 
         let y = canvas.bottom() + 14.0;
-        u.label(rc(20.0, y, 60.0, 32.0), "Size", kraken::paint::Font::Normal, MUTED, Align::Left);
+        u.label(rc(20.0, y, 60.0, 32.0), "Size", halcyon::paint::Font::Normal, MUTED, Align::Left);
         let mut pct = e.percent().clamp(10, 400);
         if u.slider(SLIDER, rc(80.0, y, 300.0, 32.0), 10, 400, 10, &mut pct) { e.set_percent(pct); }
-        u.label(rc(390.0, y, 70.0, 32.0), &format!("{}%", e.percent()), kraken::paint::Font::Normal, TEXT, Align::Right);
+        u.label(rc(390.0, y, 70.0, 32.0), &format!("{}%", e.percent()), halcyon::paint::Font::Normal, TEXT, Align::Right);
 
         let y = y + 44.0;
         if u.button(FILL, rc(20.0, y, 60.0, 34.0), "Fill", Some(RAISED)) { e.fill(); }

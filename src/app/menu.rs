@@ -1,10 +1,10 @@
 //! Drop-down menus drawn like the rest of the app and like the LCD Designer's, in place of Windows' own:
 //! a dark rounded panel with a light edge, the chosen item checked in the accent color, the one under the mouse lit.
 
-use kraken::paint::{rc, Align, Canvas, Font, Rc};
-use kraken::ui::{display_scale, ACCENT, CHOSEN, MUTED, TEXT, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP};
-use kraken::util::wide;
-use kraken::win::*;
+use halcyon::paint::{rc, Align, Canvas, Font, Rc};
+use halcyon::ui::{display_scale, ACCENT, CHOSEN, MUTED, TEXT, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP};
+use halcyon::util::wide;
+use halcyon::win::*;
 use std::cell::{Cell, RefCell};
 
 const PANEL: u32 = 0x1C2026;
@@ -243,7 +243,7 @@ fn open(owner: H, entries: Vec<Entry>, anchor: RECT, beside: bool, from: usize) 
     top = top.clamp(work.t, (work.b - h).max(work.t));
     c.resize(w, h);
     let hwnd = unsafe {
-        let class = wide("KrakenControlMenu");
+        let class = wide("HalcyonControlMenu");
         let inst = GetModuleHandleW(std::ptr::null());
         const DROP_SHADOW: u32 = 0x20000;
         const ARROW_CURSOR: usize = 32512;

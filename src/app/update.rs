@@ -2,9 +2,10 @@
 //! the window says so and links to the release.
 
 use crate::{Msg, Tell};
-use kraken::util::{last_error, log, newer, wide};
-use kraken::win::*;
+use halcyon::util::{last_error, log, newer, wide};
+use halcyon::win::*;
 
+/// The name from before 4.0. GitHub leads it on to the new one, so it works before and after the page is renamed.
 pub const REPO: &str = "cielblu3/Kraken-Control";
 
 /// The page of a release.
@@ -14,12 +15,12 @@ pub fn page(tag: &str) -> String { format!("https://github.com/{REPO}/releases/t
 pub fn check(tell: Tell) {
     let _ = std::thread::Builder::new().name("Update check".into()).stack_size(256 * 1024).spawn(move || {
         // An alpha also hears of newer alphas; a release only of releases.
-        let alpha = kraken::VERSION.contains('-');
+        let alpha = halcyon::VERSION.contains('-');
         let path = if alpha { format!("/repos/{REPO}/releases?per_page=5") } else { format!("/repos/{REPO}/releases/latest") };
         match get("api.github.com", &path) {
             Ok(body) => {
                 let tag = first_text(&body, "tag_name").unwrap_or_default();
-                if !tag.is_empty() && newer(&tag, kraken::VERSION) { log(&format!("Update check: {tag} is out")); tell.send(Msg::Update(tag)); }
+                if !tag.is_empty() && newer(&tag, halcyon::VERSION) { log(&format!("Update check: {tag} is out")); tell.send(Msg::Update(tag)); }
             }
             Err(e) => log(&format!("Update check: {e}")),
         }
@@ -40,7 +41,7 @@ fn get(server: &str, path: &str) -> Result<String, String> {
     const STATUS_NUMBER: u32 = 19 | 0x2000_0000;
     let fail = |what: &str| format!("{what} failed ({})", last_error());
     unsafe {
-        let session = WinHttpOpen(wide(&format!("KrakenControl/{}", kraken::VERSION)).as_ptr(), AUTOMATIC_PROXY, std::ptr::null(), std::ptr::null(), 0);
+        let session = WinHttpOpen(wide(&format!("HalcyonControl/{}", halcyon::VERSION)).as_ptr(), AUTOMATIC_PROXY, std::ptr::null(), std::ptr::null(), 0);
         if session == 0 { return Err(fail("Opening WinHTTP")); }
         WinHttpSetTimeouts(session, 10_000, 10_000, 10_000, 15_000);
         let connection = WinHttpConnect(session, wide(server).as_ptr(), 443, 0);
@@ -87,5 +88,13 @@ mod tests {
     fn reads_tag() {
         assert_eq!(super::first_text(r#"[{"url":"x","tag_name" : "v2.6.0","name":"a"}]"#, "tag_name").as_deref(), Some("v2.6.0"));
         assert_eq!(super::first_text("{}", "tag_name"), None);
+    }
+
+    /// Needs the internet: a page on GitHub that was renamed long ago is still found by its old name.
+    #[test]
+    #[ignore]
+    fn follows_a_renamed_page() {
+        let body = super::get("api.github.com", "/repos/facebook/jest/releases/latest").unwrap();
+        assert!(body.contains("github.com/jestjs/jest/") && super::first_text(&body, "tag_name").is_some());
     }
 }

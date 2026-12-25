@@ -1,4 +1,4 @@
-//! Kraken Control's LCD layouts, drawn without a browser: the format (model), fonts, and drawing.
+//! Halcyon Control's LCD layouts, drawn without a browser: the format (model), fonts, and drawing.
 //! Nothing here depends on Windows, so the same code can draw layouts on Linux.
 
 pub mod draw;

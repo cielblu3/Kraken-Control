@@ -34,9 +34,9 @@ pub(crate) fn interface_paths(class: &GUID) -> Vec<String> {
     out
 }
 
-/// The Kraken, ready to use. None when it is not connected.
-pub fn open_kraken() -> Result<Option<Box<dyn crate::devices::Cooler>>, String> {
-    Ok(match Usb::open()? { Some(u) => Some(Box::new(crate::device::Device::new(Box::new(u))?)), None => None })
+/// A Kraken, ready to use. None when it is not connected.
+pub fn open_kraken(m: &'static crate::device::Model) -> Result<Option<Box<dyn crate::devices::Cooler>>, String> {
+    Ok(match Usb::open(m)? { Some(u) => Some(Box::new(crate::device::Device::of(Box::new(u), m)?)), None => None })
 }
 
 /// HID interface paths of all NZXT devices.
@@ -69,12 +69,13 @@ impl Drop for Usb { fn drop(&mut self) { unsafe { CloseHandle(self.hid); CloseHa
 
 impl Usb {
     /// Opens the cooler. None when it is not connected.
-    pub fn open() -> Result<Option<Usb>, String> {
+    pub fn open(m: &crate::device::Model) -> Result<Option<Usb>, String> {
         let mut problem = None;
         for path in find_nzxt() {
-            if !path.to_lowercase().contains(&format!("pid_{PRODUCT:04x}")) { continue; }
+            if !path.to_lowercase().contains(&format!("pid_{:04x}", m.product)) { continue; }
             match Self::open_hid(&path) {
                 Ok(mut u) => {
+                    if m.about.screen.is_none() { u.bulk = Err("No screen is run from here.".into()); return Ok(Some(u)); }
                     u.bulk = Bulk::open();
                     if let Err(e) = &u.bulk { log(&format!("LCD upload unavailable: {e}")); }
                     return Ok(Some(u));

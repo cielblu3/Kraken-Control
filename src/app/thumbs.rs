@@ -2,10 +2,10 @@
 //! kilobytes, so opening the window does not read whole GIFs again.
 
 use crate::{Msg, Tell};
-use kraken::area::Area;
-use kraken::media::MediaFile;
-use kraken::paint::small_colors;
-use kraken::util::folder;
+use halcyon::area::Area;
+use halcyon::media::MediaFile;
+use halcyon::paint::small_colors;
+use halcyon::util::folder;
 use std::path::{Path, PathBuf};
 
 /// Across a tile's picture, in window units.
@@ -33,7 +33,7 @@ pub fn make(m: &MediaFile, key: &str, px: usize, tell: &Tell) {
     if px == 0 { return; }
     let mut out = vec![];
     // A video often starts black.
-    let frame = if m.frames() > 1 && kraken::video::is_video(Path::new(key)) { m.frames() / 5 } else { 0 };
+    let frame = if m.frames() > 1 && halcyon::video::is_video(Path::new(key)) { m.frames() / 5 } else { 0 };
     m.render(frame, px, Area::FILLED, 0, &mut out);
     let small = small_colors(&out, px);
     let bytes: Vec<u8> = small.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -55,7 +55,7 @@ pub fn fill(pictures: Vec<String>, others: Vec<String>, px: usize, tell: Tell) {
             if !Path::new(key).is_file() { gone.push(key.clone()); continue; }
             keep.push(file(key, px));
             if let Some(t) = load(key, px) { tell.send(Msg::Thumb(key.clone(), t)); continue; }
-            if kraken::video::is_video(Path::new(key)) { continue; }
+            if halcyon::video::is_video(Path::new(key)) { continue; }
             if let Ok(m) = MediaFile::open(Path::new(key)) { make(&m, key, px, &tell); }
         }
         if !gone.is_empty() { tell.send(Msg::Gone(gone)); }
