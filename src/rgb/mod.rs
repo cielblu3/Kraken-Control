@@ -8,6 +8,7 @@
 //!
 //! Finding devices only reads the list Windows keeps. A device is opened once its lights are run from here.
 
+pub mod aura;
 pub mod corsair;
 pub mod lamparray;
 pub mod nzxt;
@@ -27,7 +28,7 @@ use std::sync::Mutex;
 pub const DRAWN: usize = 24;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Maker { Keychron, Sapphire, Razer(&'static razer::Model), Corsair(&'static corsair::Model), Nzxt(&'static nzxt::Model), Memory, OpenRgb(&'static openrgb::Model), LampArray }
+pub enum Maker { Keychron, Sapphire, Razer(&'static razer::Model), Corsair(&'static corsair::Model), Nzxt(&'static nzxt::Model), Memory, OpenRgb(&'static openrgb::Model), LampArray, Aura }
 
 /// A device that is plugged in.
 #[derive(Clone, PartialEq, Debug)]
@@ -103,7 +104,7 @@ impl Device {
     pub fn counted(&self) -> usize { if let Maker::Corsair(m) = self.maker { m.channels } else { 0 } }
 
     /// The maker's program, which has to be closed.
-    pub fn rival(&self) -> &'static str { match self.maker { Maker::Keychron => "Keychron Launcher", Maker::Sapphire => "Sapphire TriXX", Maker::Razer(_) => "Razer Synapse", Maker::Corsair(_) | Maker::Memory => "Corsair iCUE", Maker::Nzxt(_) => "NZXT CAM", Maker::OpenRgb(m) => m.rival(), Maker::LampArray => "the maker's lighting program" } }
+    pub fn rival(&self) -> &'static str { match self.maker { Maker::Keychron => "Keychron Launcher", Maker::Sapphire => "Sapphire TriXX", Maker::Razer(_) => "Razer Synapse", Maker::Corsair(_) | Maker::Memory => "Corsair iCUE", Maker::Nzxt(_) => "NZXT CAM", Maker::OpenRgb(m) => m.rival(), Maker::LampArray => "the maker's lighting program", Maker::Aura => "ASUS Armoury Crate" } }
 
     /// What to know before running its lights from here, or while they are.
     pub fn advice(&self, on: bool) -> String {
@@ -117,6 +118,11 @@ impl Device {
         if self.maker == Maker::Memory {
             return "Close Corsair iCUE and other lighting programs first. The lights share a bus with the chips that hold the memory's settings. \
                 The app never uses those chips' addresses, but some PCs had trouble starting after other lighting programs used that bus. Goes through the Halcyon Control Service, and saves nothing in the memory.".into();
+        }
+        if self.maker == Maker::Aura {
+            const PANEL: &str = "On a board with a Polymo panel, the panel went dark while its headers were run from here, until the PC was shut down and started again.";
+            return if on { format!("Runs the addressable RGB headers only. A header is left alone while it has 0 LEDs. {PANEL}") }
+                else { format!("Runs the addressable RGB headers of the motherboard, not the lights on the board itself. {PANEL} Close ASUS Armoury Crate first. The app saves nothing on the board.") };
         }
         if let (Maker::LampArray, false) = (self.maker, on) {
             return "Follows the standard behind Windows' Dynamic Lighting. First turn off Use Dynamic Lighting on My Devices in Windows Settings > Personalization > Dynamic Lighting, and close the maker's lighting program. Unchecked, the device goes back to its own lighting.".into();
@@ -136,6 +142,7 @@ fn known(vendor: u32, f: &Found) -> Option<Device> {
         razer::VENDOR => Maker::Razer(razer::model(f)?),
         corsair::VENDOR => Maker::Corsair(corsair::model(f.product)?),
         nzxt::VENDOR => Maker::Nzxt(nzxt::model(f.product)?),
+        aura::VENDOR if aura::takes(f) => Maker::Aura,
         _ => return None,
     };
     Some(Device { id: usb_id(vendor, f.product), name: openrgb::listed(vendor, f.product).or_else(|| f.called()).unwrap_or_else(|| unnamed(vendor, f.product)), maker })
@@ -170,7 +177,7 @@ pub fn for_windows(hid: &[Found], known: &[Device]) -> Vec<Device> {
 fn there(vendor: u32, product: u32) -> bool { crate::usb::plugged().contains(&(vendor, product)) || crate::hid::plugged().contains(&(vendor, product)) }
 
 fn interfaces() -> Vec<(Device, String)> {
-    [razer::VENDOR, corsair::VENDOR, nzxt::VENDOR].into_iter().flat_map(|v| crate::hid::find(v).into_iter().filter_map(move |f| Some((known(v, &f)?, f.path)))).collect()
+    [razer::VENDOR, corsair::VENDOR, nzxt::VENDOR, aura::VENDOR].into_iter().flat_map(|v| crate::hid::find(v).into_iter().filter_map(move |f| Some((known(v, &f)?, f.path)))).collect()
 }
 
 /// The devices plugged in now that a driver knows. The keyboard and the graphics card come first.
@@ -227,6 +234,7 @@ pub fn start(d: &Device, pipe: Box<dyn Reports>, leds: &[usize]) -> Result<Box<d
         Maker::Razer(m) => razer::Razer::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
         Maker::Corsair(m) => corsair::Node::new(pipe, m, leds).map(|x| Drawn::boxed(d, Box::new(x))),
         Maker::Nzxt(m) => nzxt::Hue::new(pipe, m).map(|x| Drawn::boxed(d, Box::new(x))),
+        Maker::Aura => aura::Board::new(pipe, leds).map(|x| Drawn::boxed(d, Box::new(x))),
         Maker::Memory | Maker::Keychron | Maker::Sapphire | Maker::OpenRgb(_) | Maker::LampArray => return Err("These lights are not reached this way.".into()),
     };
     if let Err(e) = &r { note(&d.id, e); }

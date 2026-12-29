@@ -33,12 +33,9 @@ const RED: u16 = 0x51;
 const FLAGS: u16 = 0x55;
 const AUTONOMOUS: u16 = 0x71;
 
-/// Motherboards of ASUS. Lights run from here kept them from their own effects until the PC was started again.
-fn left_out(f: &Found) -> bool { f.vendor == 0x0B05 && f.name.to_uppercase().contains("AURA") }
-
 /// The name of a device that has such lights here.
 pub fn name(f: &Found) -> Option<String> {
-    if f.usage != USAGE || left_out(f) || super::openrgb::ours(f.vendor, f.product) { return None; }
+    if f.usage != USAGE || super::openrgb::ours(f.vendor, f.product) { return None; }
     // Lists show the first word as the maker.
     Some(match f.called().unwrap_or_default() { n if n.is_empty() => "Dynamic Lighting Device".into(), n if !n.contains(' ') => format!("{n} Lights"), n => n })
 }

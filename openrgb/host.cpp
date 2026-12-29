@@ -78,8 +78,8 @@ static const struct { const char* name; int vid; int pid; const char* shown; } S
 };
 
 /*---------------------------------------------------------*\
-| Never touched: ASUS motherboards, whose other lights went |
-| out, and the cooler this app runs itself                  |
+| Not with these drivers: ASUS motherboards, as the app     |
+| runs only their headers, and the cooler it runs itself    |
 \*---------------------------------------------------------*/
 static bool barred(const std::string& name, int vid, int pid)
 {

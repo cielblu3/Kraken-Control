@@ -1783,7 +1783,7 @@ fn openrgb_knows_its_devices() {
     assert!(openrgb::listed(0x3434, 0x0913).is_none() && openrgb::listed(0x1E71, 0x3012).is_none(), "a name for all of a maker's is not one");
     assert_eq!(one(f(0x046D, 0xC123, 1, (0xFF00, 2), "Some New Mouse")).unwrap(), ("046d:c123".into(), "Some New Mouse".into(), Group::Desk));
     assert_eq!(one(f(0x046D, 0xC123, 0, (1, 2), "Some New Mouse")), None);
-    // Never: ASUS motherboards, the Kraken Elite V2, and the hubs this app runs itself.
+    // Not with these drivers: ASUS motherboards, whose headers the app runs itself, the Kraken Elite V2, and the hubs this app runs itself.
     for m in openrgb::models().iter().filter(|m| m.vendor == 0x0B05) { assert!(!m.name.contains("Motherboard") && !m.name.contains("Addressable"), "{}", m.name); }
     for (v, p) in [(0x1E71, 0x3012), (0x0CF2, 0xA102), (0x0CF2, 0x7750)] {
         for mi in 0..3 { for usage in [(0xFF72, 0xA1), (0xFF00, 1), (1, 6)] { assert_eq!(one(f(v, p, mi, usage, "")), None); } }
@@ -1861,6 +1861,81 @@ fn backdrop_shows_through() {
     for p in (0..0x1000000u32).step_by(4099) { let q = through(p); for s in [0, 8, 16] { assert!(q >> s & 255 <= q >> 24, "{p:06x} {q:08x}"); } }
 }
 
+/// Stands in for the light controller of an ASUS motherboard: the one of a ROG Crosshair X870E Dark Hero with its panel, or an older one.
+#[derive(Clone, Default)]
+struct SimAura(Arc<Mutex<AuraState>>);
+#[derive(Default)]
+struct AuraState { panel: bool, sent: Vec<Vec<u8>>, answers: std::collections::VecDeque<Vec<u8>>, channel: u8 }
+impl crate::hid::Reports for SimAura {
+    fn write(&mut self, r: &[u8]) -> Result<(), String> {
+        assert!(r.len() == 65 && r[0] == 0xEC);
+        let mut s = self.0.lock().unwrap();
+        s.sent.push(r.to_vec());
+        let mut a = vec![0u8; 65];
+        a[0] = 0xEC;
+        match r[1] {
+            0x82 => { a[1] = 0x02; a[2..17].copy_from_slice(b"AULA3-AR32-0304"); }
+            0xB0 if s.panel => {
+                a[1] = 0x30;
+                a[4..7].copy_from_slice(&[0x10, 0x1F, 5]);
+                for (i, h) in [[1, 0, 0, 0x78], [1, 0, 0, 0x78], [1, 0, 0, 0x78], [1, 0x83, 10, 15], [1, 5, 0, 0x30]].iter().enumerate() { a[7 + 6 * i..11 + 6 * i].copy_from_slice(h); }
+            }
+            0xB0 => { a[1] = 0x30; a[6] = 3; a[4 + 0x1B] = 7; }
+            0x31 => { s.channel = r[2]; return Ok(()); }
+            0xB1 => {
+                let kinds: &[u8] = if s.panel { &[0x20, 0x21, 0x22, 0x24, 0x23] } else { &[0x10, 0x11, 0x12, 0x20, 0x21, 0x22] };
+                (a[1], a[2], a[3]) = (0x31, s.channel, kinds.get(s.channel as usize).copied().unwrap_or(0));
+            }
+            _ => return Ok(()),
+        }
+        s.answers.push_back(a);
+        Ok(())
+    }
+    fn read(&mut self, _: u32) -> Result<Option<Vec<u8>>, String> { Ok(self.0.lock().unwrap().answers.pop_front()) }
+    fn flush(&mut self) { self.0.lock().unwrap().answers.clear(); }
+}
+
+#[test]
+fn asus_boards_are_listed_and_only_their_headers_run() {
+    use crate::hid::Found;
+    use crate::rgb::{aura, start, Device, Maker};
+    let f = |vendor, product, usage| Found { path: String::new(), vendor, product, usage, name: "AURA LED Controller".into() };
+    assert!(aura::takes(&f(0x0B05, 0x1BED, (0xFF72, 0xA1))) && aura::takes(&f(0x0B05, 0x19AF, (0xFF72, 0xA1))));
+    assert!(!aura::takes(&f(0x0B05, 0x19AF, (0x59, 1))) && !aura::takes(&f(0x0B05, 0x1B7C, (12, 1))) && !aura::takes(&f(0x1532, 0x1BED, (0xFF72, 0xA1))));
+    let d = Device { id: "0b05:1bed".into(), name: "AURA LED Controller".into(), maker: Maker::Aura };
+    assert!(d.trust() == crate::devices::Trust::Untested && d.group() == crate::rgb::Group::Inside && d.advice(false).contains("Polymo") && d.advice(true).contains("Polymo"));
+    let lights = |v: &[Vec<u8>]| v.iter().filter(|r| [0x35, 0x40, 0x52].contains(&r[1])).cloned().collect::<Vec<_>>();
+    let solid = |c| Light { mode: Mode::Solid, colors: vec![c], ..Default::default() };
+
+    // Without a number of LEDs, nothing on the board is changed.
+    let sim = SimAura::default();
+    sim.0.lock().unwrap().panel = true;
+    let mut l = start(&d, Box::new(sim.clone()), &[]).unwrap();
+    assert_eq!(l.info().counted.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Header 1", "Header 2", "Header 3"]);
+    l.show(&solid(0xFF), 0.0, None, false).unwrap();
+    l.show(&solid(0xFF), 0.0, None, true).unwrap();
+    assert!(lights(&sim.0.lock().unwrap().sent).is_empty());
+
+    // Of the channels, only that of the counted header is taken, never the panel's (3 and 4).
+    let mut l = start(&d, Box::new(sim.clone()), &[0, 25, 0]).unwrap();
+    l.show(&solid(0x102030), 0.0, None, false).unwrap();
+    let v = lights(&std::mem::take(&mut sim.0.lock().unwrap().sent));
+    assert_eq!(v[0][..6], [0xEC, 0x35, 1, 0, 0, 0xFF]);
+    assert!(v[1..].iter().all(|r| r[1] == 0x40 && r[2] & 0x0F == 1), "colors for header 2 only");
+    assert_eq!((v.len(), v[1][3..8].to_vec(), v[6][2], v[2][5 + 3 * 5]), (7, vec![0, 20, 0x10, 0x20, 0x30], 0x81, 0), "dark beyond the end");
+    l.show(&solid(0x102030), 1.0, None, false).unwrap();
+    assert!(lights(&sim.0.lock().unwrap().sent).is_empty(), "the same picture is not sent twice");
+    l.show(&solid(0xFF), 1.0, None, false).unwrap();
+    assert_eq!(lights(&sim.0.lock().unwrap().sent).iter().map(|r| r[2..5].to_vec()).collect::<Vec<_>>(), [vec![1, 0, 20], vec![0x81, 20, 5]]);
+
+    // An older board needs a switch first, and its own lights have the first channels.
+    let sim = SimAura::default();
+    let mut l = start(&d, Box::new(sim.clone()), &[10, 0, 10]).unwrap();
+    l.show(&solid(0xFF), 0.0, None, false).unwrap();
+    let v = lights(&sim.0.lock().unwrap().sent);
+    assert_eq!(v.iter().filter(|r| r[1] != 0x40).map(|r| r[1..3].to_vec()).collect::<Vec<_>>(), [[0x52, 0x53], [0x35, 3], [0x35, 5]]);
+}
+
 #[test]
 fn standard_lights_of_any_maker() {
     use crate::hid::Found;
@@ -1872,7 +1947,7 @@ fn standard_lights_of_any_maker() {
         f(0x1234, 1, USAGE, "Acme  Glow Pad"), f(0x1234, 1, USAGE, "Acme Glow Pad"), f(0x1234, 2, (1, 6), "Acme Keyboard"), f(0x1234, 3, USAGE, "Glow"),
         f(0x1532, 0x221, USAGE, "Razer BlackWidow"), f(0x0B05, 0x19AF, USAGE, "AURA LED Controller"), f(0x1E71, 0x3012, USAGE, "NZXT Kraken"),
     ], &known);
-    assert_eq!(list.iter().map(|d| (d.id.as_str(), d.name.as_str())).collect::<Vec<_>>(), [("1234:0001", "Acme Glow Pad"), ("1234:0003", "Glow Lights")]);
+    assert_eq!(list.iter().map(|d| (d.id.as_str(), d.name.as_str())).collect::<Vec<_>>(), [("1234:0001", "Acme Glow Pad"), ("1234:0003", "Glow Lights"), ("0b05:19af", "AURA LED Controller")]);
 
     let sim = SimLamps::default();
     let mut l = SimLamp::Lamps(sim.clone()).open(&list[0], &[]).unwrap();
