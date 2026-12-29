@@ -33,7 +33,33 @@ pub fn ask(p: &mut dyn Reports, question: &[u8], ms: u64, answers: impl Fn(&[u8]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found { pub path: String, pub vendor: u32, pub product: u32, pub usage: (u16, u16), pub name: String }
 
+/// A name a device gives itself, fit to be read: "Some-Fan-Hub-v1.4" becomes "Some Fan Hub".
+pub fn tidy(name: &str) -> String {
+    let mut n = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((front, v)) = n.rsplit_once(['-', '_', ' ']) {
+        let number = v.strip_prefix(['v', 'V']).unwrap_or("");
+        if number.contains('.') && number.chars().all(|c| c.is_ascii_digit() || c == '.') { n = front.trim().into(); }
+    }
+    if !n.contains(' ') && n.matches(['-', '_']).count() > 1 { n = n.replace(['-', '_'], " "); }
+    n
+}
+
+/// The maker's name goes in front of a product's that says little by itself, such as "USB Receiver".
+pub fn with_maker(maker: &str, product: &str) -> String {
+    let first = maker.split_whitespace().next().unwrap_or("").to_lowercase();
+    let known = first.chars().any(|c| c.is_alphabetic()) && !product.to_lowercase().contains(&first);
+    if product.is_empty() || !known || tidy(product).split(' ').count() > 2 { product.into() } else { format!("{} {product}", maker.trim()) }
+}
+
+/// OpenRGB's name for a device. For one it does not list, what the device calls itself, or what Windows heard from it when it was plugged in.
+pub fn reported(vendor: u32, product: u32) -> Option<String> {
+    crate::rgb::openrgb::listed(vendor, product).or_else(|| look(|v| v == vendor).iter().filter(|f| f.product == product).find_map(|f| f.called())).or_else(|| crate::usb::described(vendor, product))
+}
+
 impl Found {
+    /// The name the device gives itself, if any.
+    pub fn called(&self) -> Option<String> { Some(tidy(&self.name)).filter(|n| !n.is_empty()) }
+
     /// The number of the USB interface, 0 when the device has only one.
     pub fn interface(&self) -> i32 { self.path.to_lowercase().split("mi_").nth(1).and_then(|n| i32::from_str_radix(n.get(..2)?, 16).ok()).unwrap_or(0) }
 }
@@ -72,6 +98,9 @@ pub fn look(wanted: impl Fn(u32) -> bool) -> Vec<Found> {
             if h == INVALID { return None; }
             let mut text = [0u16; 127];
             let name = if HidD_GetProductString(h, text.as_mut_ptr(), 254) != 0 { narrow(&text).trim().to_string() } else { String::new() };
+            let mut text = [0u16; 127];
+            let maker = if HidD_GetManufacturerString(h, text.as_mut_ptr(), 254) != 0 { narrow(&text) } else { String::new() };
+            let name = with_maker(&maker, &name);
             let c = caps(h);
             CloseHandle(h);
             c.map(|c| Found { path, vendor, product, usage: (c[1], c[0]), name })

@@ -363,6 +363,11 @@ on_demand! { "setupapi.dll";
     fn SetupDiDestroyDeviceInfoList(set: H) -> i32;
 }
 
+on_demand! { "cfgmgr32.dll";
+    fn CM_Locate_DevNodeW(node: *mut u32, id: *const u16, flags: u32) -> u32;
+    fn CM_Get_DevNode_PropertyW(node: u32, key: *const (GUID, u32), kind: *mut u32, buf: *mut u16, bytes: *mut u32, flags: u32) -> u32;
+}
+
 /// HIDP_CAPS: usage, usage page, input, output and feature report length, then counts.
 pub type HIDP_CAPS = [u16; 32];
 
@@ -393,6 +398,7 @@ on_demand! { "hid.dll";
     fn HidD_GetFeature(h: H, buf: *mut u8, len: u32) -> u8;
     fn HidD_GetInputReport(h: H, buf: *mut u8, len: u32) -> u8;
     fn HidD_GetProductString(h: H, buf: *mut u16, bytes: u32) -> u8;
+    fn HidD_GetManufacturerString(h: H, buf: *mut u16, bytes: u32) -> u8;
 }
 
 #[repr(C)]

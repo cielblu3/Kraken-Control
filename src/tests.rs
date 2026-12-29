@@ -1160,7 +1160,7 @@ fn keychron_over_its_receiver() {
     let s = || sim.state.lock().unwrap();
     s().wireless = true;
     let mut k = Keyboard::new(Box::new(sim.clone()), "Keychron Link".into(), 0xD030).unwrap();
-    assert_eq!(k.info(), Info { name: "Keychron V1 Max (2.4 GHz)".into(), leds: 81, paint: true, strips: vec![], counted: vec![], still: false });
+    assert_eq!(k.info(), Info { name: "Keychron Link (2.4 GHz)".into(), leds: 81, paint: true, strips: vec![], counted: vec![], still: false });
     let breathing = Light { mode: Mode::Breathing, colors: vec![0x0000FF], ..Default::default() };
     assert!(!k.moves(&breathing), "it breathes by itself");
     k.show(&breathing, 0.0, None, false).unwrap();
@@ -1525,11 +1525,13 @@ fn memory_is_found_in_the_pcs_list() {
         t
     };
     let table = [vec![0, 4, 0, 0, 0, 0], stick(16384, 0x22, "CMH32GX5M2B6000Z30"), stick(0, 2, "NO DIMM"), stick(16384, 0x1A, "CMK16GX4M2"), vec![127, 4, 0, 0, 0, 0]].concat();
-    assert_eq!(memory(&table), [("CMH32GX5M2B6000Z30".to_string(), "DDR5"), ("CMK16GX4M2".to_string(), "DDR4")]);
+    assert_eq!(memory(&table), [("Corsair".to_string(), "CMH32GX5M2B6000Z30".to_string(), "DDR5"), ("Corsair".to_string(), "CMK16GX4M2".to_string(), "DDR4")]);
     assert_eq!(memory(&table[..60]), []);
-    assert_eq!(lit("CMH32GX5M2B6000Z30", "DDR5").unwrap(), "Corsair Vengeance RGB DDR5");
-    assert!(lit("CMK32GX5M2B6000Z30", "DDR5").is_none(), "has no lights");
-    assert!(lit("", "").is_none() && lit("F5-6000J3038F16G", "DDR5").is_none());
+    assert!(lit("CMH32GX5M2B6000Z30", "DDR5"));
+    assert_eq!(crate::rgb::ram::label("Corsair", "CMH32GX5M2B6000Z30", "DDR5"), "Corsair DDR5 CMH32GX5M2B6000Z30");
+    assert_eq!(crate::rgb::ram::label("", "X", ""), "X");
+    assert!(!lit("CMK32GX5M2B6000Z30", "DDR5"), "has no lights");
+    assert!(!lit("", "") && !lit("F5-6000J3038F16G", "DDR5"));
 }
 
 #[test]
@@ -1717,7 +1719,7 @@ fn a_pc_without_a_cooler_shows_its_cpu() {
 /// A cooler of no maker in particular: a pump and fans, no screen and no lights.
 struct Plain(Arc<Mutex<Vec<(usize, i32)>>>);
 impl Cooler for Plain {
-    fn about(&self) -> About { About { name: "Some Plain Cooler", short: "Plain Cooler", family: "Plain", screen: None, pump: true, fans: true, keeps: true, trust: crate::devices::Trust::Untested } }
+    fn about(&self) -> About { About { name: "Some Plain Cooler", screen: None, pump: true, fans: true, keeps: true, trust: crate::devices::Trust::Untested } }
     fn detail(&self) -> String { "Firmware 7".into() }
     fn status(&mut self) -> Result<Status, String> { Ok(Status { liquid: 31.0, pump_rpm: 2000, ..Default::default() }) }
     fn set_curve(&mut self, ch: Channel, p: &[crate::curve::Point]) -> Result<(), String> { self.0.lock().unwrap().push((ch as usize, p[0].duty as i32)); Ok(()) }
@@ -1731,7 +1733,7 @@ fn a_cooler_without_screen_and_lights() {
     dir();
     let mut w = Worker::start(move || Ok(Some(Box::new(Plain(s.clone())) as Box<dyn Cooler>)), |_| Ok(None),
         || Reading { temp: Some(40.0), detail: "test".into(), power: None }, crate::gpu::Monitor::new(|| None),
-        move |e| n.lock().unwrap().push(match e { Event::Cooler(a) => a.short.to_string(), Event::Link(l, d) => format!("{l:?} {d}"), Event::ScreenDone(p) => format!("screen {p:?}"), Event::Status(s) => format!("liquid {}", s.liquid), _ => return }));
+        move |e| n.lock().unwrap().push(match e { Event::Cooler(a) => a.name.to_string(), Event::Link(l, d) => format!("{l:?} {d}"), Event::ScreenDone(p) => format!("screen {p:?}"), Event::Status(s) => format!("liquid {}", s.liquid), _ => return }));
     w.watch(true);
     w.set_speed(Channel::Pump, Plan { chip: None, liquid: vec![c(20, 70)] });
     w.set_speed(Channel::Fan, Plan { chip: None, liquid: vec![c(20, 40)] });
@@ -1740,7 +1742,7 @@ fn a_cooler_without_screen_and_lights() {
     sleep(2500);
     w.stop();
     let news = news.lock().unwrap().clone();
-    assert_eq!(news[..2], ["Plain Cooler".to_string(), "Connected Firmware 7".into()]);
+    assert_eq!(news[..2], ["Some Plain Cooler".to_string(), "Connected Firmware 7".into()]);
     assert!(news.iter().any(|n| n.contains("no screen")) && news.iter().any(|n| n == "liquid 31"), "{news:?}");
     assert!(!news.iter().any(|n| n.starts_with("Failed")), "a missing screen does not stop the pump: {news:?}");
     let sent = sent.lock().unwrap();
@@ -1748,6 +1750,24 @@ fn a_cooler_without_screen_and_lights() {
 }
 
 // ---- OpenRGB's drivers ---------------------------------------------------------
+
+#[test]
+fn devices_name_themselves() {
+    use crate::hid::{tidy, with_maker};
+    // What real ones say.
+    assert_eq!(tidy("LianLi-SL-infinity-v1.4"), "LianLi SL infinity");
+    for n in ["NZXT Kraken Elite V2", "Keychron V1 Max", "Razer Barracuda X", "Wi-Fi", "Pad v2", "G-Pro X", ""] { assert_eq!(tidy(n), n); }
+    assert_eq!(tidy("  Acme   Pad  V1.20 "), "Acme Pad");
+    assert_eq!(with_maker("Logitech", "USB Receiver"), "Logitech USB Receiver");
+    assert_eq!(with_maker("Razer Inc.", "Razer Orb"), "Razer Orb");
+    assert_eq!(with_maker("Some Chip Maker", "LianLi-SL-infinity-v1.4"), "LianLi-SL-infinity-v1.4");
+    for (maker, name) in [("", "Pad"), ("0000", "Pad"), ("Acme", "")] { assert_eq!(with_maker(maker, name), name); }
+    // Every device here gives a name or none, and none of it is an error.
+    for (v, p) in crate::usb::plugged() { if let Some(n) = crate::usb::described(v, p) { println!("{v:04x}:{p:04x} {n}"); } }
+    for f in crate::hid::all() { println!("{:04x}:{:04x} {:?} {:?}", f.vendor, f.product, f.name, f.called()); }
+    println!("{:?}", crate::gpu::cards().into_iter().map(crate::gpu::card_name).collect::<Vec<_>>());
+    println!("{:?}", crate::rgb::ram::installed().iter().map(|(m, p, k)| crate::rgb::ram::label(m, p, k)).collect::<Vec<_>>());
+}
 
 #[test]
 fn openrgb_knows_its_devices() {
@@ -1758,6 +1778,9 @@ fn openrgb_knows_its_devices() {
     let one = |f| for_openrgb(&[f], &[]).pop().map(|d| (d.id.clone(), d.name.clone(), d.group()));
     // A driver for one product, one for all of a maker's, and one that wants another interface.
     assert_eq!(one(f(0x046D, 0xC092, 1, (0xFF00, 2), "G102")).unwrap().0, "046d:c092");
+    assert_eq!(one(f(0x046D, 0xC539, 2, (0xFF00, 1), "USB Receiver")).unwrap().1, "Logitech Lightspeed Receiver", "OpenRGB's name comes first");
+    assert_eq!(crate::hid::reported(0x0CF2, 0xA102).unwrap(), "Lian Li Uni Hub - SL Infinity");
+    assert!(openrgb::listed(0x3434, 0x0913).is_none() && openrgb::listed(0x1E71, 0x3012).is_none(), "a name for all of a maker's is not one");
     assert_eq!(one(f(0x046D, 0xC123, 1, (0xFF00, 2), "Some New Mouse")).unwrap(), ("046d:c123".into(), "Some New Mouse".into(), Group::Desk));
     assert_eq!(one(f(0x046D, 0xC123, 0, (1, 2), "Some New Mouse")), None);
     // Never: ASUS motherboards, the Kraken Elite V2, and the hubs this app runs itself.

@@ -10,7 +10,7 @@ use crate::usb::VENDOR;
 use std::time::Instant;
 
 pub const PRODUCT: u32 = 0x170E;
-pub const ABOUT: About = About { name: "NZXT Kraken X42 / X52 / X62 / X72", short: "Kraken X2", family: "Kraken", screen: None, pump: true, fans: true, keeps: true, trust: Trust::Untested };
+pub const ABOUT: About = About { name: "NZXT Kraken X42 / X52 / X62 / X72", screen: None, pump: true, fans: true, keeps: true, trust: Trust::Untested };
 /// These pumps are not run slower than this, in percent.
 const LEAST_PUMP: i32 = 50;
 const HOTTEST: i32 = 60;

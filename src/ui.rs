@@ -442,7 +442,7 @@ impl Ui {
 
 /// The app's line drawings, on a grid of 24 by 24.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Icon { Home, Screen, Cooling, Lighting, Audio, Devices, Settings, Globe, Play, Picture, Layout, Power, More }
+pub enum Icon { Home, Screen, Cooling, Lighting, Audio, Devices, Settings, Globe, Play, Picture, Layout, Power, More, Info }
 
 impl Icon {
     fn lines(self) -> Vec<Vec<(f32, f32)>> {
@@ -478,6 +478,7 @@ impl Icon {
             Icon::Picture => vec![vec![(3.0, 5.0), (21.0, 5.0), (21.0, 19.0), (3.0, 19.0), (3.0, 5.0)], vec![(3.0, 16.0), (9.0, 10.5), (14.0, 15.5), (16.5, 13.0), (21.0, 17.0)], arc(16.0, 9.0, 1.4, 1.4, 0.0, 360.0)],
             Icon::Layout => vec![arc(12.0, 13.0, 8.0, 8.0, 150.0, 390.0), vec![(12.0, 13.0), (15.5, 8.5)]],
             Icon::Power => vec![vec![(12.0, 3.0), (12.0, 12.0)], arc(12.0, 12.5, 8.0, 8.0, -45.0, 225.0)],
+            Icon::Info => vec![arc(12.0, 12.0, 9.0, 9.0, 0.0, 360.0), vec![(12.0, 11.0), (12.0, 16.5)], vec![(12.0, 7.5), (12.0, 7.6)]],
             Icon::More => [6.0, 12.0, 18.0].iter().map(|&x| vec![(x, 12.0), (x + 0.1, 12.0)]).collect(),
         }
     }

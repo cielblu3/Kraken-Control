@@ -203,7 +203,7 @@ impl Run {
             let default = self.sounds.default_id(FLOWS[i]);
             match step(true, &list, default.as_deref(), &mut self.state.before[i], false) {
                 Step::Switch(id) => if let Err(e) = self.sounds.set_default(&id) { self.state.problem = Some(format!("The sound could not be switched. {e}")); },
-                Step::Wait if i == 0 => self.state.problem = Some("Windows does not list a Barracuda as a sound device.".into()),
+                Step::Wait if i == 0 => self.state.problem = Some("Windows does not list the headset as a sound device.".into()),
                 _ => {}
             }
         }

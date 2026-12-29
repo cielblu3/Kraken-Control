@@ -17,7 +17,7 @@ const GROUPS: u8 = 4;
 /// A pause after each command: others saw commands sent closer together get lost.
 const PAUSE: Duration = Duration::from_millis(20);
 
-/// The hubs known to speak this protocol, by product id.
+/// The hubs known to speak this protocol, by product id. Only the log has these names.
 pub fn name(product: u32) -> Option<&'static str> {
     Some(match product {
         0x7750 | 0xA100 => "UNI HUB SL",
@@ -230,7 +230,8 @@ pub fn plugged() -> Option<crate::devices::Hub> { find().iter().filter_map(|p| p
 
 /// What the app needs to know about a hub, by its product id.
 pub fn about(product: u32) -> Option<crate::devices::Hub> {
-    let name = format!("Lian Li {} Hub", name(product)?.trim_start_matches("UNI HUB "));
+    name(product)?;
+    let name = crate::hid::reported(VENDOR, product).unwrap_or("Fan Hub".into());
     Some(crate::devices::Hub { id: ID, name, maker: "Lian Li", rings: rings(product), fans: fans_per_group(product), modes: hub_modes(product), rival: "L-Connect", trust: if product == 0xA102 { crate::devices::Trust::Confirmed } else { crate::devices::Trust::Untested } })
 }
 

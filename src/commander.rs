@@ -33,7 +33,7 @@ const DUTIES: (u8, u8) = (0x18, 0x07);
 /// The cooler with a product id.
 pub fn cooler(product: u32) -> Option<About> {
     let name = match product { 0x0C1C => "Corsair Commander Core", 0x0C32 => "Corsair Commander ST", _ => return None };
-    Some(About { name, short: &name[8..], family: "Commander", screen: None, pump: true, fans: true, keeps: false, trust: Trust::Untested })
+    Some(About { name, screen: None, pump: true, fans: true, keeps: false, trust: Trust::Untested })
 }
 
 /// The interface that takes commands.
@@ -191,7 +191,7 @@ const NAME: &str = "Corsair Commander Core XT";
 
 /// The fan controller, while it is plugged in.
 pub fn plugged() -> Option<Hub> {
-    path(|p| p == XT).map(|_| Hub { id: ID, name: NAME.into(), maker: "Corsair", rings: (0, 0), fans: 0, modes: vec![], rival: "Corsair iCUE", trust: Trust::Untested })
+    path(|p| p == XT).map(|_| Hub { id: ID, name: crate::hid::reported(VENDOR, XT).unwrap_or("Fan Hub".into()), maker: "Corsair", rings: (0, 0), fans: 0, modes: vec![], rival: "Corsair iCUE", trust: Trust::Untested })
 }
 
 impl FanHub for Fans {

@@ -79,7 +79,7 @@ impl Device {
         // Of the memory and the keyboards, one of each has been tried.
         match self.maker {
             Maker::Keychron if self.name.contains("V1 Max") => Trust::Confirmed,
-            Maker::Memory if self.name == "Corsair Vengeance RGB DDR5" => Trust::Confirmed,
+            Maker::Memory if self.name.contains("DDR5 CMH") => Trust::Confirmed,
             Maker::Sapphire => Trust::Confirmed,
             _ => Trust::Untested,
         }
@@ -132,21 +132,24 @@ impl Device {
 
 /// What a found interface belongs to, if a driver knows it and it is the one that takes commands.
 fn known(vendor: u32, f: &Found) -> Option<Device> {
-    let (name, maker) = match vendor {
-        razer::VENDOR => { let m = razer::model(f)?; (m.name, Maker::Razer(m)) }
-        corsair::VENDOR => { let m = corsair::model(f.product)?; (m.name, Maker::Corsair(m)) }
-        nzxt::VENDOR => { let m = nzxt::model(f.product)?; (m.name, Maker::Nzxt(m)) }
+    let maker = match vendor {
+        razer::VENDOR => Maker::Razer(razer::model(f)?),
+        corsair::VENDOR => Maker::Corsair(corsair::model(f.product)?),
+        nzxt::VENDOR => Maker::Nzxt(nzxt::model(f.product)?),
         _ => return None,
     };
-    Some(Device { id: usb_id(vendor, f.product), name: name.into(), maker })
+    Some(Device { id: usb_id(vendor, f.product), name: openrgb::listed(vendor, f.product).or_else(|| f.called()).unwrap_or_else(|| unnamed(vendor, f.product)), maker })
 }
+
+/// For a device that does not say what it is.
+fn unnamed(vendor: u32, product: u32) -> String { format!("Lights {}", usb_id(vendor, product)) }
 
 fn usb_id(vendor: u32, product: u32) -> String { format!("{vendor:04x}:{product:04x}") }
 
 /// The devices OpenRGB has a driver for, of those that are plugged in as HID or as another kind of USB device.
 pub fn for_openrgb(hid: &[Found], usb: &[(u32, u32)]) -> Vec<Device> {
-    let hid = hid.iter().filter_map(|f| { let m = openrgb::model(f)?; Some(Device { id: usb_id(f.vendor, f.product), name: m.name_for(f), maker: Maker::OpenRgb(m) }) });
-    let usb = usb.iter().filter_map(|&(v, p)| { let m = openrgb::usb_model(v, p)?; Some(Device { id: usb_id(v, p), name: m.name.into(), maker: Maker::OpenRgb(m) }) });
+    let hid = hid.iter().filter_map(|f| { let m = openrgb::model(f)?; Some(Device { id: usb_id(f.vendor, f.product), name: m.label().or_else(|| f.called()).unwrap_or_else(|| unnamed(f.vendor, f.product)), maker: Maker::OpenRgb(m) }) });
+    let usb = usb.iter().filter_map(|&(v, p)| { let m = openrgb::usb_model(v, p)?; Some(Device { id: usb_id(v, p), name: m.label().or_else(|| crate::usb::described(v, p)).unwrap_or_else(|| unnamed(v, p)), maker: Maker::OpenRgb(m) }) });
     let mut v: Vec<Device> = vec![];
     for d in hid.chain(usb) { if !v.iter().any(|o| o.id == d.id) { v.push(d); } }
     v
@@ -173,7 +176,7 @@ fn interfaces() -> Vec<(Device, String)> {
 /// The devices plugged in now that a driver knows. The keyboard and the graphics card come first.
 pub fn plugged() -> Vec<Device> {
     let mut v: Vec<Device> = vec![];
-    for (d, _) in interfaces() { if !v.contains(&d) { v.push(d); } }
+    for (d, _) in interfaces() { if !v.iter().any(|o| o.id == d.id) { v.push(d); } }
     let keyboard = crate::keychron::plugged();
     let hid = crate::hid::all();
     if openrgb::exe().is_some() {
@@ -360,7 +363,7 @@ impl SimLamp {
 /// The demo's devices: a keyboard, a graphics card, the three of `simulated`, one with standard lights, and one for OpenRGB's drivers where they are.
 pub fn demo() -> Vec<(Device, SimLamp)> {
     let sims = [SimLamp::Keys(Default::default()), SimLamp::Card(Default::default())];
-    first(Some("Keychron V1 Max".into()), Some("Sapphire NITRO+ RX 9070 XT".into())).zip(sims).chain(simulated().into_iter().map(|(d, s)| (d, SimLamp::Leds(s))))
+    first(Some("Keychron V1 Max".into()), Some("AMD Radeon RX 9070 XT".into())).zip(sims).chain(simulated().into_iter().map(|(d, s)| (d, SimLamp::Leds(s))))
         .chain([(Device::new("0000:0059", "Sample Mini Keyboard".into(), Maker::LampArray), SimLamp::Lamps(Default::default()))])
         .chain(openrgb::exe().map(|_| (Device::new("0000:0000", openrgb::SIMULATED.name.into(), Maker::OpenRgb(&openrgb::SIMULATED)), SimLamp::Driver))).collect()
 }
@@ -370,6 +373,8 @@ pub fn simulated() -> Vec<(Device, SimLeds)> {
     [(razer::VENDOR, 0x0A24, vec![]), (corsair::VENDOR, 0x0C0B, vec![]), (nzxt::VENDOR, 0x2012, vec![0x13, 0x13, 0, 0, 0, 0, 0x04])].into_iter().filter_map(|(v, p, accessories)| {
         let usage = if v == razer::VENDOR { razer::MODELS.iter().find(|m| m.product == p)?.at[0] } else { (0, 0, 0) };
         let d = known(v, &Found { path: format!("mi_{:02x}", usage.0), vendor: v, product: p, usage: (usage.1, usage.2), name: String::new() })?;
+        // What a real one would say it is.
+        let d = Device { name: match d.maker { Maker::Razer(m) => m.name, Maker::Corsair(m) => m.name, Maker::Nzxt(m) => m.name, _ => "" }.into(), ..d };
         Some((d, SimLeds { state: std::sync::Arc::new(Mutex::new(SimLedsState { accessories, ..Default::default() })) }))
     }).collect()
 }

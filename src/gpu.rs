@@ -118,8 +118,7 @@ fn biggest_card() -> Option<(String, (u32, i32), u32)> {
         let word = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
         let memory = u64::from_le_bytes(d[272..280].try_into().unwrap());
         if best.as_ref().is_some_and(|b| b.0 >= memory) { return; }
-        let text: Vec<u16> = d[..256].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
-        best = Some((memory, String::from_utf16_lossy(&text).trim().into(), (word(296), word(300) as i32), vendor));
+        best = Some((memory, description(d), (word(296), word(300) as i32), vendor));
     });
     best.map(|b| (b.1, b.2, b.3))
 }
@@ -133,6 +132,21 @@ pub fn cards() -> Vec<(u32, u32, u32)> {
         if !v.contains(&c) { v.push(c); }
     });
     v
+}
+
+/// What Windows calls a card, by the ids that `cards` gives.
+pub fn card_name(card: (u32, u32, u32)) -> Option<String> {
+    let mut name = None;
+    each_card(|d, vendor| {
+        let word = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+        if name.is_none() && (vendor, word(260), word(264)) == card { name = Some(description(d)).filter(|n| !n.is_empty()); }
+    });
+    name
+}
+
+fn description(d: &[u8; 312]) -> String {
+    let text: Vec<u16> = d[..256].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+    String::from_utf16_lossy(&text).trim().into()
 }
 
 /// Calls `f` with Windows' description and the maker of each real card.

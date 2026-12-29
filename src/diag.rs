@@ -96,7 +96,7 @@ pub fn report() -> String {
     let _ = writeln!(s, "Graphics cards: {}, TriXX running: {}", list(crate::gpu::cards().iter().map(|c| format!("{:04x}:{:04x} by {:04x}:{:04x}", c.0, c.1, c.2 & 0xFFFF, c.2 >> 16)).collect()), if trixx { "yes" } else { "no" });
     if !crate::sapphire::last().is_empty() { let _ = writeln!(s, "Sapphire light controller: {}", crate::sapphire::last()); }
     let _ = writeln!(s, "Other RGB devices: {}", list(crate::rgb::plugged().into_iter().map(|d| format!("{} ({})", d.name, d.id)).collect()));
-    let _ = writeln!(s, "Memory: {}", list(crate::rgb::ram::installed().iter().map(|(p, k)| format!("{p} {k}").trim().to_string()).collect()));
+    let _ = writeln!(s, "Memory: {}", list(crate::rgb::ram::installed().iter().map(|(m, p, k)| crate::rgb::ram::label(m, p, k)).collect()));
     for l in crate::rgb::last() { let _ = writeln!(s, "  {l}"); }
     let _ = writeln!(s, "Headset receivers: {}, Barracuda Switch running: {}", list(crate::hid::find(crate::audio::barracuda::VENDOR).iter().filter(|f| crate::audio::barracuda::is_receiver(f)).map(|f| format!("1532:{:04x}", f.product)).collect()), if old_switch_running() { "yes" } else { "no" });
     let _ = writeln!(s, "Mice, keyboards and other HID devices:");

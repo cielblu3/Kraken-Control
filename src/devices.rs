@@ -34,12 +34,8 @@ pub struct Screen { pub width: usize, pub height: usize, pub round: bool }
 /// What a cooler is and what this app can do with it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct About {
-    /// With its maker, such as NZXT Kraken Elite V2.
+    /// What the log and the demo call it. The pages show the name the device gives itself, see `cooler_name`.
     pub name: &'static str,
-    /// Without its maker.
-    pub short: &'static str,
-    /// What its owners call it, such as Kraken.
-    pub family: &'static str,
     pub screen: Option<Screen>,
     pub pump: bool,
     /// It has a header for fans.
@@ -54,6 +50,8 @@ pub struct About {
 pub struct Offer {
     /// Its USB ids, as the settings have them.
     pub id: String,
+    /// As it calls itself.
+    pub name: String,
     pub about: About,
     /// The maker's program, which has to be closed.
     pub rival: &'static str,
@@ -146,6 +144,12 @@ pub fn open_cooler() -> Result<Option<Box<dyn Cooler>>, String> {
 
 fn product(id: &str) -> Option<(u32, u32)> { let (v, p) = id.split_once(':')?; Some((u32::from_str_radix(v, 16).ok()?, u32::from_str_radix(p, 16).ok()?)) }
 
+/// What a cooler calls itself, by its USB ids, or by those of the Kraken Elite V2 when they are empty.
+pub fn cooler_name(id: &str) -> String {
+    let (v, p) = product(id).unwrap_or((crate::usb::VENDOR, crate::usb::PRODUCT));
+    crate::hid::reported(v, p).unwrap_or("Liquid Cooler".into())
+}
+
 /// In the demo, the cooler that was turned on.
 pub fn demo_cooler() -> Option<About> { product(&CHOSEN.lock().unwrap()).and_then(|p| offers(&[p]).pop()).map(|o| o.about) }
 
@@ -160,7 +164,7 @@ pub fn offers(plugged: &[(u32, u32)]) -> Vec<Offer> {
             _ => (None, ""),
         };
         let id = format!("{vendor:04x}:{p:04x}");
-        if let Some(about) = about.filter(|_| !v.iter().any(|o| o.id == id)) { v.push(Offer { id, about, rival }); }
+        if let Some(about) = about.filter(|_| !v.iter().any(|o| o.id == id)) { v.push(Offer { name: cooler_name(&id), id, about, rival }); }
     }
     v
 }

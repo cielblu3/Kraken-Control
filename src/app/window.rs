@@ -105,6 +105,8 @@ pub struct Win {
     pub overlay: bool,
     /// Where the button of the apps menu is, for the menu that follows it.
     rules_at: RECT,
+    /// The devices whose notes were opened on the Devices page.
+    notes: Vec<String>,
     icons: [H; 2],
     tracking: bool,
 }
@@ -134,7 +136,7 @@ impl Win {
         Win {
             hwnd, page: Page::Home, ui, cam: false, old_switch: false, products: vec![], live: vec![], scroll: 0.0, scroll_to: 0.0, gliding: None, fade: None, fade_soon: false, last_frame: std::time::Instant::now(), content: 0.0, view: Rc::default(), bar_grab: 0.0,
             editors: [Editor::new(curve::MIN_PUMP), Editor::new(0)], preview: Preview::default(), frame: 0, picture_at: (0.0, 0.0), wide: false, dark: false, edit: 0, light: 0, rings: pages::BOTH, slot: 0, light_at: Rc::default(), light_start: std::time::Instant::now(), filter: 0, thumbs: HashMap::new(), gone: vec![],
-            report_label: "Copy Diagnostic Report", test_note: "", autostart: false, overlay: false, rules_at: RECT::default(), icons, tracking: false,
+            report_label: "Copy Diagnostic Report", test_note: "", autostart: false, overlay: false, rules_at: RECT::default(), notes: vec![], icons, tracking: false,
         }
     }
 
@@ -323,7 +325,7 @@ fn pass(a: &mut App, ev: Ev, dirty: Rc) -> Act {
         Link::Failed => format!("{} Trying again every few seconds.", a.link_detail),
         _ => String::new(),
     };
-    if a.deep_link == Link::Failed { banner = format!("{}{}{}: {}", banner, if banner.is_empty() { "" } else { "\n" }, halcyon::deepcool::ABOUT.short, a.deep_detail); }
+    if a.deep_link == Link::Failed { banner = format!("{}{}{}: {}", banner, if banner.is_empty() { "" } else { "\n" }, a.deep_name, a.deep_detail); }
     if w.cam { banner = format!("NZXT CAM is running and will fight this app for the cooler. Quit it from its tray icon and turn off its Start with Windows option.{}{banner}", if banner.is_empty() { "" } else { "\n" }); }
     if !banner.is_empty() {
         top += 16.0;

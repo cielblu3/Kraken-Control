@@ -22,9 +22,9 @@ const LEDS: usize = 12;
 
 // ---- finding the memory in the PC's own list ------------------------------------
 
-/// Part numbers and kinds of the memory installed, from the list the BIOS leaves for Windows. Asks no hardware.
-pub fn installed() -> &'static [(String, &'static str)] {
-    static LIST: OnceLock<Vec<(String, &'static str)>> = OnceLock::new();
+/// Makers, part numbers and kinds of the memory installed, from the list the BIOS leaves for Windows. Asks no hardware.
+pub fn installed() -> &'static [(String, String, &'static str)] {
+    static LIST: OnceLock<Vec<(String, String, &'static str)>> = OnceLock::new();
     LIST.get_or_init(|| unsafe {
         const RSMB: u32 = 0x5253_4D42;
         let n = GetSystemFirmwareTable(RSMB, 0, std::ptr::null_mut(), 0);
@@ -36,7 +36,7 @@ pub fn installed() -> &'static [(String, &'static str)] {
 }
 
 /// The memory in a SMBIOS table.
-pub fn memory(mut t: &[u8]) -> Vec<(String, &'static str)> {
+pub fn memory(mut t: &[u8]) -> Vec<(String, String, &'static str)> {
     const DEVICE: u8 = 17;
     let mut found = vec![];
     while t.len() > 4 {
@@ -45,24 +45,24 @@ pub fn memory(mut t: &[u8]) -> Vec<(String, &'static str)> {
         let Some(end) = t.get(n..).and_then(|s| s.windows(2).position(|w| w == [0, 0])) else { break };
         let (fixed, texts) = (&t[..n], &t[n..n + end]);
         if fixed[0] == DEVICE && n > 0x1A && fixed[0x0C..0x0E] != [0, 0] && fixed[0x1A] > 0 {
-            let part = texts.split(|&b| b == 0).nth(fixed[0x1A] as usize - 1).map_or(String::new(), |p| String::from_utf8_lossy(p).trim().to_string());
-            found.push((part, match fixed[0x12] { 0x1A => "DDR4", 0x22 => "DDR5", _ => "" }));
+            let text = |at: usize| (fixed[at] as usize).checked_sub(1).and_then(|i| texts.split(|&b| b == 0).nth(i)).map_or(String::new(), |p| String::from_utf8_lossy(p).trim().to_string());
+            found.push((text(0x17), text(0x1A), match fixed[0x12] { 0x1A => "DDR4", 0x22 => "DDR5", _ => "" }));
         }
         t = &t[n + end + 2..];
     }
     found
 }
 
-/// Corsair's memory with lights, by its part number.
-pub fn lit(part: &str, kind: &str) -> Option<String> {
-    let model = match (part.get(..3)?, kind) {
-        ("CMH", "DDR5") => "Vengeance RGB", ("CMH", "DDR4") => "Vengeance RGB Pro SL", ("CMW", "DDR4") => "Vengeance RGB Pro",
-        ("CMG", _) => "Vengeance RGB RS", ("CMT", _) => "Dominator Platinum RGB", ("CMP", "DDR5") => "Dominator Titanium RGB", _ => return None,
-    };
-    Some(format!("Corsair {model} {kind}").trim().into())
+/// Whether this is Corsair's memory with lights, by its part number.
+pub fn lit(part: &str, kind: &str) -> bool {
+    // Vengeance RGB and RGB Pro SL, RGB Pro, RGB RS, Dominator Platinum RGB and Titanium RGB.
+    matches!((part.get(..3).unwrap_or(""), kind), ("CMH", "DDR4" | "DDR5") | ("CMW", "DDR4") | ("CMG" | "CMT", _) | ("CMP", "DDR5"))
 }
 
-pub fn plugged() -> Option<String> { installed().iter().find_map(|(p, k)| lit(p, k)) }
+/// The memory as the PC's list has it, such as "Corsair DDR5 CMH32GX5M2B6000Z30".
+pub fn label(maker: &str, part: &str, kind: &str) -> String { [maker, kind, part].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ") }
+
+pub fn plugged() -> Option<String> { installed().iter().find(|(_, p, k)| lit(p, k)).map(|(m, p, k)| label(m, p, k)) }
 
 // ---- the sticks -------------------------------------------------------------------
 

@@ -50,11 +50,14 @@ pub fn usb_model(vendor: u32, product: u32) -> Option<&'static Model> {
     models().iter().find(|m| !m.hid && m.vendor == vendor && m.product == Some(product))
 }
 
-impl Model {
-    /// A driver for many kinds of devices leaves the name to the device.
-    pub fn name_for(&self, f: &Found) -> String { if self.product.is_none() && !f.name.is_empty() { f.name.clone() } else { self.name.trim_end_matches(" controller").into() } }
+/// OpenRGB's name for a device, from its list. None for one that is not there, or only among all of a maker's.
+pub fn listed(vendor: u32, product: u32) -> Option<String> { models().iter().filter(|m| m.vendor == vendor && m.product == Some(product)).find_map(|m| m.label()) }
 
-    /// It sits in the PC, going by its name.
+impl Model {
+    /// OpenRGB's name, unless it stands for many kinds of devices.
+    pub fn label(&self) -> Option<String> { self.product.map(|_| self.name.trim_end_matches(" controller").into()) }
+
+    /// It sits in the PC, going by the driver's name for it.
     pub fn inside(&self) -> bool {
         let n = self.name.to_lowercase();
         ["mystic light ms_7", "mystic light common", "polychrome", "motherboard", "deskmini", "internal usb", "commander", "lighting node", "uni hub", "link system hub", "fan controller", "rgb controller", "led controller", "strimer",

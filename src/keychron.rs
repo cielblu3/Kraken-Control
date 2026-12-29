@@ -89,10 +89,10 @@ fn code(m: Mode) -> Option<u8> {
 
 fn interfaces() -> Vec<Found> { let mut v = crate::hid::find(VENDOR); v.retain(|f| f.usage == RAW); v }
 
-fn full_name(n: &str) -> String { if n.is_empty() { "Keychron Keyboard".into() } else if n.to_lowercase().starts_with("keychron") { n.into() } else { format!("Keychron {n}") } }
+fn name_of(f: &Found) -> String { f.called().unwrap_or("Keyboard".into()) }
 
 /// The name of the connected keyboard, or of its receiver.
-pub fn plugged() -> Option<String> { interfaces().first().map(|f| full_name(&f.name)) }
+pub fn plugged() -> Option<String> { interfaces().first().map(|f| name_of(f)) }
 
 /// All Keychron devices Windows sees, for the diagnostic report.
 pub fn products() -> Vec<String> {
@@ -110,7 +110,7 @@ pub fn last() -> String { LAST.lock().unwrap().clone() }
 pub fn open() -> Result<Option<Box<dyn Lamp>>, String> {
     let mut problem = None;
     for f in interfaces() {
-        match Hid::open(&f.path).and_then(|h| Keyboard::new(Box::new(h), full_name(&f.name), f.product)) {
+        match Hid::open(&f.path).and_then(|h| Keyboard::new(Box::new(h), name_of(&f), f.product)) {
             Ok(k) => return Ok(Some(Box::new(k))),
             Err(e) => problem = Some(e),
         }
@@ -164,7 +164,7 @@ impl Keyboard {
         let own = |i: usize| (hello[i] as u32) << 8 | hello[i + 1] as u32;
         k.wireless = own(3) == VENDOR;
         let product = if k.wireless { own(5) } else { product };
-        if k.wireless { k.name = if product == V1_MAX { "Keychron V1 Max (2.4 GHz)".into() } else { "Keychron Keyboard (2.4 GHz)".into() }; }
+        if k.wireless { k.name.push_str(" (2.4 GHz)"); }
         let now = k.ask(&[GET, RGB_MATRIX, EFFECT])?;
         if now.is_none() { return Err("This keyboard's firmware does not let apps set its lights. Updating it at launcher.keychron.com may help.".into()); }
         // Bit 7 of the first byte: a color for each key.

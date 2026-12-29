@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 pub const LCD_SIZE: usize = 640;
 pub const ABOUT: About = About {
-    name: "NZXT Kraken Elite V2", short: "Kraken Elite V2", family: "Kraken",
+    name: "NZXT Kraken Elite V2",
     screen: Some(Screen { width: LCD_SIZE, height: LCD_SIZE, round: true }), pump: true, fans: true, keeps: true, trust: Trust::Confirmed,
 };
 
@@ -25,14 +25,14 @@ pub struct Model {
     answers: bool,
 }
 pub static ELITE_V2: Model = Model { product: crate::usb::PRODUCT, about: ABOUT, newer: true, answers: true };
-const fn other(product: u32, name: &'static str, short: &'static str, fans: bool, newer: bool, answers: bool) -> Model {
-    Model { product, about: About { name, short, family: "Kraken", screen: None, pump: true, fans, keeps: true, trust: Trust::Untested }, newer, answers }
+const fn other(product: u32, name: &'static str, fans: bool, newer: bool, answers: bool) -> Model {
+    Model { product, about: About { name, screen: None, pump: true, fans, keeps: true, trust: Trust::Untested }, newer, answers }
 }
 /// Without their screens and lights: those need testing on the coolers themselves.
 static OTHERS: [Model; 6] = [
-    other(0x2007, "NZXT Kraken X53 / X63 / X73", "Kraken X3", false, false, false), other(0x2014, "NZXT Kraken X53 / X63 / X73 RGB", "Kraken X3 RGB", false, false, false),
-    other(0x3008, "NZXT Kraken Z53 / Z63 / Z73", "Kraken Z3", true, false, true), other(0x300E, "NZXT Kraken 2023", "Kraken 2023", true, true, true),
-    other(0x300C, "NZXT Kraken Elite 2023", "Kraken Elite", true, true, true), other(0x3014, "NZXT Kraken Plus 2024", "Kraken Plus", true, true, true),
+    other(0x2007, "NZXT Kraken X53 / X63 / X73", false, false, false), other(0x2014, "NZXT Kraken X53 / X63 / X73 RGB", false, false, false),
+    other(0x3008, "NZXT Kraken Z53 / Z63 / Z73", true, false, true), other(0x300E, "NZXT Kraken 2023", true, true, true),
+    other(0x300C, "NZXT Kraken Elite 2023", true, true, true), other(0x3014, "NZXT Kraken Plus 2024", true, true, true),
 ];
 pub fn model(product: u32) -> Option<&'static Model> { OTHERS.iter().chain([&ELITE_V2]).find(|m| m.product == product) }
 /// LCD memory in 1 KiB units.

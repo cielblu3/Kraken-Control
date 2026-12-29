@@ -40,7 +40,7 @@ fn left_out(f: &Found) -> bool { f.vendor == 0x0B05 && f.name.to_uppercase().con
 pub fn name(f: &Found) -> Option<String> {
     if f.usage != USAGE || left_out(f) || super::openrgb::ours(f.vendor, f.product) { return None; }
     // Lists show the first word as the maker.
-    Some(match f.name.split_whitespace().collect::<Vec<_>>().join(" ") { n if n.is_empty() => "Dynamic Lighting Device".into(), n if !n.contains(' ') => format!("{n} Lights"), n => n })
+    Some(match f.called().unwrap_or_default() { n if n.is_empty() => "Dynamic Lighting Device".into(), n if !n.contains(' ') => format!("{n} Lights"), n => n })
 }
 
 /// The connection to a device, real or simulated. Reports start with their id.

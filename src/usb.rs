@@ -297,6 +297,21 @@ impl WinUsb {
     }
 }
 
+/// The name a USB device gave Windows when it was plugged in. The device itself is not asked.
+pub fn described(vendor: u32, product: u32) -> Option<String> {
+    const REPORTED: (GUID, u32) = (GUID(0x540b947e, 0x8b40, 0x45bc, [0xa8, 0xa2, 0x6a, 0x0b, 0x89, 0x4c, 0xbd, 0xa2]), 4);
+    interface_paths(&parse_guid(USB_DEVICE)?).iter().filter(|p| crate::hid::ids(p) == Some((vendor, product))).find_map(|p| {
+        // The path is the device's id with other separators, and the class at the end.
+        let id = p.get(4..)?.rsplit_once('#')?.0.replace('#', "\\");
+        let (mut node, mut kind, mut text, mut bytes) = (0, 0, [0u16; 128], 254);
+        unsafe {
+            if CM_Locate_DevNodeW(&mut node, wide(&id).as_ptr(), 0) != 0 { return None; }
+            if CM_Get_DevNode_PropertyW(node, &REPORTED, &mut kind, text.as_mut_ptr(), &mut bytes, 0) != 0 { return None; }
+        }
+        Some(crate::hid::tidy(&narrow(&text))).filter(|n| !n.is_empty())
+    })
+}
+
 /// The vendor and product of every USB device.
 pub fn plugged() -> Vec<(u32, u32)> { parse_guid(USB_DEVICE).map_or(vec![], |g| interface_paths(&g).iter().filter_map(|p| crate::hid::ids(p)).collect()) }
 

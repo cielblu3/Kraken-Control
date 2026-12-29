@@ -226,6 +226,10 @@ pub struct App {
     hub_fans: Option<(i32, i32)>,
     /// The headset's receiver is plugged in, used or not.
     pub headset: bool,
+    /// What the headset's receiver, the cooler and the screen of the other one call themselves.
+    pub headset_name: String,
+    pub cooler_name: String,
+    pub deep_name: String,
     cpu_times: (u64, u64),
     pub history: History,
     /// The designer's layouts, and the name of the one in use.
@@ -406,7 +410,7 @@ fn start(demo: bool, lt360: bool, no_kraken: bool) {
         Some(Audio::start(Box::new(sim.clone()), Box::new(sim), [None, None], tell_sound))
     } else { Some(Audio::start(Box::new(audio::Usb::default()), Box::new(audio::sounds::Windows), before, tell_sound)) };
     let mut app = App {
-        audio, sound: audio::State::default(), host, worker, deep, deep_link: Link::Searching, cooler: halcyon::device::ABOUT, offers: vec![], hubs: vec![], deep_detail: String::new(), glow, rgb: vec![], glow_state: vec![], counted: vec![], simulated: if demo { rgb::demo() } else { vec![] }, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
+        audio, sound: audio::State::default(), host, worker, deep, deep_link: Link::Searching, headset_name: String::new(), cooler_name: String::new(), deep_name: String::new(), cooler: halcyon::device::ABOUT, offers: vec![], hubs: vec![], deep_detail: String::new(), glow, rgb: vec![], glow_state: vec![], counted: vec![], simulated: if demo { rgb::demo() } else { vec![] }, demo, rx, tell, tray_icon: ui::app_icon(unsafe { GetSystemMetrics(49) }), link: Link::Searching, link_detail: String::new(), status: None, hub: None,
         exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         cpu: None, cpu_now: Reading::default(), lights: None, gpu: monitor, gpu_now: None, gpu_missing: 0, cpu_name: String::new(), cpu_load: None, memory: (0.0, 0), hub_fans: None, headset: false, cpu_times: (0, 0), history: History::default(),
         layouts: vec![], layout_now: String::new(), thumb_due: None, preview_deep: false, panel_window: None, panel_closed: None, panel: (50, 0), panel_seen: false, info: (String::new(), false), progress: None, sent_note: String::new(),
@@ -911,8 +915,14 @@ impl App {
         self.offers = if !self.demo { devices::offers(&halcyon::hid::plugged()) } else if folder().join("other-cooler").exists() { devices::offers(&[(0x1B1C, 0x0C1C)]) } else { vec![] };
         if let Some(o) = self.offer_used().filter(|_| self.link != Link::Connected) { self.cooler = self.offers[o].about.clone(); }
         self.rgb = if self.demo { self.simulated.iter().map(|s| s.0.clone()).collect() } else { rgb::plugged() };
-        self.headset = self.demo || halcyon::hid::find(audio::barracuda::VENDOR).iter().any(audio::barracuda::is_receiver);
+        let receiver = halcyon::hid::find(audio::barracuda::VENDOR).into_iter().find(audio::barracuda::is_receiver);
+        self.headset = self.demo || receiver.is_some();
+        self.headset_name = if self.demo { "Sample Headset".into() } else { receiver.and_then(|f| f.called()).unwrap_or("Headset".into()) };
+        self.deep_name = if self.demo { deepcool::NAME.into() } else { halcyon::hid::reported(deepcool::VENDOR, deepcool::PRODUCT).unwrap_or("Cooler Screen".into()) };
+        self.name_cooler();
     }
+
+    fn name_cooler(&mut self) { self.cooler_name = if self.demo { self.cooler.name.into() } else { self.offer_used().map_or_else(|| devices::cooler_name(""), |i| self.offers[i].name.clone()) }; }
 
     /// The cooler that was turned on, by its place in `offers`, if it is plugged in.
     pub fn offer_used(&self) -> Option<usize> { self.offers.iter().position(|o| o.id == self.settings.cooler) }
@@ -923,6 +933,7 @@ impl App {
         self.settings.cooler = id.into();
         devices::choose_cooler(id);
         self.cooler = self.offer_used().map_or(halcyon::device::ABOUT, |i| self.offers[i].about.clone());
+        self.name_cooler();
         (self.link, self.link_detail, self.status, self.lights) = (Link::Searching, String::new(), None, None);
         self.worker.change_cooler();
         self.save_soon();
@@ -952,7 +963,7 @@ impl App {
     fn send_speed(&self, ch: Channel) { self.worker.set_speed(ch, if ch == Channel::Pump { &self.settings.pump } else { &self.settings.fan }.plan(ch)); }
     /// Runs the fans from a hub, by its driver, or from the cooler's fan header when that is empty.
     pub fn run_fans_from(&mut self, hub: &str) {
-        log(&format!("Fans: {}", if hub.is_empty() { self.cooler.family } else { hub }));
+        log(&format!("Fans: {}", if hub.is_empty() { "from the cooler" } else { hub }));
         self.settings.fan_hub = hub.into();
         if hub.is_empty() { self.hub = None; }
         self.worker.use_hub(hub);
@@ -1436,7 +1447,7 @@ impl App {
                 self.sync_preview();
                 self.redraw();
             }
-            Event::Cooler(c) => { self.cooler = c; if !self.settings.had_cooler && !headless() { self.settings.had_cooler = true; self.save_soon(); } }
+            Event::Cooler(c) => { self.cooler = c; self.name_cooler(); if !self.settings.had_cooler && !headless() { self.settings.had_cooler = true; self.save_soon(); } }
             Event::Fans(duty, rpm) => { self.hub_fans = Some((duty, rpm)); self.live_soon(); }
             Event::Status(s) => { self.glow.set_liquid(Some(s.liquid)); web::readings(Some(s.liquid), self.cpu); web::cooler(Some(s.pump_rpm as f64), Some(s.fan_rpm as f64)); self.deep.set_liquid(Some(s.liquid)); overlay::liquid(s.liquid); self.status = Some(s); self.live_soon(); }
             Event::Cpu(t, r) => {

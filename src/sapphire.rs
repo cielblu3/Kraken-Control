@@ -43,12 +43,12 @@ pub trait Registers: Send {
 
 fn ours(c: &(u32, u32, u32)) -> bool { c.0 == AMD && c.1 == RX_9070 && CARDS.contains(&c.2) }
 
-/// The card's name, if there is one this app knows.
+/// What Windows calls the card, if there is one this app knows.
 pub fn plugged() -> Option<String> {
     // Cards do not come and go, but at the start of Windows their driver may take a while.
-    static FOUND: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    if FOUND.get().is_none() && crate::gpu::cards().iter().any(ours) { let _ = FOUND.set(()); }
-    FOUND.get().map(|_| "Sapphire NITRO+ RX 9070 XT".into())
+    static FOUND: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if let Some(c) = FOUND.get().is_none().then(crate::gpu::cards).and_then(|c| c.into_iter().find(ours)) { let _ = FOUND.set(crate::gpu::card_name(c).unwrap_or("Graphics Card".into())); }
+    FOUND.get().cloned()
 }
 
 /// What the controller last said, for the diagnostic report.

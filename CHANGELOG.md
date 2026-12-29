@@ -10,6 +10,8 @@
 - **The app no longer goes by the maker of a device:** every driver now says what its device can do, and the worker, the settings and the pages follow that.
 - **The sidebar only shows pages your devices have something for:** no Screen page without a screen, no Cooling page without a pump or fans.
 - **Devices has a page of its own.** A new device is marked, and left alone until you turn it on there or choose **Leave Off**. Each one says whether its driver is Confirmed, Reported Working or Not Tested Yet.
+- **Names come from OpenRGB's list or the device:** the app no longer has names of its own for devices. One that is not in OpenRGB's list is shown as it, or Windows, calls it. One that gives no name is shown by its kind or its USB ids.
+- The **Devices** page is more compact. What to know about a device that runs is behind its info button.
 - **Cooling:** the pump and the fans each have a card with their speed. Pick one, and the graph and the presets are for that one. The tray's presets still set both.
 - **Lighting:** the devices are in a list by where they are: Cooling, Inside the PC and On the Desk.
 - **Home** shows your lights in place of the screen on a PC without one, and how much memory is in use when there is room for it.
